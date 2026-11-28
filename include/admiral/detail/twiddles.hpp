@@ -978,6 +978,44 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N);
     return steps;
 }
 
+// The first-pass table admission of build_dif_twiddle_set (true: the blocked table) for an
+// elem-byte scalar at W lanes, vregs vector registers and an l1d-byte L1D.
+// The first pass streams the complex input (2N reals), the split output pair (2N reals)
+// and the table, each element once, so the table stays L1-resident only while that sum
+// leaves room in a 12-way L1D. Three quarters of L1D is the admission, hand set from the
+// survey reading that 46.0 KiB of a 48 KiB L1D already runs L1 bound, not fitted.
+// The call also holds `out`, the middle rows and the last pass's row_split staging. Once
+// that sum passes L1D, the flat rows evict lines that the later passes store to. All figures
+// below come from one host: Sapphire Rapids, 48 KiB L1D, AVX-512, f32 and f64. On the 6
+// codelet-middle plans that fire there, the store-buffer stalls fall from 184 to 693 cycles
+// per call to 0 to 37. The blocked product adds 2 mul + 2 fma per twiddle vector, 2 cycles on
+// 2 FMA ports, 128 to 156 cycles per call; 1.9 to 2.2 cycles measured on full vectors at
+// first radix 3, 4 and 5. Radices 7 and 9 measure 3.3 and 4.6; radix 8 is not measured.
+// The 4 generic-middle plans gain 4 to 6 % for a cause the counters do not show.
+// Uncounted: the 4N-real scratch of a plan whose `out` cannot alias it, and the row
+// permutation. The threshold is not tight: 3 plans within 1.3 % below L1D gain too.
+[[nodiscard]] constexpr bool dif_first_blocked(std::size_t N, const dif_factor_plan& plan,
+                                               std::size_t elem, std::size_t W, std::size_t vregs,
+                                               std::size_t l1d) {
+    const std::size_t np = plan.count;
+    if (np == 0 || dif_is_generic_radix(plan[0]))
+        return false;
+    const std::size_t ip0 = plan[0], ido0 = N / ip0;
+    const std::size_t flat = 2 * (ip0 - 1) * ido0 * elem;
+    if (4 * N * elem + flat > (l1d * 3) / 4)
+        return true;
+    if (!(ip0 == 3 || ip0 == 4 || ip0 == 5) || ido0 % W != 0)
+        return false;
+    std::size_t call = 6 * N * elem + flat;
+    for (std::size_t p = 1, ido = ido0; p + 1 < np; ++p) {
+        ido /= plan[p];
+        call += 2 * (plan[p] - 1) * ido * elem;
+    }
+    // A one-pass plan adds 0 here: the helper gives 0 at IP 3, 4 and 5.
+    call += dif_row_split_bytes(plan[np - 1], W, elem, vregs);
+    return call > l1d;
+}
+
 template<typename T>
 [[nodiscard]] dif_twiddle_set<T> build_dif_twiddle_set(std::size_t N,
                                          const dif_factor_plan* override_plan = nullptr,
@@ -1010,21 +1048,16 @@ template<typename T>
     if (!fuse_packed)
         for (std::size_t p = 0; p < np; ++p) sched_st[p] = dif_fuse::plain;
 
-    // The first pass streams the complex input (2N reals), the split output pair (2N reals)
-    // and the table, each element once, so the table stays L1-resident only while that sum
-    // leaves room in a 12-way L1D. Three quarters of L1D is the admission, hand set from the
-    // survey reading that 46.0 KiB of a 48 KiB L1D already runs L1 bound, not fitted.
     bool blocked_first = false;
     std::size_t bw = 0, nb = 0;
-    if (fuse_packed && np != 0 && !dif_is_generic_radix(planned[0])) {
-        const std::size_t ip0 = planned[0], ido0 = N / ip0;
-        const std::size_t flat = 2 * (ip0 - 1) * ido0 * sizeof(T);
-        if (4 * N * sizeof(T) + flat > (cpu_cache().l1d * 3) / 4) {
-            blocked_first = true;
-            bw = W;
-            while (bw * bw < ido0) bw *= 2;
-            nb = (ido0 + bw - 1) / bw;
-        }
+    if (fuse_packed && dif_first_blocked(N, planned, sizeof(T), W, poet::vector_register_count(),
+                                         cpu_cache().l1d)) {
+        const std::size_t ido0 = N / planned[0];
+        blocked_first = true;
+        bw = W;
+        while (bw * bw < ido0)
+            bw *= 2;
+        nb = (ido0 + bw - 1) / bw;
     }
 
     // One reduced index per pass row group, computed once: the fill walks below and the

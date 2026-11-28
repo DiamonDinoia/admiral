@@ -572,6 +572,16 @@ template<typename T>
     return detail::has_single_bit(IP) && IP >= 4 && 2u * IP >= vregs;
 }
 
+// Stack bytes of the row_split staging grid of the terminal radix IP (dif_pass_last_block) at
+// W lanes of an elem-byte scalar, 0 when IP takes another terminal form.
+[[nodiscard]] constexpr std::size_t dif_row_split_bytes(std::size_t IP, std::size_t W,
+                                                        std::size_t elem, std::size_t vregs) {
+    return detail::has_single_bit(IP) && IP >= 2 * W && butterfly_wants_reload(IP, vregs) &&
+                   vregs >= 32
+               ? 2 * IP * W * elem
+               : 0;
+}
+
 inline constexpr double kRegUsableFraction = 0.75;
 
 [[nodiscard]] constexpr std::size_t usable_vector_regs(std::size_t vregs) {

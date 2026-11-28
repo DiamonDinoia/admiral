@@ -1183,12 +1183,14 @@ ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
         // half groups holds about 4 x W and spills at W >= 8. The counts come from the
         // radix and the tier (`poet::vector_register_count()`).
         constexpr bool row_split_path =
-            detail::has_single_bit(IP) && IP >= 2 * W && dif_butterfly_wants_reload<IP> &&
-            poet::vector_register_count() >= 32 && Rows == W;
+            dif_row_split_bytes(IP, W, sizeof(T), poet::vector_register_count()) != 0 && Rows == W;
         if constexpr (row_split_path) {
             constexpr std::size_t G = IP / W;
             alignas(batch_t::arch_type::alignment()) T stg_re[G * W * W];
             alignas(batch_t::arch_type::alignment()) T stg_im[G * W * W];
+            static_assert(sizeof(stg_re) + sizeof(stg_im) ==
+                          dif_row_split_bytes(IP, W, sizeof(T), poet::vector_register_count()));
+            static_assert(W == xsimd::batch<T>::size); // the lane count dif_first_blocked counts
             const batch_t sv(scale_val);
             const auto stage = [&](std::size_t bb, std::size_t r) ADM_LAMBDA_ALWAYS_INLINE {
                 batch_t rr[G], ri[G];

@@ -193,6 +193,58 @@ TEST_CASE("the two-factor first-pass table fires on the L1D footprint",
     CHECK(build_dif_twiddle_set<double>(4096, &plan_4096).p0_block != 0);
 }
 
+TEST_CASE("the first-pass table admission counts the whole call against L1D",
+          "[iterative_dif][twiddles]") {
+    // 48 KiB L1D, 64-byte vectors, 32 registers. Each case moves one term of the rule: the
+    // row_split staging and the middle rows (768, 1536, 800 against 720), the element size
+    // (1408), the first radix (3, 4, 5 admitted, 7 and 8 not), a partial first-pass vector
+    // (780), the streaming clause (4096, 64), both bounds and the guards (generic first
+    // radix, empty plan).
+    STATIC_REQUIRE(dif_row_split_bytes(32, 8, 8, 32) == 4096);
+    STATIC_REQUIRE(dif_row_split_bytes(16, 8, 8, 32) == 2048);
+    STATIC_REQUIRE(dif_row_split_bytes(8, 8, 8, 32) == 0);  // IP < 2W: no row_split form
+    STATIC_REQUIRE(dif_row_split_bytes(32, 8, 8, 16) == 0); // 16 registers: no row_split form
+    const auto blk = [](std::size_t N, const dif_factor_plan& p, std::size_t elem) {
+        return dif_first_blocked(N, p, elem, 64 / elem, 32, 48 * 1024);
+    };
+    CHECK(blk(768, {3, 8, 32}, 8));          // 52736 B with 4096 B staging and 3584 B middle rows
+    CHECK(blk(1536, {3, 16, 32}, 4));        // 52992 B
+    CHECK(blk(800, {4, 8, 25}, 8));          // 50800 B, no staging
+    CHECK(blk(1440, {5, 9, 32}, 4));         // 49920 B
+    CHECK_FALSE(blk(720, {5, 9, 16}, 8));    // 47872 B
+    CHECK_FALSE(blk(1408, {4, 11, 32}, 4));  // 48896 B, 256 B under the bound
+    CHECK_FALSE(blk(784, {7, 7, 16}, 8));    // 51968 B at radix 7
+    CHECK_FALSE(blk(768, {8, 3, 32}, 8));    // 52736 B at radix 8, not measured
+    CHECK_FALSE(blk(780, {3, 4, 5, 13}, 8)); // 49712 B, ido0 = 260 is not a multiple of 8
+    CHECK(blk(4096, {8, 8, 8, 8}, 8));
+    CHECK_FALSE(blk(64, {8, 8}, 8));
+    CHECK_FALSE(blk(6656, {13, 16, 32}, 8)); // the streaming clause fires; radix 13 is generic
+    CHECK_FALSE(blk(64, dif_factor_plan{}, 8));
+    // Both bounds are strict. 768 {3, 8, 32} counts 52736 B; 792 {11, 8, 9} streams
+    // 4Ns + flat = 36864 B, 3/4 of 48 KiB.
+    CHECK(dif_first_blocked(768, {3, 8, 32}, 8, 8, 32, 52735));
+    CHECK_FALSE(dif_first_blocked(768, {3, 8, 32}, 8, 8, 32, 52736));
+    CHECK_FALSE(blk(792, {11, 8, 9}, 8));
+    CHECK(dif_first_blocked(792, {11, 8, 9}, 8, 8, 32, 49151));
+    // 16 registers: no staging, so 768 {3, 8, 32} counts 48640 B.
+    CHECK_FALSE(dif_first_blocked(768, {3, 8, 32}, 8, 8, 16, 48 * 1024));
+    // Only the radix decides here: at N = 256 r, f64 {r, 8, 32} and an L1D of 8Ns, the
+    // streaming clause counts 6Ns - 4096 B (under 3/4 L1D) and the call 8Ns + 3584 B.
+    for (const std::size_t r : dif_candidate_radices) {
+        INFO("first radix " << r);
+        CHECK(dif_first_blocked(256 * r, {r, 8, 32}, 8, 8, 32, 64 * 256 * r) ==
+              (r == 3 || r == 4 || r == 5));
+    }
+    // The plan build applies the rule at the host's L1D. 800 f64 {4, 8, 5, 5} fires on the
+    // call clause only (51120 B; the streaming clause counts 35200 B) at 48 KiB. This check
+    // discriminates the wiring only on a 48 KiB L1D host.
+    const dif_factor_plan p800{4, 8, 5, 5};
+    CHECK(blk(800, p800, 8));
+    CHECK((build_dif_twiddle_set<double>(800, &p800).p0_block != 0) ==
+          dif_first_blocked(800, p800, sizeof(double), xsimd::batch<double>::size,
+                            poet::vector_register_count(), cpu_cache().l1d));
+}
+
 TEST_CASE("forced radix-32 chain check fires on a perturbed result (positive control)",
           "[iterative_dif]") {
     if (poet::vector_register_count() < 32) {

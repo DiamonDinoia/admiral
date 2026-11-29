@@ -756,3 +756,35 @@ TEMPLATE_TEST_CASE("one-shot pricing routes large primes on build+execute",
     CHECK(route_of(1009, admiral::effort::estimate) ==
           (admiral::detail::rader_beats_bluestein<TestType>(1009) ? "rader" : "bluestein"));
 }
+
+TEMPLATE_TEST_CASE("a catalog length takes the codelet", "[route]", float, double) {
+    using P = admiral::detail::plan_impl<TestType>;
+    const auto route = [](std::size_t n) {
+        return std::string(
+            P(n, true, std::size_t(1), nullptr, admiral::effort::estimate, false).route_name());
+    };
+    // The codelet is one pass. The chain over the same length makes two or more passes through
+    // scratch. The fitted ranking chose the chain at these lengths before the override.
+    const std::vector<std::size_t> chain_lengths = sizeof(TestType) == 4
+                                                       ? std::vector<std::size_t>{9, 18, 42, 50}
+                                                       : std::vector<std::size_t>{9, 27, 360};
+    // A sanitizer build trims the catalog (src/CodeletCatalog.cmake), and a length outside it
+    // has no codelet. 9 is in every catalog, so the loop always checks one codelet route.
+    REQUIRE(admiral::detail::is_codelet_catalog(9));
+    for (const std::size_t n : chain_lengths) {
+        CAPTURE(n);
+        if (admiral::detail::is_codelet_catalog(n))
+            CHECK(route(n) == "codelet");
+        else
+            CHECK(route(n) != "codelet");
+    }
+    // The codelet at a prime catalog length loses to Bluestein (f32 47 2.59x). The ranking already
+    // picks the codelet at f64 47 and, on x86-64-v3, at f32 59.
+    if constexpr (sizeof(TestType) == 4)
+        CHECK(route(47) != "codelet");
+    // 66..84 are 11-smooth and outside the catalog: the guard keeps them off the codelet.
+    for (std::size_t n = 66; n <= 84; ++n) {
+        CAPTURE(n);
+        CHECK(route(n) != "codelet");
+    }
+}

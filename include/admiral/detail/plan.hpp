@@ -438,7 +438,16 @@ private:
                 // The dif availability check pays a full chain election; the builder below
                 // would elect the same deterministic chain again, so hand it out.
                 if (rk == route_kind::iterative_dif) {
-                    if (detail::has_single_bit(size) || is_codelet_supported(size)) return rk;
+                    // A catalog codelet is the whole transform in one pass. The chain over the
+                    // same length makes two or more passes through scratch.
+                    // shortcut: a smooth catalog length skips the fitted dif rank because
+                    // codelet_cost_cyc_f32/f64 (math.hpp) is stale (2.3-3.5x too high) and
+                    // mis-ranks dif first. It loses 1.1-1.3x on x86-64-v3 (c2c f64 32 and 100,
+                    // r2c f64 64 and 200). Prime catalog lengths keep the ranking, because the
+                    // codelet loses to Bluestein there (f32 47 2.59x, 59 2.61x). Remove when the
+                    // table is refit and the ranking alone picks the codelet.
+                    if (detail::has_single_bit(size) || is_codelet_supported(size))
+                        return is_codelet_catalog(size) ? route_kind::codelet : rk;
                     const dif_factor_plan chain = detail::dif_elected_chain<T>(size);
                     // The fitted ranking models the base chain contract (strict). The
                     // relaxed generic-end chain is admitted only on the ladder below.

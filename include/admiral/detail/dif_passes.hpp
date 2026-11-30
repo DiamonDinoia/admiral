@@ -201,40 +201,67 @@ void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim,
     // An in-place pass rewrites the same IP vector slots it reads, so the column index can carry
     // the outer loop. The twiddles then leave the butterfly and one base pointer pair plus IP row
     // offsets stay live, in place of the ~30 strided streams the frame had to hold and reload.
+    // With AVX or AVX-512 the remainder column takes the same loop order under a lane mask: the
+    // b-outer tail below spills one address stream per row. SSE and NEON keep that tail, because
+    // xsimd runs their runtime-mask loads and stores one lane at a time.
     std::size_t amain = 0;
     if constexpr (InPlace && !dif_butterfly_wants_reload<IP>) {
         if (ido >= W && ccre == chre && ccim == chim && esi == eso) {
             amain = ido - ido % W;
             T* const re = chre;
             T* const im = chim;
-            for (std::size_t aa = 0; aa < amain; aa += W) {
+            // m is the lane mask of the remainder column, std::false_type for a full column.
+            const auto ip_col = [&](std::size_t aa, auto m) ADM_LAMBDA_ALWAYS_INLINE {
+                [[maybe_unused]] constexpr bool masked =  // cl C4189s where the read folds away
+                    !std::is_same_v<decltype(m), std::false_type>;
+                constexpr auto um = xsimd::unaligned_mode{};
+                const auto ld = [&](const T* p) ADM_LAMBDA_ALWAYS_INLINE {
+                    if constexpr (masked)
+                        return batch::load(p, m, um);
+                    else
+                        return batch::load_unaligned(p);
+                };
                 batch owr[IP - 1], owi[IP - 1];
                 poet::static_for<0, IP - 1>([&](const auto k) ADM_LAMBDA_ALWAYS_INLINE {
-                    owr[k] = batch::load_unaligned(twre + (k * ido + aa));
-                    owi[k] = batch::load_unaligned(twim + (k * ido + aa));
+                    owr[k] = ld(twre + (k * ido + aa));
+                    owi[k] = ld(twim + (k * ido + aa));
                 });
                 for (std::size_t b = 0; b < l1; ++b) {
                     const std::size_t o0 = aa * esi + idi * IP * b;
                     batch tr[IP], ti_arr[IP];
                     poet::static_for<0, IP>([&](const auto j) ADM_LAMBDA_ALWAYS_INLINE {
-                        tr[j] = batch::load_unaligned(re + (o0 + idi * j));
-                        ti_arr[j] = batch::load_unaligned(im + (o0 + idi * j));
+                        tr[j] = ld(re + (o0 + idi * j));
+                        ti_arr[j] = ld(im + (o0 + idi * j));
                     });
                     dif_butterfly<T, IP>(tr, ti_arr,
                                          [&](const auto k, batch sr, batch si)
                                              ADM_LAMBDA_ALWAYS_INLINE {
                         const std::size_t off = o0 + idi * k;
-                        if constexpr (k > 0u) {
+                        if constexpr (k > 0u && masked) {
+                            tw_store_masked(re + off, im + off, m, um, owr[k - 1u], owi[k - 1u], sr,
+                                            si);
+                        } else if constexpr (k > 0u) {
                             tw_store_unaligned(re + off, im + off, owr[k - 1u],
                                                           owi[k - 1u], sr, si);
+                        } else if constexpr (masked) {
+                            sr.store(re + off, m, um);
+                            si.store(im + off, m, um);
                         } else {
                             sr.store_unaligned(re + off);
                             si.store_unaligned(im + off);
                         }
                     });
                 }
+            };
+            for (std::size_t aa = 0; aa < amain; aa += W)
+                ip_col(aa, std::false_type{});
+            if constexpr (XSIMD_WITH_AVX) {
+                if (amain < ido)
+                    ip_col(amain, lane_prefix_mask<T>(ido - amain));
+                return;
+            } else if (amain == ido) {
+                return;
             }
-            if (amain == ido) return;
         }
     }
 
@@ -1076,20 +1103,30 @@ template<std::size_t IP, std::size_t R, std::size_t W>
     return true;
 }
 
+// The last pass multiplies by its scale only in the Scaled instance: dif_pass_last runs the
+// other instance when the caller's scale is exactly 1, where v * 1 == v keeps the same bits.
+template <bool Scaled, typename V>
+[[nodiscard]] ADM_ALWAYS_INLINE V last_scaled(V v, V sv) {
+    if constexpr (Scaled)
+        return v * sv;
+    else
+        return v;
+}
+
 // One stage-A output row of the last pass: R == 0 carries no twiddle, so its scale multiply
 // applies directly; every other row takes the scale prescaled into its twiddle pair, which
 // removes one multiply per output point of the pass.
-template<typename T, std::size_t IP, std::size_t R, typename V>
+template <typename T, bool Scaled, std::size_t IP, std::size_t R, typename V>
 [[nodiscard]] ADM_ALWAYS_INLINE std::pair<V, V> lane_stage_apply(V yr, V yi, V sv) {
     if constexpr (lane_row_is_one<IP, R, V::size>()) {
-        return {yr * sv, yi * sv};
+        return {last_scaled<Scaled>(yr, sv), last_scaled<Scaled>(yi, sv)};
     } else {
         alignas(V::arch_type::alignment()) static constexpr auto twr =
             lane_stage_twiddle<T, IP, R, V::size, false>();
         alignas(V::arch_type::alignment()) static constexpr auto twi =
             lane_stage_twiddle<T, IP, R, V::size, true>();
-        const V wr = V::load_aligned(twr.data()) * sv;
-        const V wi = V::load_aligned(twi.data()) * sv;
+        const V wr = last_scaled<Scaled>(V::load_aligned(twr.data()), sv);
+        const V wi = last_scaled<Scaled>(V::load_aligned(twi.data()), sv);
         return {piece_fnma(wi, yi, wr * yr), piece_fma(wr, yi, wi * yr)};
     }
 }
@@ -1160,16 +1197,23 @@ template<std::size_t IP>
 // Packed-complex Rows-aware tail leaf: one register per tile column carries the Rows live
 // rows as AoS re/im pairs (2 * Rows lanes), so the fill shuffles no zero row, the staged
 // grid stays in registers, and the packed lanes are exactly the Rows complex values the
-// emit stores at data + b + l1 * k. Rows is a plan fact (it is l1). The leaf takes the odd
-// square terminal splits, where the symmetric DFT keeps the radix_sym_dft value form at
-// 2 fma per (m, k) pair; the SoA plane form pays 4.
-template<typename T, bool Forward, std::size_t IP, std::size_t Rows, bool Chiplet = false>
-ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
-                                           const T* ccim,
-                                           std::complex<T>* data,
-                                           std::size_t l1, std::size_t b,
-                                           [[maybe_unused]] T scale_val,
-                                           const std::uint32_t* rowperm) {
+// emit stores at data + b + l1 * k. Rows is a plan fact (it is l1). The leaf takes the
+// square terminal splits. At an odd split the symmetric DFT keeps the radix_sym_dft value
+// form at 2 fma per (m, k) pair (the SoA plane form pays 4). At a power-of-two split the
+// planar tile would transpose and transform W - Rows zero rows.
+template <typename T, std::size_t IP, std::size_t Rows, bool Chiplet>
+inline constexpr bool dif_last_packed = [] {
+    constexpr auto s = dif_last_split<IP>();
+    return !std::is_void_v<xsimd::make_sized_batch_t<T, 2 * Rows>> &&
+           Rows < dif_last_batch<T, IP>::type::size && !Chiplet && s.first != 0 &&
+           s.first == s.second;
+}();
+
+template <typename T, bool Forward, std::size_t IP, std::size_t Rows, bool Chiplet = false,
+          bool Scaled = true>
+ADM_ALWAYS_INLINE ADM_FLATTEN void
+dif_pass_last_block(const T* ccre, const T* ccim, std::complex<T>* data, std::size_t l1,
+                    std::size_t b, [[maybe_unused]] T scale_val, const std::uint32_t* rowperm) {
     using batch_t = typename dif_last_batch<T, IP>::type;
     constexpr std::size_t W = batch_t::size;
     const auto row = [&](std::size_t i) ADM_LAMBDA_ALWAYS_INLINE -> std::size_t {
@@ -1202,7 +1246,8 @@ ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
                 // pass scale folded in.
                 sub_dft<T, G, batch_t>(
                     rr, ri, [&](const auto p, batch_t yr, batch_t yi) ADM_LAMBDA_ALWAYS_INLINE {
-                        const auto [fr, fi] = lane_stage_apply<T, IP, p, batch_t>(yr, yi, sv);
+                        const auto [fr, fi] =
+                            lane_stage_apply<T, Scaled, IP, p, batch_t>(yr, yi, sv);
                         fr.store_aligned(stg_re + (p * W + bb) * W);
                         fi.store_aligned(stg_im + (p * W + bb) * W);
                     });
@@ -1237,10 +1282,7 @@ ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
         {
             constexpr auto psplit = dif_last_split<IP>();
             using pk_t = xsimd::make_sized_batch_t<T, 2 * Rows>;
-            constexpr bool pk_path =
-                !std::is_void_v<pk_t> && Rows < W && !Chiplet && psplit.first != 0 &&
-                psplit.first == psplit.second && !detail::has_single_bit(psplit.first);
-            if constexpr (pk_path) {
+            if constexpr (dif_last_packed<T, IP, Rows, Chiplet>) {
                 constexpr std::size_t N = psplit.first;
                 constexpr std::size_t P = pk_t::size;
                 pk_t bt[IP];
@@ -1269,17 +1311,19 @@ ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
                 });
                 alignas(pk_t::arch_type::alignment()) T grid[IP * P];
                 const pk_t sv(scale_val);
-                // Stage A: one symmetric sub-DFT per strided column group, then the stage
+                // Stage A: one sub-DFT per strided column group, then the stage
                 // twiddle into the grid; stage B runs the transposed groups and emits each
                 // output the moment it is final. Same indices as the planar staged form.
                 poet::static_for<0, N>([&](const auto n) {
+                    // MSVC 19.44 cannot fold the captured n in the inner lambda (P2280, C2131).
+                    [[maybe_unused]] constexpr std::size_t n0 = n;
                     pk_t x[N];
                     poet::static_for<0, N>([&](const auto m) {
                         x[std::size_t(m)] = bt[std::size_t(n) + N * std::size_t(m)];
                     });
-                    granule_radix_sym<T, N, pk_t, true>(x, x);
+                    granule_sub_dft<T, N, pk_t, true>(x, x);
                     poet::static_for<0, N>([&](const auto k) {
-                        constexpr std::size_t e = (std::size_t(k) * std::size_t(n)) % IP;
+                        constexpr std::size_t e = (std::size_t(k) * n0) % IP;
                         granule_stage_twiddle<T, IP, e, pk_t, true>(x[std::size_t(k)])
                             .store_aligned(grid + (std::size_t(k) * N + std::size_t(n)) * P);
                     });
@@ -1290,10 +1334,11 @@ ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
                         x[std::size_t(n)] =
                             pk_t::load_aligned(grid + (std::size_t(r) * N + std::size_t(n)) * P);
                     });
-                    granule_radix_sym<T, N, pk_t, true>(x, x);
+                    granule_sub_dft<T, N, pk_t, true>(x, x);
                     poet::static_for<0, N>([&](const auto k2) {
-                        pk_t o = x[std::size_t(k2)] * sv;
-                        if constexpr (!Forward) o = granule_swp(o);
+                        pk_t o = last_scaled<Scaled>(x[std::size_t(k2)], sv);
+                        if constexpr (!Forward)
+                            o = granule_swp(o);
                         o.store_unaligned(reinterpret_cast<T*>(
                             data + b + l1 * (std::size_t(r) + N * std::size_t(k2))));
                     });
@@ -1363,7 +1408,8 @@ ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
             alignas(batch_t::arch_type::alignment()) T ai[IP * W];
             const batch_t sv(scale_val);
             const auto emit = [&](const auto k, batch_t sr, batch_t si) ADM_LAMBDA_ALWAYS_INLINE {
-                const auto [xr, xi] = plane_vals<Forward>(sr * sv, si * sv);
+                const auto [xr, xi] =
+                    plane_vals<Forward>(last_scaled<Scaled>(sr, sv), last_scaled<Scaled>(si, sv));
                 T* dst = reinterpret_cast<T*>(data + b + l1 * std::size_t(k));
                 if constexpr (Rows == W) {
                     aos_interleave<T>(dst, xr, xi);
@@ -1402,7 +1448,8 @@ ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
         // `emit_direct` stores each output pair when the `butterfly` makes it. So no
         // output array is live in the two branches below.
         const auto emit_direct = [&](const auto k, batch_t yr, batch_t yi) {
-            const auto [xr, xi] = plane_vals<Forward>(yr * sv, yi * sv);
+            const auto [xr, xi] =
+                plane_vals<Forward>(last_scaled<Scaled>(yr, sv), last_scaled<Scaled>(yi, sv));
             T* dst = reinterpret_cast<T*>(data + b + l1 * std::size_t(k));
             if constexpr (Rows == W) {
                 aos_interleave<T>(dst, xr, xi);
@@ -1437,13 +1484,24 @@ ADM_ALWAYS_INLINE ADM_FLATTEN void dif_pass_last_block(const T* ccre,
     }
 }
 
+template <typename T, std::size_t IP, bool Chiplet, std::size_t... Rows>
+constexpr std::uint64_t dif_last_packed_rows(std::index_sequence<Rows...>) {
+    static_assert(((Rows < 64) && ...), "one uint64 bit per tail row");
+    return ((std::uint64_t(dif_last_packed<T, IP, Rows, Chiplet>) << Rows) | ... | 0u);
+}
 
+// Both dif_pass_last instances share this tail table, and only a packed row adds the unscaled
+// copy. A table per Scaled value doubled the compile time of the dif TUs.
 template<typename T, bool Forward, std::size_t IP, bool Chiplet = false>
 struct dif_last_tail_invoke_t {
     template<std::size_t Rows>
     void operator()(const T* ccre, const T* ccim,
                     std::complex<T>* data, std::size_t l1, std::size_t b, T scale_val,
                     const std::uint32_t* rowperm) const {
+        if constexpr (dif_last_packed<T, IP, Rows, Chiplet>)
+            if (scale_val == T(1))
+                return dif_pass_last_block<T, Forward, IP, Rows, Chiplet, false>(
+                    ccre, ccim, data, l1, b, scale_val, rowperm);
         dif_pass_last_block<T, Forward, IP, Rows, Chiplet>(ccre, ccim, data, l1, b, scale_val,
                                                   rowperm);
     }
@@ -1451,14 +1509,15 @@ struct dif_last_tail_invoke_t {
 template<typename T, bool Forward, std::size_t IP, bool Chiplet = false>
 inline constexpr dif_last_tail_invoke_t<T, Forward, IP, Chiplet> dif_last_tail_invoke{};
 
-template<typename T, bool Forward, std::size_t IP, bool Chiplet = false>
-void dif_pass_last(const T* ccre, const T* ccim,
-                   std::complex<T>* data,
-                   std::size_t l1, [[maybe_unused]] std::size_t ido,
-                   [[maybe_unused]] const T* twre,
-                   [[maybe_unused]] const T* twim,
-                   [[maybe_unused]] T scale_val = T(1),
+template <typename T, bool Forward, std::size_t IP, bool Chiplet = false, bool Scaled = true>
+void dif_pass_last(const T* ccre, const T* ccim, std::complex<T>* data, std::size_t l1,
+                   [[maybe_unused]] std::size_t ido, [[maybe_unused]] const T* twre,
+                   [[maybe_unused]] const T* twim, [[maybe_unused]] T scale_val = T(1),
                    const std::uint32_t* rowperm = nullptr) {
+    if constexpr (Scaled)
+        if (scale_val == T(1))
+            return dif_pass_last<T, Forward, IP, Chiplet, false>(ccre, ccim, data, l1, ido, twre,
+                                                                 twim, scale_val, rowperm);
     using batch_t = typename dif_last_batch<T, IP>::type;
     constexpr std::size_t W = batch_t::size;
     assert(ido == 1);
@@ -1478,17 +1537,27 @@ void dif_pass_last(const T* ccre, const T* ccim,
     // /fp:fast (1-2 ulp in the stage-twiddle multiplies) and the output bits then move with
     // the caller's allocator.
     const std::size_t peel = l1 > 4u * W ? aos_store_align_peel<T, W>(data, l1, l1) : 0;
-    const std::size_t tail0 = l1 - W;
+    // A remainder that the packed leaf takes runs as one Rows tail in place of a full block that
+    // recomputes W - rem rows. The tail is address-free at any l1. The l1 <= 4W bound is a cost
+    // choice, not a bit condition: above 4W the recomputed rows are under 1/4 of the pass, and
+    // the tail is not measured there.
+    static_assert(W <= 64, "packed holds one uint64 bit per tail row");
+    constexpr std::uint64_t packed = dif_last_packed_rows<T, IP, Chiplet>(dif_last_tail_seq<W>{});
+    const std::size_t rem = l1 <= 4u * W && ((packed >> (l1 % W)) & 1u) ? l1 % W : 0;
+    if (rem != 0)
+        poet::dispatch(dif_last_tail_invoke<T, Forward, IP, Chiplet>,
+                       poet::dispatch_param<dif_last_tail_seq<W>>{rem}, ccre, ccim, data, l1,
+                       l1 - rem, scale_val, rowperm);
+    const std::size_t tail0 = l1 - rem - W;
     std::size_t b = 0;
     for (;;) {
-        dif_pass_last_block<T, Forward, IP, W, Chiplet>(ccre, ccim, data, l1, b, scale_val,
-                                                        rowperm);
+        dif_pass_last_block<T, Forward, IP, W, Chiplet, Scaled>(ccre, ccim, data, l1, b, scale_val,
+                                                                rowperm);
         if (b >= tail0) break;
         b = (b == 0 && peel != 0 && peel <= tail0) ? peel
           : (b + W <= tail0 ? b + W : tail0);
     }
 }
-
 }
 }
 

@@ -22,16 +22,37 @@ using namespace admiral::detail;
 namespace {
 
 // Returns the max pointwise error in ulp of max|ref|, so a caller can report the worst chain.
+// The scale check runs the chain at k = 2.5, 1/N and -1 against k times the unit-scale result.
+// A unit scale runs the last pass without its scale multiply, any other scale with it, so the
+// check compares the two instances. A dropped or doubled scale deviates by about |k - 1|.
 template<typename T, bool Forward>
 double check_iterative_vs_reference(std::size_t N, const dif_factor_plan* forced = nullptr) {
     const auto x = make_input<T>(N);
     const auto ref = reference_dft<T, long double>(x, Forward);
 
-    std::vector<std::complex<T>> got(x.begin(), x.end());
     const auto dtw = build_dif_twiddle_set<T>(N, forced);
     std::vector<T> cc0re(N), cc0im(N), cc1re(N), cc1im(N);
-    dif_dispatch<T>(Forward, got.data(), got.data(), N, cc0re.data(), cc0im.data(),
-                    cc1re.data(), cc1im.data(), dtw);
+    const auto run = [&](T k) {
+        std::vector<std::complex<T>> v(x.begin(), x.end());
+        dif_dispatch<T>(Forward, v.data(), v.data(), N, cc0re.data(), cc0im.data(), cc1re.data(),
+                        cc1im.data(), dtw, k);
+        return v;
+    };
+    const auto got = run(T(1));
+    for (const T k : {T(2.5), T(1) / T(N), T(-1)}) {
+        // The plan scales N = 1 itself; the driver returns at N <= 1 and skips the scale.
+        if (N == 1)
+            break;
+        const auto sc = run(k);
+        double worst = 0, mag = 0;
+        for (std::size_t i = 0; i < N; ++i) {
+            const std::complex<double> a(got[i]), b(sc[i]);
+            worst = std::max(worst, std::abs(b - double(k) * a));
+            mag = std::max(mag, std::abs(double(k)) * std::abs(a));
+        }
+        CAPTURE(k);
+        CHECK(worst <= 64 * double(std::numeric_limits<T>::epsilon()) * mag);
+    }
 
     require_close(std::vector<std::complex<double>>(got.begin(), got.end()), ref, fft_tol<T>());
     return require_close_pointwise(got, ref);
@@ -49,9 +70,9 @@ void check_sizes(std::initializer_list<std::size_t> sizes) {
 }
 
 TEST_CASE("iterative DIF matches the reference DFT: 7-smooth composites", "[iterative_dif]") {
-    check_sizes({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 16, 24, 25, 27, 28, 30, 32, 35,
-                 36, 48, 49, 56, 60, 63, 64, 105, 120, 125, 128, 175, 189, 210, 240, 256,
-                 315, 360, 420, 512});
+    check_sizes({1,   2,   3,   4,   5,   6,   7,   8,   9,   10,  12,  15,  16,  24,
+                 25,  27,  28,  30,  32,  35,  36,  48,  49,  56,  60,  63,  64,  105,
+                 120, 125, 128, 175, 189, 210, 240, 256, 315, 360, 420, 512, 1000});
 }
 
 TEST_CASE("iterative DIF matches the reference DFT: 11-smooth sizes", "[iterative_dif]") {
@@ -181,6 +202,149 @@ TEST_CASE("iterative DIF matches the reference DFT: forced in-place column form 
     check_iterative_vs_reference<float, false>(N, &plan);
     check_iterative_vs_reference<double, true>(N, &plan);
     check_iterative_vs_reference<double, false>(N, &plan);
+}
+
+namespace {
+
+// The packed tail rows of a last radix 4 and 16 at each batch width. A dif_last_packed change
+// that adds or drops a row fails to compile here.
+template <typename T, std::size_t IP>
+constexpr std::size_t last_w = dif_last_batch<T, IP>::type::size;
+template <typename T, std::size_t IP>
+constexpr std::uint64_t packed_tail_rows =
+    dif_last_packed_rows<T, IP, false>(dif_last_tail_seq<last_w<T, IP>>{});
+static_assert(dif_last_packed<float, 4, 2, false> && !dif_last_packed<float, 4, 2, true>);
+static_assert(packed_tail_rows<float, 4> == 0x4);
+static_assert(packed_tail_rows<double, 4> == (last_w<double, 4> == 4 ? 0x6 : 0x2));
+// Radix 16 splits 4 x 4 only with 3 * 4 + 6 = 18 vector registers, so 16-register tiers pack none.
+constexpr bool split16 = poet::vector_register_count() >= 18;
+static_assert(packed_tail_rows<float, 16> == (!split16                  ? 0x0
+                                              : last_w<float, 16> == 16 ? 0x114
+                                              : last_w<float, 16> == 8  ? 0x14
+                                                                        : 0x4));
+static_assert(packed_tail_rows<double, 16> == (!split16                  ? 0x0
+                                               : last_w<double, 16> == 8 ? 0x16
+                                               : last_w<double, 16> == 4 ? 0x6
+                                                                         : 0x2));
+
+using chain_list = std::initializer_list<std::pair<std::size_t, dif_factor_plan>>;
+
+// True when one chain with last radix IP runs l1 % W as a packed tail at l1 in (3W, 4W] and
+// another has a packed l1 % W above 4W, where the full blocks overlap: both sides of the bound.
+template <typename T, std::size_t IP>
+bool rem_tail_bounds(chain_list chains) {
+    constexpr std::size_t W = last_w<T, IP>;
+    bool in = false, above = false;
+    for (const auto& [N, plan] : chains) {
+        const std::size_t l1 = N / IP;
+        if (plan[plan.count - 1] != IP || !(packed_tail_rows<T, IP> >> (l1 % W) & 1u))
+            continue;
+        in = in || (l1 > 3 * W && l1 <= 4 * W);
+        above = above || l1 > 4 * W;
+    }
+    return in && above;
+}
+
+// Bit 1 of ip_mask is the second pass: the plan rule must put it in place.
+void require_second_pass_in_place(chain_list chains) {
+    for (const auto& [N, plan] : chains) {
+        CAPTURE(N);
+        REQUIRE((build_dif_twiddle_set<float>(N, &plan).ip_mask >> 1 & 1u) == 1u);
+        REQUIRE((build_dif_twiddle_set<double>(N, &plan).ip_mask >> 1 & 1u) == 1u);
+    }
+}
+
+void check_chains(chain_list chains) {
+    for (const auto& [N, plan] : chains) {
+        const std::size_t last_radix = plan[plan.count - 1];
+        CAPTURE(N, last_radix);
+        check_iterative_vs_reference<float, true>(N, &plan);
+        check_iterative_vs_reference<float, false>(N, &plan);
+        check_iterative_vs_reference<double, true>(N, &plan);
+        check_iterative_vs_reference<double, false>(N, &plan);
+    }
+}
+
+} // namespace
+
+TEST_CASE("iterative DIF matches the reference DFT: forced packed last-pass tails, radix 2-8",
+          "[iterative_dif]") {
+    // No radix here needs 32 vector registers, so every tier runs these chains. A last radix 4
+    // runs at W = 4 (2 at f64 on 128-bit tiers). l1 < W takes the packed leaf if l1 is a packed
+    // row. l1 in (W, 4W] runs l1 % W as one packed tail if l1 % W is a packed row, else the
+    // full blocks overlap. The last radices 2, 3, 4, 5 and 8 put the scale check on each emit.
+    check_chains({
+        {8, {2, 4}},
+        {12, {3, 4}},
+        {16, {4, 4}},
+        {20, {5, 4}},
+        {24, {2, 3, 4}},
+        {40, {2, 5, 4}},
+        {16, {8, 2}},
+        {12, {4, 3}},
+        {20, {4, 5}},
+        {32, {4, 8}},
+        {64, {8, 8}},
+        {400, {2, 8, 5, 5}},
+    });
+    // The second pass runs in place with ido 10 to 27. With AVX its remainder column takes the
+    // masked loop at remainders 1 to 7 (W = 8), 1 to 3 (W = 4) and 5, 9 and 11 (W = 16). SSE and
+    // NEON take the b-outer tail.
+    const chain_list masked = {
+        {80, {2, 4, 5, 2}},  {88, {2, 4, 11}},       {96, {2, 4, 4, 3}},
+        {112, {2, 4, 7, 2}}, {120, {2, 4, 5, 3}},    {168, {2, 4, 7, 3}},
+        {200, {2, 4, 5, 5}}, {216, {2, 4, 3, 3, 3}}, {300, {4, 3, 5, 5}},
+    };
+    check_chains(masked);
+    require_second_pass_in_place(masked);
+    // l1 14 sits in (3W, 4W] at W = 4 and l1 7 at W = 2. l1 18 and 9 sit just above 4W.
+    const chain_list rem_tail = {
+        {56, {2, 7, 4}},
+        {28, {7, 4}},
+        {72, {2, 3, 3, 4}},
+        {36, {3, 3, 4}},
+    };
+    check_chains(rem_tail);
+    REQUIRE(rem_tail_bounds<float, 4>(rem_tail));
+    REQUIRE(rem_tail_bounds<double, 4>(rem_tail));
+}
+
+TEST_CASE("iterative DIF matches the reference DFT: forced packed last-pass tails, radix 9-25",
+          "[iterative_dif]") {
+    if (poet::vector_register_count() < 32) {
+        SKIP("radix 9/16/25 need dif_wide_radices (>= 32 vector registers)");
+    }
+    // A last radix 16 with l1 < W runs the packed power-of-two leaf (Rows = l1) if l1 is a packed
+    // row. A last pass with W < l1 <= 4W runs l1 % W as one packed tail if l1 % W is a packed
+    // row. The radix-8 pass of 5 x 8 x 25 runs in place with ido 25, so with AVX-512 its
+    // remainder column takes the masked loop.
+    check_chains({
+        {32, {2, 16}},
+        {64, {4, 16}},
+        {128, {8, 16}},
+        {36, {9, 4}},
+        {72, {9, 2, 4}},
+        {144, {3, 3, 16}},
+        {160, {5, 2, 16}},
+        {192, {3, 4, 16}},
+        {288, {9, 2, 16}},
+        {300, {4, 3, 25}},
+        {320, {5, 4, 16}},
+        {384, {3, 8, 16}},
+        {1000, {5, 8, 25}},
+    });
+    // l1 50 (W = 16) and 25 (W = 8) sit in (3W, 4W] with AVX-512, l1 14 (W = 4) and 7 (W = 2)
+    // with NEON. Above 4W, l1 66 runs a packed tail at W = 4, 8 and 16, and l1 25 at W = 2.
+    const chain_list rem_tail = {
+        {800, {2, 5, 5, 16}}, {400, {5, 5, 16}}, {1056, {2, 3, 11, 16}},
+        {224, {2, 7, 16}},    {112, {7, 16}},
+    };
+    check_chains(rem_tail);
+    REQUIRE(rem_tail_bounds<float, 16>(rem_tail));
+    REQUIRE(rem_tail_bounds<double, 16>(rem_tail));
+    const dif_factor_plan p1000{5, 8, 25};
+    REQUIRE((build_dif_twiddle_set<float>(1000, &p1000).ip_mask >> 1 & 1u) == 1u);
+    REQUIRE((build_dif_twiddle_set<double>(1000, &p1000).ip_mask >> 1 & 1u) == 1u);
 }
 
 TEST_CASE("the two-factor first-pass table fires on the L1D footprint",

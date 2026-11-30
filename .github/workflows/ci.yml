@@ -279,6 +279,10 @@ jobs:
         run: >
           scripts/check_flags.sh build/${{ matrix.preset }}
           want:-fsanitize= want:-O1 not:-Og want:=x86-64-v2 not:=native
+      # tsan shares the list above, so the UBSan abort flag is asserted for asan only.
+      - name: Assert UBSan aborts
+        if: matrix.preset == 'asan'
+        run: scripts/check_flags.sh build/asan want:-fno-sanitize-recover=all
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }} --timeout 900 --no-tests=error
         env: {TSAN_OPTIONS: "handle_segv=0"}

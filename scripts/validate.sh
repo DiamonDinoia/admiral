@@ -72,9 +72,11 @@ arm_sanitize() {
         command -v "$cxx" >/dev/null || { echo "=== san-$san: skipped, $cxx not on PATH"; skipped+=("san-$san"); continue; }
 
         local cxxflags=-O1
+        local -a extra=()
         [[ $cxx == clang++ ]] && cxxflags="-O1 -fconstexpr-steps=100000000"
+        [[ $san == address+undefined ]] && { cxxflags+=" -fno-sanitize-recover=all"; extra=(want:-fno-sanitize-recover=all); }
         run_arm "san-${san//+/-}" "want:-fsanitize=${san/+/,}" "want:-O1" \
-            "want:-march=x86-64-v2" "not:-march=native" -- \
+            "want:-march=x86-64-v2" "not:-march=native" "${extra[@]}" -- \
             -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_BUILD_TYPE=Debug \
             -DADM_TARGET_ARCH=x86-64-v2 \
             -DCMAKE_CXX_FLAGS="$cxxflags -fsanitize=${san/+/,} -fno-omit-frame-pointer -g" \

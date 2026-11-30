@@ -30,7 +30,7 @@
         "ADM_BUILD_BENCHMARKS": "OFF",
         "CMAKE_CXX_COMPILER": "clang++",
         "ADM_TARGET_ARCH": "none",
-        "CMAKE_CXX_FLAGS": "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -g",
+        "CMAKE_CXX_FLAGS": "-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
       }
     },

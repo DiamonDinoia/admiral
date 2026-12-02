@@ -9,6 +9,7 @@
 #include <vector>
 #include "cxx_compat.hpp"
 
+#include "bluestein.hpp"
 #include "ct_math.hpp"
 #include "dif_driver.hpp"
 #include "four_step.hpp"
@@ -33,65 +34,91 @@ enum class rader_inner_kind { codelet, iterative_dif, four_step };
     return rader_inner_supported(p - 1);
 }
 
-inline constexpr double kDifCostPerNLogN = 0.95;
-
-inline constexpr double kRaderCostPerElement = 17.0;
-
-[[nodiscard]] inline double dif_model_cost(std::size_t N) {
-    return kDifCostPerNLogN * double(N) * std::log2(double(N));
+[[nodiscard]] inline rader_inner_kind rader_pick_inner(std::size_t L) {
+    if (is_codelet_catalog(L)) return rader_inner_kind::codelet;
+    if (detail::has_single_bit(L) || is_codelet_supported(L))
+        return rader_inner_kind::iterative_dif;
+    return rader_inner_kind::four_step;
 }
 
-[[nodiscard]] inline double estimated_plan_cost(std::size_t N);
+// Fitted, no counted form holds: cycles per W-lane vector per octave of a dif FFT. The median of
+// the Bluestein pads, f32 and f64, AVX-512 and AVX2 builds. It under-prices the dif Rader inner at
+// AVX-512. line_work_cyc has no 1/W term, so it misprices the pads by ISA and loses one-shot picks.
+inline constexpr double kDifCycPerVectorOctave = 3.65;
 
+// Cycles for one FFT of length n: the catalog codelet, else the dif (or six-step) n log2 n law.
+// shortcut: the catalog table is one ISA with no 1/W term, so a codelet inner or pad is mispriced
+// on other ISAs; refit the table per ISA when a codelet length decides a prime route.
+template<typename T>
+[[nodiscard]] inline double fft_model_cyc(std::size_t n) {
+    if (is_codelet_catalog(n)) return leaf_cost_cyc<T>(n);
+    constexpr double W = double(xsimd::batch<T>::size);
+    return kDifCycPerVectorOctave * double(n) / W * std::log2(double(n));
+}
+
+// Cycles for one Rader inner transform of length L, on the route rader_pick_inner runs.
+template<typename T>
+[[nodiscard]] inline double rader_inner_cyc(std::size_t L) {
+    if (rader_pick_inner(L) != rader_inner_kind::four_step) return fft_model_cyc<T>(L);
+    const four_step_split s = choose_four_step_split_exec<T>(L);
+    return gate_four_step_cost(s.n1, s.n2);
+}
+
+// Fitted, no counted form holds: cycles per element outside the FFTs, medians for p > 512 of
+// the same runs. Rader: gather, bhat multiply, scatter. Bluestein: chirp, zero pad, kernel.
+inline constexpr double kRaderCycPerElementF32 = 5.02;
+inline constexpr double kRaderCycPerElementF64 = 7.87;
+inline constexpr double kBluesteinCycPerPadF32 = 1.76;
+inline constexpr double kBluesteinCycPerPadF64 = 3.52;
+
+// Execute cycles of Rader at prime p: two inner transforms of p-1 plus the per-element passes.
+template<typename T>
 [[nodiscard]] inline double rader_model_cost(std::size_t p) {
-    return 2.0 * estimated_plan_cost(p - 1) + kRaderCostPerElement * double(p);
+    constexpr double a = sizeof(T) == 4 ? kRaderCycPerElementF32 : kRaderCycPerElementF64;
+    return 2.0 * rader_inner_cyc<T>(p - 1) + a * double(p);
 }
 
-[[nodiscard]] inline double estimated_plan_cost(std::size_t N) {
-    if (N <= 1) return 0.0;
-    if (N <= kFourStepLeafMax && is_codelet_catalog(N)) return gate_leaf_cyc(N);
-    if (detail::has_single_bit(N) || is_codelet_supported(N)) return dif_model_cost(N);
-    const four_step_split s = choose_four_step_split(N);
-    if (s.valid()) {
-        const double c = gate_four_step_cost(s.n1, s.n2);
-        if (c < bluestein_model_cost(N)) return c;
-    }
-    if (rader_supported(N)) return rader_model_cost(N);
-    return bluestein_model_cost(N);
+// Execute cycles of Bluestein at n: two FFTs on the pad it runs plus the per-pad-element passes.
+template<typename T>
+[[nodiscard]] inline double bluestein_exec_cost(std::size_t n) {
+    constexpr double b = sizeof(T) == 4 ? kBluesteinCycPerPadF32 : kBluesteinCycPerPadF64;
+    const std::size_t M = bluestein_pick_pad<T>(n);
+    return 2.0 * fft_model_cyc<T>(M) + b * double(M);
 }
 
-// One-shot build costs (effort::fast): what a plan ctor spends before the first execute.
-// Fitted to the measured one-shot arms (fresh plan+execute per call, 2026-11-03): the
-// model's build+execute ratio must track the measured rader/bluestein totals, 1.39 at
-// 65537 f64, 1.23 at 1009 f64, 1.05 at 97 f64. The gate adds these to the execute model,
-// so a plan thrown away after one run pays build+execute.
-inline constexpr double kRaderBuildPerElement = 125.0;
+// Fitted, no counted form holds: one-shot build cycles per element outside the counted FFT.
+// Least squares on relative error over measured fresh plans, f32 and f64, AVX-512 and AVX2.
+// Rader per inner element: generator powers, bhat, inner plan; a four_step plan adds its twiddle
+// table. Bluestein per pad element: a scalar part plus a W-lane vector part.
+inline constexpr double kRaderBuildPerElementDif = 53.0;
+inline constexpr double kRaderBuildPerElementFourStep = 327.1;
+inline constexpr double kBluesteinBuildPerPad = 9.85;
+inline constexpr double kBluesteinBuildPerPadVector = 50.3;
 
+// Build cycles of Rader at prime p: the per-element passes plus the bhat transform.
+template<typename T>
 [[nodiscard]] inline double rader_build_cost(std::size_t p) {
-    return kRaderBuildPerElement * double(p - 1) + estimated_plan_cost(p - 1);
+    const std::size_t L = p - 1;
+    const double rho = rader_pick_inner(L) == rader_inner_kind::four_step
+                           ? kRaderBuildPerElementFourStep
+                           : kRaderBuildPerElementDif;
+    return rho * double(L) + rader_inner_cyc<T>(L);
 }
 
-inline constexpr double kBluesteinBuildPerPadLog = 0.55;
-inline constexpr double kBluesteinBuildPerElement = 4.0;
-
-[[nodiscard]] inline double bluestein_build_cost(std::size_t N) {
-    const std::size_t pad = bluestein_choose_pad(N);
-    return kBluesteinBuildPerPadLog * double(pad) * std::log2(double(pad)) +
-           kBluesteinBuildPerElement * double(N);
+// Build cycles of Bluestein at n: the per-pad-element passes plus the kernel transform.
+template<typename T>
+[[nodiscard]] inline double bluestein_build_cost(std::size_t n) {
+    constexpr double W = double(xsimd::batch<T>::size);
+    const std::size_t M = bluestein_pick_pad<T>(n);
+    return (kBluesteinBuildPerPad + kBluesteinBuildPerPadVector / W) * double(M)
+           + fft_model_cyc<T>(M);
 }
-
-inline constexpr double kRaderGateF32 = 1.0;
-inline constexpr double kRaderGateF64Wide = 1.06;
-inline constexpr double kRaderGateF64Narrow = 1.30;
 
 template<typename T>
 [[nodiscard]] inline bool rader_beats_bluestein(std::size_t p, bool with_build = false) {
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    constexpr double ratio =
-        sizeof(T) == 4 ? kRaderGateF32 : (W >= 8 ? kRaderGateF64Wide : kRaderGateF64Narrow);
-    const double r = rader_model_cost(p) + (with_build ? rader_build_cost(p) : 0.0);
-    const double b = bluestein_model_cost(p) + (with_build ? bluestein_build_cost(p) : 0.0);
-    return r < ratio * b;
+    const double r = rader_model_cost<T>(p) + (with_build ? rader_build_cost<T>(p) : 0.0);
+    const double b = bluestein_exec_cost<T>(p) + (with_build ? bluestein_build_cost<T>(p) : 0.0);
+    return r < b;
 }
 
 template<typename T>
@@ -124,7 +151,7 @@ public:
         for (std::size_t q = 1; q < m.L; ++q) m.gpow[q] = mul_mod(m.gpow[q - 1], g);
         for (std::size_t q = 0; q < m.L; ++q) m.ginvpow[q] = m.gpow[(m.L - q) % m.L];
 
-        m.inner = pick_inner(m.L);
+        m.inner = rader_pick_inner(m.L);
         if (m.inner == rader_inner_kind::iterative_dif) {
             m.inner_tw = build_dif_twiddle_set<T>(m.L, nullptr);
         } else if (m.inner == rader_inner_kind::four_step) {
@@ -206,12 +233,6 @@ private:
         four_step_split inner_split{};
         std::vector<std::complex<T>> inner_fs_fwd, inner_fs_inv;
     } m;
-
-    static rader_inner_kind pick_inner(std::size_t L) {
-        if (is_codelet_catalog(L)) return rader_inner_kind::codelet;
-        if (detail::has_single_bit(L) || is_codelet_supported(L)) return rader_inner_kind::iterative_dif;
-        return rader_inner_kind::four_step;
-    }
 
     template<bool Forward>
     void run_inner(std::complex<T>* buf) const {

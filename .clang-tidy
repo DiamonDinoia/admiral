@@ -123,10 +123,10 @@ Checks:
   # ---- Misc (curated) ----------------------------------------------------
   - 'misc-const-correctness'
   - '-misc-no-recursion'
-  # OFF: the plan cost estimators ARE recursive by construction. `estimated_plan_cost`
-  # descends into `rader_model_cost` and `dif_measured_cost` to price a sub-plan, and the
-  # depth is bounded by the factorization, not by input size. The check targets code with a
-  # hard stack budget; rewriting these into an explicit stack buys nothing here.
+  # OFF: the plan cost estimator `dif_measured_cost` IS recursive by construction. It
+  # prices a composite radix from its coprime factors, and the depth is bounded by the
+  # factorization, not by input size. The check targets code with a
+  # hard stack budget; rewriting it into an explicit stack buys nothing here.
   - 'misc-redundant-expression'
   - 'misc-throw-by-value-catch-by-reference'
   - 'misc-uniqueptr-reset-release'

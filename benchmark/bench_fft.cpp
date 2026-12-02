@@ -951,12 +951,13 @@ void decomp_report(const std::vector<std::size_t>& sizes) {
         const d::four_step_split fs = d::choose_four_step_split(N);
         const double fs_cost = fs.valid() ? d::gate_four_step_cost(fs.n1, fs.n2) : INF;
         const bool smooth = admiral::detail::has_single_bit(N) || d::is_codelet_supported(N);
-        const double dif_cost = smooth ? d::dif_model_cost(N) : INF;
+        const double dif_cost = smooth ? d::fft_model_cyc<T>(N) : INF;
         const double cod_cost = (N <= d::kFourStepLeafMax && d::is_codelet_catalog(N))
                                     ? d::gate_leaf_cyc(N) : INF;
-        const double blue_cost = d::bluestein_model_cost(N);
+        const double blue_cost = d::bluestein_exec_cost<T>(N);
         const bool prime = d::ct_is_prime(static_cast<unsigned>(N));
-        const double rader_cost = (prime && d::rader_supported(N)) ? d::rader_model_cost(N) : INF;
+        const double rader_cost =
+            (prime && d::rader_supported(N)) ? d::rader_model_cost<T>(N) : INF;
 
         struct C { double c; const char* name; } cands[] = {
             {cod_cost, "codelet"}, {dif_cost, "iterative_dif"},
@@ -1334,8 +1335,8 @@ void model_dump(std::size_t lo, std::size_t hi) {
         if (const auto s = d::choose_four_step_split(N); s.valid())
             emit("four_step", d::gate_four_step_cost(s.n1, s.n2));
         if (d::rader_supported(N))
-            emit("rader", d::rader_model_cost(N));
-        emit("bluestein", d::bluestein_model_cost(N));
+            emit("rader", d::rader_model_cost<T>(N));
+        emit("bluestein", d::bluestein_exec_cost<T>(N));
     }
 }
 

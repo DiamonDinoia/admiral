@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <stdexcept>
@@ -307,40 +308,69 @@ TEMPLATE_TEST_CASE("plan rejects bad sizes and handles N==1", "[coverage][route]
     }
 }
 
-TEST_CASE("estimated_plan_cost takes each modeled route", "[coverage][route]") {
+TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][route]", float,
+                   double) {
     using namespace admiral::detail;
-
-    REQUIRE(estimated_plan_cost(0) == 0.0);
-    REQUIRE(estimated_plan_cost(1) == 0.0);
-
-    std::size_t n_fs = 0;
-    for (std::size_t N = 65; N < 4096 && !n_fs; ++N) {
-        if (admiral::detail::has_single_bit(N) || is_codelet_supported(N)) continue;
-        const four_step_split s = choose_four_step_split(N);
-        if (s.valid() && gate_four_step_cost(s.n1, s.n2) < bluestein_model_cost(N)) n_fs = N;
-    }
-    REQUIRE(n_fs != 0);
-    {
-        const four_step_split s = choose_four_step_split(n_fs);
-        REQUIRE(estimated_plan_cost(n_fs) == gate_four_step_cost(s.n1, s.n2));
+    using T = TestType;
+    constexpr double W = double(xsimd::batch<T>::size);
+    // Relative 1e-12: FMA contraction may round the library and the test sums apart.
+    const auto near = [](double x, double y) { return std::abs(x - y) <= 1e-12 * std::abs(y); };
+    CHECK(near(fft_model_cyc<T>(1024), kDifCycPerVectorOctave * 1024.0 / W * 10.0));
+    // Every catalog length reads its codelet cost. A sanitizer build trims the catalog.
+    for (const std::size_t n : CODELET_CATALOG_SIZES) {
+        CAPTURE(n);
+        CHECK(fft_model_cyc<T>(n) == leaf_cost_cyc<T>(n));
     }
 
-    std::size_t p_rader = 0;
-    for (std::size_t p = 65; p < 4096 && !p_rader; ++p)
-        if (rader_supported(p)) p_rader = p;
-    REQUIRE(p_rader != 0);
-    REQUIRE(estimated_plan_cost(p_rader)
-            == 2.0 * estimated_plan_cost(p_rader - 1) + 17.0 * double(p_rader));
+    const double a = sizeof(T) == 4 ? kRaderCycPerElementF32 : kRaderCycPerElementF64;
+    const double b = sizeof(T) == 4 ? kBluesteinCycPerPadF32 : kBluesteinCycPerPadF64;
+    std::size_t inner_kinds[3] = {0, 0, 0};
+    for (std::size_t p = 67; p < 5000; ++p) {
+        if (!rader_supported(p)) continue;
+        CAPTURE(p);
+        const std::size_t L = p - 1;
+        const rader_inner_kind kind = rader_pick_inner(L);
+        ++inner_kinds[std::size_t(kind)];
+        double inner = fft_model_cyc<T>(L);
+        if (kind == rader_inner_kind::four_step) {
+            const four_step_split s = choose_four_step_split_exec<T>(L);
+            REQUIRE(s.valid());
+            inner = gate_four_step_cost(s.n1, s.n2);
+        }
+        REQUIRE(near(rader_inner_cyc<T>(L), inner));
+        REQUIRE(near(rader_model_cost<T>(p), 2.0 * inner + a * double(p)));
 
-    std::size_t p_blue = 0;
-    for (std::size_t p = 65; p < 100000 && !p_blue; ++p) {
-        if (admiral::detail::has_single_bit(p) || is_codelet_supported(p)) continue;
-        if (choose_four_step_split(p).valid()) continue;
-        if (rader_supported(p)) continue;
-        p_blue = p;
+        // Bluestein is priced on the pad its plan runs, smooth or power of two.
+        const std::size_t M = bluestein_pick_pad<T>(p);
+        REQUIRE(near(bluestein_exec_cost<T>(p), 2.0 * fft_model_cyc<T>(M) + b * double(M)));
+
+        // One-shot build: per-element passes plus one more transform on the same routes.
+        const double rho = kind == rader_inner_kind::four_step ? kRaderBuildPerElementFourStep
+                                                               : kRaderBuildPerElementDif;
+        REQUIRE(near(rader_build_cost<T>(p), rho * double(L) + inner));
+        const double beta = kBluesteinBuildPerPad + kBluesteinBuildPerPadVector / W;
+        REQUIRE(near(bluestein_build_cost<T>(p), beta * double(M) + fft_model_cyc<T>(M)));
+
+        REQUIRE(rader_beats_bluestein<T>(p) ==
+                (rader_model_cost<T>(p) < bluestein_exec_cost<T>(p)));
+        REQUIRE(rader_beats_bluestein<T>(p, true) ==
+                (rader_model_cost<T>(p) + rader_build_cost<T>(p) <
+                 bluestein_exec_cost<T>(p) + bluestein_build_cost<T>(p)));
     }
-    REQUIRE(p_blue != 0);
-    REQUIRE(estimated_plan_cost(p_blue) == bluestein_model_cost(p_blue));
+    // Every catalog length L with L+1 a prime in range is a codelet inner.
+    std::size_t catalog_inners = 0;
+    for (const std::size_t L : CODELET_CATALOG_SIZES)
+        catalog_inners += L >= 66 && L < 4999 && rader_supported(L + 1);
+    CHECK(inner_kinds[std::size_t(rader_inner_kind::codelet)] == catalog_inners);
+    CHECK(inner_kinds[std::size_t(rader_inner_kind::iterative_dif)] > 0);
+
+    // An ordering the formulas give for every W up to 32: at p = 2^k + 1 the Rader inner 2^k is
+    // under half the Bluestein pad (M >= 2p - 1). The FFT terms then outweigh a p - b M.
+    for (const std::size_t p : {257u, 65537u}) {
+        CAPTURE(p);
+        CHECK(rader_beats_bluestein<T>(p));
+    }
+    CHECK(inner_kinds[std::size_t(rader_inner_kind::four_step)] > 0);
 }
 
 TEMPLATE_TEST_CASE("Rader with a codelet inner transform", "[coverage][route][catalog]",
@@ -742,19 +772,45 @@ TEMPLATE_TEST_CASE("one-shot pricing routes large primes on build+execute",
         const P p(n, true, std::size_t(1), nullptr, eff, false);
         return std::string(p.route_name());
     };
-    // effort::fast prices the plan build into the route choice. Bluestein wins the measured
-    // one-shot fresh plan+execute at every tested prime (2026-11-03 interleaved arms, us):
-    // 97 f64 9.25 vs 9.55, 1009 f64 71.0 vs 87.5, 4099 f64 261 vs 434,
-    // 65537 f64 6712 vs 9307, 65537 f32 4096 vs 7537.
-    for (const std::size_t n : {97u, 1009u, 4099u, 65537u}) {
+    // effort::fast prices the plan build into the route choice. A four_step Rader inner builds
+    // its twiddle table per plan, and Bluestein won the measured fresh plan+execute at every
+    // such prime tested.
+    for (const std::size_t n : {691u, 1021u, 3121u}) {
         CAPTURE(n);
         CHECK(route_of(n, admiral::effort::fast) == "bluestein");
     }
-    // The default keeps the execute-priced routes. At 65537 a reused plan still runs Rader
-    // (arch-independent gate). At 1009 it follows the execute-only gate, whatever it says.
+    // Each effort follows its gate: execute only, or build+execute under effort::fast.
+    for (const std::size_t n : {1009u, 2113u, 65537u}) {
+        CAPTURE(n);
+        const bool fast = admiral::detail::rader_beats_bluestein<TestType>(n, true);
+        const bool reuse = admiral::detail::rader_beats_bluestein<TestType>(n);
+        CHECK(route_of(n, admiral::effort::fast) == (fast ? "rader" : "bluestein"));
+        CHECK(route_of(n, admiral::effort::estimate) == (reuse ? "rader" : "bluestein"));
+    }
+    // A reused plan at 65537 runs Rader: its power-of-two inner is half the Bluestein pad.
     CHECK(route_of(65537, admiral::effort::estimate) == "rader");
-    CHECK(route_of(1009, admiral::effort::estimate) ==
-          (admiral::detail::rader_beats_bluestein<TestType>(1009) ? "rader" : "bluestein"));
+}
+
+TEMPLATE_TEST_CASE("one-shot pricing vetoes a ranked Rader pick that loses build+execute",
+                   "[route][oneshot]", float, double) {
+    using P = admiral::detail::plan_impl<TestType>;
+    const auto route_of = [](std::size_t n, admiral::effort eff) {
+        const P p(n, true, std::size_t(1), nullptr, eff, false);
+        return std::string(p.route_name());
+    };
+    // Up to BASE_MODEL_NMAX the fitted ranking picks the route and prices execute only. Under
+    // effort::fast a ranked Rader pick must also win the build+execute gate, else the plan takes
+    // the next ranked route. Where no ranked pick loses the gate (AVX2 f64), it checks keeps only.
+    std::size_t ranked = 0;
+    for (std::size_t p = 2; p <= admiral::detail::BASE_MODEL_NMAX; ++p) {
+        if (!admiral::detail::rader_supported(p)) continue;
+        if (route_of(p, admiral::effort::estimate) != "rader") continue;
+        CAPTURE(p);
+        ++ranked;
+        const bool keep = admiral::detail::rader_beats_bluestein<TestType>(p, true);
+        CHECK((route_of(p, admiral::effort::fast) == "rader") == keep);
+    }
+    REQUIRE(ranked > 0);
 }
 
 TEMPLATE_TEST_CASE("a catalog length takes the codelet", "[route]", float, double) {

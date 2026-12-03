@@ -658,6 +658,20 @@ void require_dd_engine() {
         SKIP("long double is not x87 double-extended with fma here; the x87 engine runs");
 }
 
+TEST_CASE("long double dd route charges the L2 spill of the Bluestein buffers",
+          "[longdouble][dd]") {
+    require_dd_engine();
+    using admiral::detail::dd_c2c;
+    constexpr std::size_t l2 = std::size_t{2} << 20;
+    // 15006 = 2 * 3 * 41 * 61: the direct four-step fits a 2 MiB L2, the Bluestein buffers of
+    // pad >= 30011 do not. Sapphire Rapids: Bluestein runs 1.3 to 1.4 times slower.
+    CHECK(dd_c2c<lt_t>::blue_pad(15006, l2) == 0);
+    // Positive control: without the L2 limit the compute model alone takes Bluestein.
+    CHECK(dd_c2c<lt_t>::blue_pad(15006, std::numeric_limits<std::size_t>::max()) != 0);
+    // A prime has no four-step split, so Bluestein stays its route.
+    CHECK(dd_c2c<lt_t>::blue_pad(10007, l2) != 0);
+}
+
 TEST_CASE("long double c2c rounds every output correctly above the x87 lengths",
           "[longdouble][dd]") {
     require_dd_engine();

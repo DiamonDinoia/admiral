@@ -29,6 +29,7 @@
 #include <poet/poet.hpp>
 
 #include "butterfly.hpp"
+#include "cache.hpp"
 #include "cxx_compat.hpp"
 #include "scalar_fft.hpp"
 #include "scratch.hpp"
@@ -1254,8 +1255,8 @@ public:
     }
 
     // The Bluestein length: the smallest blocked 7-smooth pad >= 2n - 1, or 0 when the direct
-    // four-step costs less.
-    static std::size_t blue_pad(std::size_t n) {
+    // four-step costs less. l2 is the L2 size in bytes; the tests pass it to fix the route.
+    static std::size_t blue_pad(std::size_t n, std::size_t l2 = cpu_cache().l2) {
         // A 7-smooth n runs the direct four-step and skips the two split searches of the
         // model below.
         if (n < 2 || seven_smooth(n)) return 0;
@@ -1263,8 +1264,9 @@ public:
         std::size_t pad = (2 * n - 1 + blk - 1) / blk * blk;
         while (!seven_smooth(pad / blk)) pad += blk;
         const std::size_t blue = 2 * dd_four_step<T>::split(pad, true).cost +
-                                 kBlueOps * (2 * n + pad) * 16 / kDdW;
-        return blue < dd_four_step<T>::split(n, false).cost ? pad : 0;
+                                 kBlueOps * (2 * n + pad) * 16 / kDdW +
+                                 spill(2 * n + 4 * pad, 4 * n + 9 * pad, l2);
+        return blue < dd_four_step<T>::split(n, false).cost + spill(3 * n, 5 * n, l2) ? pad : 0;
     }
 
 private:
@@ -1277,6 +1279,21 @@ private:
     // Vector operations of the chirp and spectrum products per element, against the units of
     // dd_lines::cost.
     static constexpr std::size_t kBlueOps = 2;
+
+    // A route whose buffers exceed L2 streams each pass over them through L3. elems counts the
+    // 32-byte buffer elements. Direct: x, the four-step transpose and twiddles. Bluestein: x,
+    // chirp, bmul, z and the transpose and twiddles of pad. passes counts the element reads and
+    // writes of one run. Each pass costs kSpillUnits, the L3 time of one element in model units.
+    // The timings fit this all-or-nothing charge better than a charge on the part past L2.
+    // Sapphire Rapids, 2 MiB L2: a unit takes 1.02 cycles at kDdW 8 and 0.80 at kDdW 4. The fit
+    // at kDdW 8 gives 4 units, about 8 cycles for each 64-byte line. These cycles give 5.1 units
+    // at kDdW 4. The kDdW 4 timings agree for 5 to 8 units; 6 keeps a margin from 4.
+    // shortcut: fitted on Sapphire Rapids, per-core L2 at any thread count; measure again on
+    // other cores and for threaded plans.
+    static constexpr std::size_t kSpillUnits = kDdW == 8 ? 4 : 6;
+    static std::size_t spill(std::size_t elems, std::size_t passes, std::size_t l2) {
+        return elems * (kDdElem / kDdW * sizeof(double)) > l2 ? kSpillUnits * passes : 0;
+    }
 
     // chirp_j = w_2n^(j^2) for j < n, and bmul = FFT(b) / pad for b the conjugate chirp wrapped
     // around pad. FFT(b) runs on the grid sb that holds |b| <= 1 grown by pad. |FFT(b)| <= 2n - 1

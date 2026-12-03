@@ -382,11 +382,10 @@ public:
     }
 
     [[nodiscard]] dd_const operator()(std::size_t e) const {
-        e %= n_;
+        if (e >= n_) e %= n_;
         if (ct_ != nullptr) return ct_[e];
-        const ct_sincos_v<ct_dd_plain>& a = coarse_[e / b_];
-        const ct_sincos_v<ct_dd_plain>& b = fine_[e % b_];
-        return dd_split(cmul(a, b));
+        const std::size_t q = e / b_;
+        return dd_split(cmul(coarse_[q], fine_[e - q * b_]));
     }
 
 private:
@@ -1288,9 +1287,10 @@ private:
     void build_blue() {
         const std::size_t nb = (n_ + kDdW - 1) / kDdW, elems = pad_ * kDdElem / kDdW;
         chirp_ = make_aligned_buffer<double>(nb * kDdElem);
-        std::fill_n(chirp_.get(), nb * kDdElem, 0.0);
+        std::fill_n(chirp_.get() + (nb - 1) * kDdElem, kDdElem, 0.0);
+        // The loop writes the elements [0, n) and [pad - n + 1, pad); zero the blocks between.
         auto b = make_aligned_buffer<double>(elems);
-        std::fill_n(b.get(), elems, 0.0);
+        std::fill(b.get() + n_ / kDdW * kDdElem, b.get() + ((pad_ - n_) / kDdW + 1) * kDdElem, 0.0);
         const int sb = 48 - bit_width(pad_ - 1);
         const double sb_scale = std::ldexp(1.0, sb);
         const auto put = [sb_scale](double* p, double h, double l) {
@@ -1299,18 +1299,21 @@ private:
             p[kDdW] = (a - r) + l * sb_scale;
         };
         const dd_roots w(2 * n_);
-        for (std::size_t j = 0, e = 0; j < n_; e = (e + 2 * j + 1) % (2 * n_), ++j) {
+        // e = j^2 mod 2n: e < 2n and 2j + 1 < 2n, so one subtraction reduces the sum.
+        for (std::size_t j = 0, e = 0; j < n_; ++j) {
             const dd_const c = w(e);
             double* t = chirp_.get() + j / kDdW * kDdElem + j % kDdW;
             t[0] = c.rh;
             t[kDdW] = c.rl;
             t[2 * kDdW] = c.ih;
             t[3 * kDdW] = c.il;
-            for (const std::size_t i : {j, (pad_ - j) % pad_}) {
+            for (const std::size_t i : {j, j == 0 ? 0 : pad_ - j}) {
                 double* p = b.get() + i / kDdW * kDdElem + i % kDdW;
                 put(p, c.rh, c.rl);
                 put(p + 2 * kDdW, -c.ih, -c.il);
             }
+            e += 2 * j + 1;
+            if (e >= 2 * n_) e -= 2 * n_;
         }
         bmul_ = make_aligned_buffer<double>(elems);
         fs().run(

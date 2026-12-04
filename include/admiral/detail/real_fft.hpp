@@ -50,7 +50,8 @@ public:
         else       r2c_odd(in, out, 1, nullptr);
     }
     void c2r_row(const std::complex<T>* in, T* out) const {
-        if (even_) c2r_even_scalar(in, out, 1);
+        if (small_inv_) c2r_small_scaled(small_inv_, in, out, N_, T(1));
+        else if (even_) c2r_even_scalar(in, out, 1);
         else       c2r_odd(in, out, 1, nullptr);
     }
 
@@ -419,6 +420,7 @@ private:
     mutable std::once_flag tab_once_;
     mutable vp::multipass_tables<T> tab_;
     r2c_small_fn<T> small_fwd_;
+    c2r_small_fn<T> small_inv_;
 };
 
 template<typename T>
@@ -429,7 +431,8 @@ real_adm_plan<T>::real_adm_plan(std::size_t N, admiral::effort eff)
       memo_(),
       block_(make_plan_block(N, even_, &memo_)),
       tw_(fill_recombine_tw(N, even_, block_, &memo_)),
-      small_fwd_(pick_small<r2c_small_pick<T>>(N)) {
+      small_fwd_(pick_small<r2c_small_pick<T>>(N)),
+      small_inv_(pick_small<c2r_small_pick<T>>(N)) {
 }
 
 // One block per real plan: the recombine row up front, the memo's two-level circle tables

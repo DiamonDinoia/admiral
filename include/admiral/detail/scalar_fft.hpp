@@ -407,19 +407,6 @@ private:
     c2c_small_fn<T> leaf_fwd_ = nullptr, leaf_inv_ = nullptr;
 };
 
-// A c2r codelet on the spectrum times 1 / n, then the output times s. The 1 / n goes first, so
-// a bin near the type maximum does not overflow inside the codelet.
-template<typename T>
-void c2r_small_scaled(c2r_small_fn<T> leaf, const std::complex<T>* spec, T* out, std::size_t n,
-                      T s) {
-    std::complex<T> x[9];  // pick_small stops at n = 17, so n / 2 + 1 <= 9.
-    const T inv_n = inv_extent<T>(n);
-    for (std::size_t k = 0; k <= n / 2; ++k) x[k] = spec[k] * inv_n;
-    leaf(x, out);
-    if (s != T(1))
-        for (std::size_t i = 0; i < n; ++i) out[i] *= s;
-}
-
 template<typename T, typename Eng = scalar_c2c<T>>
 class scalar_r2c_1d {
 public:

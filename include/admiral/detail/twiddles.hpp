@@ -329,8 +329,9 @@ template<typename T>
     return dif_interior_kernel_mult(radix);
 }
 
+// N > 0. Every stage-cost call runs this test, so the factor 2 goes in one shift.
 [[nodiscard]] constexpr bool is_pentanomial(std::size_t N) {
-    while (N % 2u == 0u) N /= 2u;
+    N >>= detail::countr_zero(N);
     while (N % 5u == 0u) N /= 5u;
     return N == 1u;
 }
@@ -689,18 +690,23 @@ template<typename T>
                                                          std::size_t cap) {
     std::size_t cnt = 1;
     out[0] = 1;
-    for (std::size_t p = 2; p * p <= n; ++p) {
-        if (n % p != 0) continue;
+    // Every power of p times every divisor so far; false when cap does not hold them.
+    const auto take = [&](std::size_t p) {
         const std::size_t known = cnt;
         for (std::size_t q = p; n % p == 0; q *= p) {
             n /= p;
             for (std::size_t i = 0; i < known; ++i) {
-                if (cnt == cap) return 0;
+                if (cnt == cap) return false;
                 out[cnt] = out[i] * q;
                 ++cnt;
             }
         }
-    }
+        return true;
+    };
+    // The factor 2 first, with a constant divisor: most sizes are mostly powers of two.
+    if (!take(2)) return 0;
+    for (std::size_t p = 3; p * p <= n; ++p)
+        if (n % p == 0 && !take(p)) return 0;
     if (n > 1) {
         const std::size_t known = cnt;
         for (std::size_t i = 0; i < known; ++i) {
@@ -713,24 +719,30 @@ template<typename T>
     return cnt;
 }
 
-// Namespace scope, not function scope: MSVC 14.51 treats a function-local class carrying
-// default member initializers as having no default constructor, so a `std::vector` of it sized
-// by count fails inside `std::construct_at` (C2672) and a plain `dif_chain_entry{}` inside a
-// lambda fails as C2512. Neither reproduces on a class declared here.
+// Trivial on purpose: the DP initializes only the rows it uses, to kDifEmptyEntry.
 constexpr double kDifUnreachable = 1e300;
 struct dif_chain_entry {
-    double cost = kDifUnreachable;
-    std::size_t radix = 0;
-    std::size_t next = 0;
-    std::uint64_t key = 0;
+    double cost;
+    std::size_t radix;
+    std::size_t next;
+    std::uint64_t key;
 };
+inline constexpr dif_chain_entry kDifEmptyEntry{kDifUnreachable, 0, 0, 0};
+
+// The radices of the sequence that divide N and pass keep, in sequence order. Each test is a
+// modulo by a constant, not a division instruction.
+template<std::size_t... Rs, typename Keep>
+[[nodiscard]] constexpr std::size_t dif_radices_dividing(std::size_t N,
+                                                         std::integer_sequence<std::size_t, Rs...>,
+                                                         std::size_t* out, Keep keep) {
+    std::size_t k = 0;
+    ((N % Rs == 0 && keep(Rs) ? void(out[k++] = Rs) : void()), ...);
+    return k;
+}
 
 template<typename T>
-[[nodiscard]] inline dif_chain_list dif_chain_candidates(std::size_t N,
-                                                         std::size_t want = kDifCandidates,
-                                                         bool relaxed = true) {
+[[nodiscard]] inline dif_chain_list dif_chain_dp(std::size_t N, std::size_t want, bool relaxed) {
     const std::size_t beam = want <= 1 ? 1 : kDifBeam;
-    if (N >= kDifFuseMinN<T> && (N & (N - 1u)) == 0u) return enumerate_pow2_dif_chains<T>(N, want);
 
     const auto rmix = [](std::size_t r) {
         std::uint64_t x = r * 0x9E3779B97F4A7C15ull;
@@ -755,7 +767,7 @@ template<typename T>
         return static_cast<std::size_t>(at - divisors);
     };
 
-    dif_chain_entry dp_stack[kDivStack]{};
+    dif_chain_entry dp_stack[kDivStack];
     std::vector<dif_chain_entry> dp_heap;
     const bool stack_dp = beam == 1 && ndiv <= kDivStack;
     dif_chain_entry* dp = dp_stack;
@@ -763,6 +775,7 @@ template<typename T>
         dp_heap.resize(ndiv * beam);
         dp = dp_heap.data();
     }
+    std::fill_n(dp, ndiv * beam, kDifEmptyEntry);
     const auto row = [dp, beam](std::size_t i) {
         return span<dif_chain_entry>(&dp[i * beam], beam);
     };
@@ -787,7 +800,7 @@ template<typename T>
             if (r[m].key != e.key || sorted_chain(n, r[m]) != sorted_chain(n, e)) continue;
             if (!before(e, r[m])) return;
             for (std::size_t j = m + 1; j < beam; ++j) r[j - 1] = r[j];
-            r[beam - 1] = {};
+            r[beam - 1] = kDifEmptyEntry;
             break;
         }
         std::size_t k = beam;
@@ -797,14 +810,12 @@ template<typename T>
         r[k] = e;
     };
 
-    std::array<std::size_t, dif_candidate_radices.size()> radices{};
-    std::size_t nrad = 0;
-    for (const std::size_t r : dif_candidate_radices)
-        if (N % r == 0 && dif_radix_admissible(N, r)) radices[nrad++] = r;
-    std::array<std::size_t, dif_generic_radices.size()> generics{};
-    std::size_t ngen = 0;
-    for (const std::size_t g : dif_generic_radices)
-        if (N % g == 0) generics[ngen++] = g;
+    std::array<std::size_t, dif_candidate_radices.size()> radices;
+    const std::size_t nrad = dif_radices_dividing(
+        N, dif_radix_set{}, radices.data(), [N](std::size_t r) { return dif_radix_admissible(N, r); });
+    std::array<std::size_t, dif_generic_radices.size()> generics;
+    const std::size_t ngen = dif_radices_dividing(N, dif_generic_radix_seq{}, generics.data(),
+                                                  [](std::size_t) { return true; });
 
     for (std::size_t i = 1; i < ndiv; ++i) {
         const std::size_t n = divisors[i];
@@ -868,6 +879,16 @@ template<typename T>
         out.push(p);
     }
     return out;
+}
+
+// Both returns are prvalues, so the 4 KB list is built in place (one named return beside a
+// prvalue return blocks GCC's NRVO and costs a full copy).
+template<typename T>
+[[nodiscard]] inline dif_chain_list dif_chain_candidates(std::size_t N,
+                                                         std::size_t want = kDifCandidates,
+                                                         bool relaxed = true) {
+    if (N >= kDifFuseMinN<T> && (N & (N - 1u)) == 0u) return enumerate_pow2_dif_chains<T>(N, want);
+    return dif_chain_dp<T>(N, want, relaxed);
 }
 
 template<typename T, bool Baked = true>

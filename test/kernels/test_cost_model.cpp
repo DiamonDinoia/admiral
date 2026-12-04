@@ -7,8 +7,20 @@
 #include <cstddef>
 #include <map>
 #include <utility>
+#include <vector>
 
 namespace {
+
+// Number of divisors of n, from its factorization by trial division.
+std::size_t divisor_count(std::size_t n) {
+    std::size_t tau = 1;
+    for (std::size_t d = 2; d * d <= n; ++d) {
+        std::size_t e = 0;
+        while (n % d == 0) { n /= d; ++e; }
+        tau *= e + 1;
+    }
+    return n > 1 ? 2 * tau : tau;
+}
 
 double chain_work_recursive(std::size_t n, std::size_t w, std::size_t regs,
                             std::map<std::size_t, double>& memo) {
@@ -33,14 +45,28 @@ constexpr std::pair<std::size_t, std::size_t> kTargets[] = {
 
 }
 
+// chain_work holds 64 divisors: above that it gives the no-chain sentinel 0.0. The sizes run
+// past the first such n (10080, 15120), and the 11-smooth sizes up to 2^32 cover large pads.
 TEST_CASE("cost model: chain_work DP equals the recursion it replaced") {
+    std::vector<std::size_t> sizes;
+    for (std::size_t n = 1; n <= 20000; ++n) sizes.push_back(n);
+    for (std::size_t a = 1; a < (std::size_t{1} << 32); a *= 2)
+        for (std::size_t b = a; b < (std::size_t{1} << 32); b *= 3)
+            for (std::size_t c = b; c < (std::size_t{1} << 32); c *= 5)
+                for (std::size_t d = c; d < (std::size_t{1} << 32); d *= 7)
+                    for (std::size_t e = d; e < (std::size_t{1} << 32); e *= 11)
+                        if (e > 20000) sizes.push_back(e);
+    std::size_t sentinel = 0;
     for (const auto& [w, regs] : kTargets) {
         std::map<std::size_t, double> memo;
-        for (std::size_t n = 1; n <= 1200; ++n) {
+        for (const std::size_t n : sizes) {
             const double oracle = chain_work_recursive(n, w, regs, memo);
-            REQUIRE(admiral::detail::chain_work(n, w, regs) == (oracle < 0.0 ? 0.0 : oracle));
+            const double want = oracle < 0.0 || divisor_count(n) > 64 ? 0.0 : oracle;
+            sentinel += oracle > 0.0 && want == 0.0;
+            REQUIRE(admiral::detail::chain_work(n, w, regs) == want);
         }
     }
+    REQUIRE(sentinel > 0);
 }
 
 TEST_CASE("cost model: the header's <T> wrapper binds this build's width") {
@@ -70,7 +96,7 @@ TEST_CASE("cost model: balanced_split is the largest divisor <= sqrt(n)") {
 }
 
 TEST_CASE("cost model: lpf_nfac agrees with trial division") {
-    for (std::size_t n = 2; n <= 1200; ++n) {
+    for (std::size_t n = 2; n <= 20000; ++n) {
         const auto [lpf, nfac] = admiral::detail::lpf_nfac(n);
         std::size_t m = n, want_lpf = 1, want_nfac = 0;
         for (std::size_t d = 2; d <= m; ++d) {
@@ -82,6 +108,8 @@ TEST_CASE("cost model: lpf_nfac agrees with trial division") {
     REQUIRE(admiral::detail::lpf_nfac(289)[0] == 17);
     REQUIRE(admiral::detail::lpf_nfac(1)[0] == 1);
     REQUIRE(admiral::detail::lpf_nfac(1)[1] == 0);
+    REQUIRE(admiral::detail::lpf_nfac(0)[0] == 1);
+    REQUIRE(admiral::detail::lpf_nfac(0)[1] == 0);
 }
 
 TEMPLATE_TEST_CASE("cost model: the ranking is sorted, and empty exactly outside the domain",

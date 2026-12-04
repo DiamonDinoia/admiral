@@ -191,8 +191,15 @@ template<typename T>
 
 // {largest prime factor of n, count of prime factors with multiplicity}.
 [[nodiscard]] constexpr std::array<std::size_t, 2> lpf_nfac(std::size_t n) {
+    if (n == 0) return {1, 0};
     std::size_t m = n, lpf = 1, nfac = 0;
-    for (std::size_t d = 2; d * d <= m; ++d)
+    // Literal divisors first: gcc turns each into a multiply; a loop variable divisor costs a div.
+    while (m % 2 == 0) { m /= 2; ++nfac; lpf = 2; }
+    while (m % 3 == 0) { m /= 3; ++nfac; lpf = 3; }
+    while (m % 5 == 0) { m /= 5; ++nfac; lpf = 5; }
+    while (m % 7 == 0) { m /= 7; ++nfac; lpf = 7; }
+    while (m % 11 == 0) { m /= 11; ++nfac; lpf = 11; }
+    for (std::size_t d = 13; d * d <= m; ++d)
         while (m % d == 0) { m /= d; ++nfac; lpf = d; }
     if (m > 1) { lpf = m; ++nfac; }
     return {lpf, nfac};
@@ -206,6 +213,21 @@ template<typename T>
 }
 
 inline constexpr std::size_t kChainRadices[11] = {2, 3, 4, 5, 7, 8, 11, 9, 15, 16, 32};
+inline constexpr std::size_t kChainPrimes[5] = {2, 3, 5, 7, 11};
+// kChainRadices[k] = prod kChainPrimes[i]^kChainRadixExp[k][i].
+inline constexpr unsigned char kChainRadixExp[11][5] = {
+    {1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {2, 0, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, 1, 0}, {3, 0, 0, 0, 0},
+    {0, 0, 0, 0, 1}, {0, 2, 0, 0, 0}, {0, 1, 1, 0, 0}, {4, 0, 0, 0, 0}, {5, 0, 0, 0, 0},
+};
+static_assert([] {
+    for (std::size_t k = 0; k < 11; ++k) {
+        std::size_t r = 1;
+        for (std::size_t i = 0; i < 5; ++i)
+            for (unsigned j = 0; j < kChainRadixExp[k][i]; ++j) r *= kChainPrimes[i];
+        if (r != kChainRadices[k]) return false;
+    }
+    return true;
+}(), "kChainRadixExp must factor kChainRadices");
 
 // Vector-lane work of the cheapest DIF radix chain for n: a shortest path over n's divisors,
 // each pass priced ceil(divisor/w) lanes. regs >= 32 unlocks radices 9, 15, 16 and 32.
@@ -213,39 +235,46 @@ inline constexpr std::size_t kChainRadices[11] = {2, 3, 4, 5, 7, 8, 11, 9, 15, 1
     if (n <= 1) return 0.0;
     const std::size_t n_radices = regs >= 32 ? 11u : 7u;
     const auto vec = [w](std::size_t m) { return double((m + w - 1) / w); };
-    std::array<std::size_t, 11> rad{};
-    std::array<std::size_t, 11> cur{};
-    std::size_t nr = 0;
-    for (std::size_t k = 0; k < n_radices; ++k)
-        if (n % kChainRadices[k] == 0) rad[nr++] = kChainRadices[k];
+    // Every radix is 11-smooth, so no chain reaches an n with a larger prime factor.
+    std::size_t e[5] = {}, m = n;
+    while (m % 2 == 0) { m /= 2; ++e[0]; }
+    while (m % 3 == 0) { m /= 3; ++e[1]; }
+    while (m % 5 == 0) { m /= 5; ++e[2]; }
+    while (m % 7 == 0) { m /= 7; ++e[3]; }
+    while (m % 11 == 0) { m /= 11; ++e[4]; }
+    if (m != 1) return 0.0;
+    // The divisor with exponents x sits at index sum x[i] * st[i]. dv holds 64 divisors; with
+    // more, the no-chain sentinel 0.0.
+    std::size_t st[5] = {}, nd = 1;
+    for (std::size_t i = 0; i < 5; ++i) { st[i] = nd; nd *= e[i] + 1; }
+    if (nd > 64) return 0.0;
     std::array<std::size_t, 64> dv{};
-    std::array<std::size_t, 32> hi{};
-    std::size_t nd = 0, nh = 0;
-    // Bounded walk: dv holds 64 divisors, which is 32 pairs plus a square root. When n
-    // has more divisors, the walk stops and gives the no-chain sentinel 0.0 back.
-    for (std::size_t d = 1; d * d <= n; ++d) {
-        if (n % d) continue;
-        if (nd == dv.size() || (d != n / d && nh == hi.size())) return 0.0;
-        dv[nd++] = d;
-        if (d != n / d) hi[nh++] = n / d;
+    dv[0] = 1;
+    for (std::size_t i = 0; i < 5; ++i)
+        for (std::size_t j = st[i]; j < st[i] * (e[i] + 1); ++j) dv[j] = dv[j - st[i]] * kChainPrimes[i];
+    // Radix r moves the divisor at j to j + off: a fixed higher index, so one ascending sweep
+    // relaxes every edge after its source is final. An offset that carries into the next
+    // exponent lands on another divisor, so dv[t] == dv[j] * r keeps only the true moves.
+    std::array<std::size_t, 11> rad{}, off{};
+    std::size_t nr = 0;
+    for (std::size_t k = 0; k < n_radices; ++k) {
+        const auto& r = kChainRadixExp[k];
+        if (r[0] > e[0] || r[1] > e[1] || r[2] > e[2] || r[3] > e[3] || r[4] > e[4]) continue;
+        rad[nr] = kChainRadices[k];
+        off[nr++] = r[0] * st[0] + r[1] * st[1] + r[2] * st[2] + r[3] * st[3] + r[4] * st[4];
     }
-    while (nh > 0 && nd < dv.size()) dv[nd++] = hi[--nh];
-    if (nh > 0) return 0.0;
     std::array<double, 64> work{};
     for (std::size_t i = 1; i < nd; ++i) work[i] = -1.0;
+    // Every prime of n is a radix, so the sweep reaches each divisor before it leaves it.
     for (std::size_t j = 0; j < nd; ++j) {
-        if (work[j] < 0.0) continue;
         const double reach = vec(dv[j]) + work[j];
         for (std::size_t k = 0; k < nr; ++k) {
-            const std::size_t p = dv[j] * rad[k];
-            std::size_t idx = cur[k];
-            while (idx < nd && dv[idx] < p) ++idx;
-            cur[k] = idx;
-            if (idx >= nd || dv[idx] != p) continue;
-            if (work[idx] < 0.0 || reach < work[idx]) work[idx] = reach;
+            const std::size_t t = j + off[k];
+            if (t >= nd || dv[t] != dv[j] * rad[k]) continue;
+            if (work[t] < 0.0 || reach < work[t]) work[t] = reach;
         }
     }
-    return work[nd - 1] < 0.0 ? 0.0 : work[nd - 1];
+    return work[nd - 1];
 }
 
 inline constexpr unsigned kPadMaxV3 = 4;

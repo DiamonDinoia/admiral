@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -55,21 +56,21 @@ inline std::size_t split_batch_threads(std::size_t requested, std::size_t total,
 
 // One lazy plan half. The acquire load is the hot path. The factory runs under the mutex
 // only while the slot is unset. The release store publishes the built state. A build that
-// throws leaves the slot unset, and the next call retries it.
+// throws leaves the slot unset, and the next call retries it. The state lives on the heap:
+// two inline halves made the plan object larger than glibc's tcache limit (1032 bytes), and
+// numpy, which runs one half per plan, paid the slow malloc path on each call.
 template<typename T>
 class lazy_slot {
 public:
     // The built state with no builder materialised. The hot path of lazy_dir() calls this:
     // the builder's capture frame costs stores on every call and only the first call needs it.
     [[nodiscard]] const T* try_get() const {
-        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): ready is set only after emplace.
-        return ready.load(std::memory_order_acquire) ? &*st : nullptr;
+        return ready.load(std::memory_order_acquire) ? st.get() : nullptr;
     }
 
     template<typename F>
     const T& get(F&& build) const {
         if (!ready.load(std::memory_order_acquire)) ADM_UNLIKELY return build_once(build);
-        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): ready is set only after emplace.
         return *st;
     }
 
@@ -79,14 +80,14 @@ private:
     ADM_NOINLINE ADM_COLD const T& build_once(F& build) const {
         std::lock_guard<std::mutex> lock(mtx);
         if (!ready.load(std::memory_order_relaxed)) {
-            st.emplace(build());
+            st.reset(new T(build()));  // from the prvalue: no move, as make_unique makes
             ready.store(true, std::memory_order_release);
         }
         if (!st) throw internal_error("lazy state not built");
         return *st;
     }
 
-    mutable std::optional<T> st;
+    mutable std::unique_ptr<T> st;
     mutable std::atomic<bool> ready{false};
     mutable std::mutex mtx;
 };

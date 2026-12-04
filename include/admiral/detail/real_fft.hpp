@@ -335,8 +335,10 @@ private:
     // build mutex only while the slot is unset. One mutex covers both twins: each build
     // writes the turns_memo caches the other build reads, so the builds serialize. A
     // build that throws leaves the slot unset, and the next call retries it.
+    // The twin lives on the heap, as lazy_slot's state does: two inline twins made the real
+    // plan larger than glibc's tcache limit (1032 bytes), a slow malloc on each numpy call.
     struct twin_slot {
-        mutable std::optional<plan_impl<T>> st;
+        mutable std::unique_ptr<plan_impl<T>> st;
         mutable std::atomic<bool> ready{false};
     };
 
@@ -352,7 +354,7 @@ private:
     ADM_NOINLINE ADM_COLD void build_twin(twin_slot& slot, F& build) const {
         std::lock_guard<std::mutex> lock(build_mtx_);
         if (!slot.ready.load(std::memory_order_relaxed)) {
-            slot.st.emplace(build());
+            slot.st.reset(new plan_impl<T>(build()));  // from the prvalue: no move
             slot.ready.store(true, std::memory_order_release);
         }
     }

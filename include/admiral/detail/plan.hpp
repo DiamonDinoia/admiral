@@ -92,10 +92,15 @@ private:
         four_step_split split;
         std::vector<std::complex<T>> tw;
     };
+    // The three largest route states live on the heap. Inline, bluestein_plan would set the
+    // size of every plan_impl, and a per-call plan above glibc's tcache limit (1032 bytes)
+    // takes the slow malloc path on each numpy call.
+    using four_step_large_box = std::unique_ptr<four_step_large_plan<T>>;
+    using rader_box = std::unique_ptr<rader_plan<T>>;
+    using bluestein_box = std::unique_ptr<bluestein_plan<T>>;
     using route_state = std::variant<codelet_state, good_thomas_state, dif_state,
                                      four_step_state, four_step_batched_plan<T>,
-                                     four_step_large_plan<T>,
-                                     rader_plan<T>, bluestein_plan<T>>;
+                                     four_step_large_box, rader_box, bluestein_box>;
 
     struct M {
         std::size_t size;
@@ -222,13 +227,13 @@ private:
             m.st.template emplace<four_step_batched_plan<T>>(size, is_forward);
             break;
         case route_kind::four_step_large:
-            m.st.template emplace<four_step_large_plan<T>>(size, is_forward);
+            m.st = std::make_unique<four_step_large_plan<T>>(size, is_forward);
             break;
         case route_kind::rader:
-            m.st.template emplace<rader_plan<T>>(size, is_forward);
+            m.st = std::make_unique<rader_plan<T>>(size, is_forward);
             break;
         case route_kind::bluestein:
-            m.st.template emplace<bluestein_plan<T>>(size, is_forward);
+            m.st = std::make_unique<bluestein_plan<T>>(size, is_forward);
             break;
         }
         // One plan-time visit per build replaces the per-call visit and direction branch.
@@ -288,7 +293,7 @@ private:
     template<typename S, bool Forward>
     static void run_route(const plan_impl& p, const std::complex<T>* in, std::complex<T>* out,
                           T fct) {
-        if constexpr (std::is_same_v<S, four_step_large_plan<T>>)
+        if constexpr (std::is_same_v<S, four_step_large_box>)
             p.execute_route<Forward>(std::get<S>(p.m.st), in, out, fct, p.m.pool.get());
         else
             p.execute_route<Forward>(std::get<S>(p.m.st), in, out, fct);
@@ -299,7 +304,7 @@ private:
                                std::size_t stride, T fct) {
         for (std::size_t r = 0; r < n; ++r) {
             std::complex<T>* q = data + r * stride;
-            if constexpr (std::is_same_v<S, four_step_large_plan<T>>)
+            if constexpr (std::is_same_v<S, four_step_large_box>)
                 p.execute_route<Forward>(std::get<S>(p.m.st), q, q, fct, p.m.pool.get());
             else
                 p.execute_route<Forward>(std::get<S>(p.m.st), q, q, fct);
@@ -549,22 +554,22 @@ private:
     }
 
     template<bool Forward>
-    void execute_route(const four_step_large_plan<T>& fsl, const std::complex<T>* in,
+    void execute_route(const four_step_large_box& fsl, const std::complex<T>* in,
                        std::complex<T>* out, T fct, thread_pool* pool = nullptr) const {
-        fsl.execute(in, out, fct, pool);
+        fsl->execute(in, out, fct, pool);
     }
 
     template<bool Forward>
-    void execute_route(const rader_plan<T>& rp, const std::complex<T>* in,
+    void execute_route(const rader_box& rp, const std::complex<T>* in,
                        std::complex<T>* out, T fct) const {
-        rp.execute(in, out);
+        rp->execute(in, out);
         apply_scale(out, fct);
     }
 
     template<bool Forward>
-    void execute_route(const bluestein_plan<T>& bp, const std::complex<T>* in,
+    void execute_route(const bluestein_box& bp, const std::complex<T>* in,
                        std::complex<T>* out, T fct) const {
-        bp.execute(in, out, fct);
+        bp->execute(in, out, fct);
     }
 
     void apply_scale(std::complex<T>* out, T fct) const {

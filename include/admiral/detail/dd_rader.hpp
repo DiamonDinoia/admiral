@@ -120,8 +120,7 @@ private:
         const std::size_t g = ct_primitive_root(p_);
         gpow_.resize(L_);
         ginvpow_.resize(L_);
-        gpow_[0] = 1 % p_;
-        for (std::size_t q = 1; q < L_; ++q) gpow_[q] = ct_mul_mod(gpow_[q - 1], g, p_);
+        powmod_table(g, p_, gpow_.data(), L_);
         for (std::size_t q = 0; q < L_; ++q) ginvpow_[q] = gpow_[q == 0 ? 0 : L_ - q];
     }
 

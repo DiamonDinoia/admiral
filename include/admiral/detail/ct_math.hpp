@@ -7,6 +7,11 @@
 #include <numeric>
 #include <type_traits>
 #include <utility>
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#  include <intrin.h>
+#endif
+
 #include "cxx_compat.hpp"
 
 namespace admiral {
@@ -562,6 +567,51 @@ template<typename T>
         if (ok) return g;
     }
     return 0;
+}
+
+// The exact word x word -> high-word product the turns reduce and powmod_table need, which
+// ISO C++ does not name at 64 bits: MSVC gets _umul128, the GNU compilers their 128-bit
+// type (cxx_compat.hpp's shape), and 32-bit words the long long product ISO C++ names.
+[[nodiscard]] inline std::size_t mul_hi(std::size_t a, std::size_t b) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    static_assert(sizeof(std::size_t) == 8, "_umul128 needs 64-bit words");
+    unsigned long long hi = 0;
+    [[maybe_unused]] const unsigned long long lo = _umul128(a, b, &hi);
+    return static_cast<std::size_t>(hi);
+#elif defined(__SIZEOF_INT128__)
+    __extension__ typedef unsigned __int128 u128;
+    return static_cast<std::size_t>((static_cast<u128>(a) * b) >> (sizeof(std::size_t) * 8));
+#else
+    static_assert(sizeof(std::size_t) <= 4, "64-bit words need __int128 or _umul128");
+    return static_cast<std::size_t>(
+        (static_cast<unsigned long long>(a) * b) >> (sizeof(std::size_t) * 8));
+#endif
+}
+
+// out[q] = g^q mod p for q < L, the Rader permutation of both engines. For p < 2^32 the product
+// fits one word and mu = floor(2^64/p)+1 estimates its quotient to at most one above the true
+// one, so one correction returns the exact residue at multiply cost. Larger mods and 32-bit
+// words keep the divide. Four interleaved chains, g^q = g^(q-4) g^4, break the serial
+// multiply-reduce dependency, so the table costs reduce throughput, not reduce latency.
+inline void powmod_table(std::size_t g, std::size_t p, std::size_t* out, std::size_t L) {
+    const std::size_t mu = (sizeof(std::size_t) == 8 && p < (std::size_t{1} << 32))
+                               ? ~std::size_t{0} / p + 1
+                               : 0;
+    const auto mul_mod = [p, mu](std::size_t a, std::size_t b) {
+        if (mu == 0) return ct_mul_mod(a, b, p);
+        const std::size_t prod = a * b;
+        std::size_t q = mul_hi(prod, mu);
+        if (q != 0) --q;  // q <= true quotient, so the residue below needs no wrap
+        const std::size_t r = prod - q * p;
+        return r >= p ? r - p : r;
+    };
+    constexpr std::size_t K = 4;
+    if (L == 0) return;
+    out[0] = 1 % p;
+    for (std::size_t q = 1; q < L && q < K; ++q) out[q] = mul_mod(out[q - 1], g);
+    if (L <= K) return;
+    const std::size_t gk = mul_mod(out[K - 1], g);
+    for (std::size_t q = K; q < L; ++q) out[q] = mul_mod(out[q - K], gk);
 }
 
 [[nodiscard]] constexpr bool is_rader_prime(std::size_t N) {

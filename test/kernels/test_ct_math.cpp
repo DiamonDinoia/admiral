@@ -7,6 +7,7 @@
 
 #include "utils/reference.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -385,5 +386,20 @@ TEST_CASE("ct_math helpers evaluate at runtime too", "[coverage][ct_math]") {
         x = x * g % p;
         REQUIRE_FALSE(seen[x]);
         seen[x] = true;
+    }
+}
+
+// powmod_table runs a serial head below 4 entries and four chains above; the primes cover a table
+// shorter than the head, one exactly the head, and the Barrett range up to the largest p < 2^32.
+TEST_CASE("powmod_table matches ct_powmod entry by entry", "[ct_math]") {
+    for (const std::size_t p : {std::size_t{3}, std::size_t{5}, std::size_t{7}, std::size_t{97},
+                                std::size_t{65537}, std::size_t{4294967291u}}) {
+        const std::size_t g = ct_primitive_root(p), L = std::min<std::size_t>(p - 1, 5000);
+        std::vector<std::size_t> t(L);
+        powmod_table(g, p, t.data(), L);
+        for (std::size_t q = 0; q < L; ++q) {
+            CAPTURE(p, g, q);
+            REQUIRE(t[q] == ct_powmod(g, q, p));
+        }
     }
 }

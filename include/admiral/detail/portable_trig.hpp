@@ -7,10 +7,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#  include <intrin.h>
-#endif
-
 #include "ct_math.hpp"
 #include "scratch.hpp"
 
@@ -185,26 +181,6 @@ struct turns_memo {
         while ((std::size_t{1} << shift) * (std::size_t{1} << shift) < d) ++shift;
         const std::size_t q = std::size_t{1} << shift;
         return 2 * (q + (d + q - 1) / q);
-    }
-
-    // The exact word x word -> high-word product the reduce and the gpow walk need, which
-    // ISO C++ does not name at 64 bits: MSVC gets _umul128, the GNU compilers their 128-bit
-    // type (cxx_compat.hpp's shape), and 32-bit words the long long product ISO C++ names.
-    // Public for rader.hpp's Barrett residue walk.
-    [[nodiscard]] static std::size_t mul_hi(std::size_t a, std::size_t b) {
-#if defined(_MSC_VER) && !defined(__clang__)
-        static_assert(sizeof(std::size_t) == 8, "_umul128 needs 64-bit words");
-        unsigned long long hi = 0;
-        [[maybe_unused]] const unsigned long long lo = _umul128(a, b, &hi);
-        return static_cast<std::size_t>(hi);
-#elif defined(__SIZEOF_INT128__)
-        __extension__ typedef unsigned __int128 u128;
-        return static_cast<std::size_t>((static_cast<u128>(a) * b) >> (sizeof(std::size_t) * 8));
-#else
-        static_assert(sizeof(std::size_t) <= 4, "64-bit words need __int128 or _umul128");
-        return static_cast<std::size_t>(
-            (static_cast<unsigned long long>(a) * b) >> (sizeof(std::size_t) * 8));
-#endif
     }
 
    private:

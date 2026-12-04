@@ -642,10 +642,9 @@ struct rounding_tally {
 
 // The route of the dd engine for a c2c of n.
 const char* dd_route(std::size_t n) {
-    using admiral::detail::dd_c2c;
-    using admiral::detail::dd_four_step;
-    if (dd_c2c<lt_t>::blue_pad(n) != 0) return "bluestein";
-    return dd_four_step<lt_t>::split(n, false).n1 == 1 ? "line" : "four-step";
+    const auto r = admiral::detail::dd_c2c<lt_t>::route(n);
+    if (r.pad != 0) return "bluestein";
+    return r.n1 == 1 ? "line" : "four-step";
 }
 
 // The route of a c2c or r2c plan of n.
@@ -665,11 +664,22 @@ TEST_CASE("long double dd route charges the L2 spill of the Bluestein buffers",
     constexpr std::size_t l2 = std::size_t{2} << 20;
     // 15006 = 2 * 3 * 41 * 61: the direct four-step fits a 2 MiB L2, the Bluestein buffers of
     // pad >= 30011 do not. Sapphire Rapids: Bluestein runs 1.3 to 1.4 times slower.
-    CHECK(dd_c2c<lt_t>::blue_pad(15006, l2) == 0);
+    CHECK(dd_c2c<lt_t>::route(15006, l2).pad == 0);
     // Positive control: without the L2 limit the compute model alone takes Bluestein.
-    CHECK(dd_c2c<lt_t>::blue_pad(15006, std::numeric_limits<std::size_t>::max()) != 0);
+    CHECK(dd_c2c<lt_t>::route(15006, std::numeric_limits<std::size_t>::max()).pad != 0);
     // A prime has no four-step split, so Bluestein stays its route.
-    CHECK(dd_c2c<lt_t>::blue_pad(10007, l2) != 0);
+    CHECK(dd_c2c<lt_t>::route(10007, l2).pad != 0);
+}
+
+TEST_CASE("long double dd route prices the plan build under effort::fast", "[longdouble][dd]") {
+    require_dd_engine();
+    using admiral::detail::dd_c2c;
+    constexpr std::size_t l2 = std::size_t{2} << 20;
+    // 2501 = 41 * 61: Bluestein runs faster than the direct four-step, but its build costs more
+    // than one run saves. Sapphire Rapids: one build and one run of Bluestein take 1.4 to 1.5
+    // times as long as those of the direct four-step.
+    CHECK(dd_c2c<lt_t>::route(2501, l2).pad != 0);
+    CHECK(dd_c2c<lt_t>::route(2501, l2, true).pad == 0);
 }
 
 TEST_CASE("long double c2c rounds every output correctly above the x87 lengths",

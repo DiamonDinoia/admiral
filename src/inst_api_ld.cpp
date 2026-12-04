@@ -9,11 +9,11 @@ namespace detail {
 
 plan_state_impl<long double>::plan_state_impl(span<const std::size_t> shape,
                                               const admiral::options& opts)
-    : s(shape, opts.nthreads, opts.pin_threads) {}
+    : s(shape, opts.nthreads, opts.pin_threads, opts.eff == admiral::effort::fast) {}
 
 real_state_impl<long double>::real_state_impl(span<const std::size_t> shape,
                                               const admiral::options& opts)
-    : s(shape, opts.nthreads, opts.pin_threads) {}
+    : s(shape, opts.nthreads, opts.pin_threads, opts.eff == admiral::effort::fast) {}
 
 std::size_t plan_state_impl<long double>::size() const noexcept { return s.size(); }
 
@@ -50,10 +50,12 @@ template const tier_ops<long double>* tier_entry::operator()(xsimd::default_arch
 #else  // !ADM_DISPATCH: master's text, verbatim
 
 plan_state<long double>::plan_state(span<const std::size_t> shape, const admiral::options& opts)
-    : scalar_plan_state(shape, opts.nthreads, opts.pin_threads) {}
+    : scalar_plan_state(shape, opts.nthreads, opts.pin_threads,
+                        opts.eff == admiral::effort::fast) {}
 
 real_state<long double>::real_state(span<const std::size_t> shape, const admiral::options& opts)
-    : scalar_real_state(shape, opts.nthreads, opts.pin_threads) {}
+    : scalar_real_state(shape, opts.nthreads, opts.pin_threads,
+                        opts.eff == admiral::effort::fast) {}
 
 }
 

@@ -122,7 +122,7 @@ private:
         ginvpow_.resize(L_);
         gpow_[0] = 1 % p_;
         for (std::size_t q = 1; q < L_; ++q) gpow_[q] = ct_mul_mod(gpow_[q - 1], g, p_);
-        for (std::size_t q = 0; q < L_; ++q) ginvpow_[q] = gpow_[(L_ - q) % L_];
+        for (std::size_t q = 0; q < L_; ++q) ginvpow_[q] = gpow_[q == 0 ? 0 : L_ - q];
     }
 
     // The kernel spectra on the build grid sb, then true values carrying the 1 / L of the
@@ -134,8 +134,9 @@ private:
         bhat_inv_ = make_aligned_buffer<double>(elems);
         auto kern = make_aligned_buffer<double>(elems);
         auto conj = make_aligned_buffer<double>(elems);
-        std::fill_n(kern.get(), elems, 0.0);
-        std::fill_n(conj.get(), elems, 0.0);
+        // The loop writes the elements [0, L); zero the lanes past L in the last block.
+        std::fill_n(kern.get() + (nb - 1) * kDdElem, kDdElem, 0.0);
+        std::fill_n(conj.get() + (nb - 1) * kDdElem, kDdElem, 0.0);
         const int sb = 48 - bit_width(L_ - 1);
         const double sb_scale = std::ldexp(1.0, sb);
         const auto put = [sb_scale](double* p, double h, double l) {

@@ -121,32 +121,32 @@ struct ct_dd_plain {
     constexpr ct_dd_plain(A a) : hi(static_cast<double>(a)) {}
 };
 
-constexpr ct_dd_plain dd_plain_two_sum(double a, double b) {
+ADM_ALWAYS_INLINE constexpr ct_dd_plain dd_plain_two_sum(double a, double b) {
     const double s = a + b, bb = s - a;
     return {s, (a - (s - bb)) + (b - bb)};
 }
 
-constexpr ct_dd_plain dd_plain_fast_two_sum(double a, double b) {
+ADM_ALWAYS_INLINE constexpr ct_dd_plain dd_plain_fast_two_sum(double a, double b) {
     const double s = a + b;
     return {s, b - (s - a)};
 }
 
-constexpr ct_dd_plain dd_plain_two_prod(double a, double b) {
+ADM_ALWAYS_INLINE constexpr ct_dd_plain dd_plain_two_prod(double a, double b) {
     const double p = a * b;
     return {p, std::fma(a, b, -p)};
 }
 
-constexpr ct_dd_plain operator-(ct_dd_plain a) { return {-a.hi, -a.lo}; }
+ADM_ALWAYS_INLINE constexpr ct_dd_plain operator-(ct_dd_plain a) { return {-a.hi, -a.lo}; }
 
-constexpr ct_dd_plain operator+(ct_dd_plain a, ct_dd_plain b) {
+ADM_ALWAYS_INLINE constexpr ct_dd_plain operator+(ct_dd_plain a, ct_dd_plain b) {
     const ct_dd_plain s = dd_plain_two_sum(a.hi, b.hi), t = dd_plain_two_sum(a.lo, b.lo);
     const ct_dd_plain u = dd_plain_fast_two_sum(s.hi, s.lo + t.hi);
     return dd_plain_fast_two_sum(u.hi, u.lo + t.lo);
 }
 
-constexpr ct_dd_plain operator-(ct_dd_plain a, ct_dd_plain b) { return a + -b; }
+ADM_ALWAYS_INLINE constexpr ct_dd_plain operator-(ct_dd_plain a, ct_dd_plain b) { return a + -b; }
 
-constexpr ct_dd_plain operator*(ct_dd_plain a, ct_dd_plain b) {
+ADM_ALWAYS_INLINE constexpr ct_dd_plain operator*(ct_dd_plain a, ct_dd_plain b) {
     const ct_dd_plain p = dd_plain_two_prod(a.hi, b.hi);
     return dd_plain_fast_two_sum(p.hi, p.lo + (a.hi * b.lo + a.lo * b.hi));
 }
@@ -382,7 +382,7 @@ public:
         }
     }
 
-    [[nodiscard]] dd_const operator()(std::size_t e) const {
+    [[nodiscard]] ADM_ALWAYS_INLINE dd_const operator()(std::size_t e) const {
         if (e >= n_) e %= n_;
         if (ct_ != nullptr) return ct_[e];
         const std::size_t q = e / b_;
@@ -391,8 +391,8 @@ public:
 
 private:
     // exp(i (pa + pb)) from two {sin, cos} pairs; the same combine operator() applies.
-    static ct_sincos_v<ct_dd_plain> cmul(const ct_sincos_v<ct_dd_plain>& a,
-                                         const ct_sincos_v<ct_dd_plain>& b) {
+    ADM_ALWAYS_INLINE static ct_sincos_v<ct_dd_plain> cmul(const ct_sincos_v<ct_dd_plain>& a,
+                                                           const ct_sincos_v<ct_dd_plain>& b) {
         return {a.s * b.c + a.c * b.s, a.c * b.c - a.s * b.s};
     }
     std::size_t n_, b_ = 1;
@@ -663,6 +663,27 @@ ADM_ALWAYS_INLINE void dd_store_ld(const double* src, const dd_grid& g,
                 slow(src[i * kDdW + l], src[(i + 1) * kDdW + l])};
 }
 
+// v > 0 has no prime factor above 7. The route model runs this test on every pad candidate.
+// The divisors are constants, so each test compiles to a multiply, not a division.
+[[nodiscard]] inline bool dd_seven_smooth(std::size_t v) {
+    v >>= countr_zero(v);
+    while (v % 3 == 0) v /= 3;
+    while (v % 5 == 0) v /= 5;
+    while (v % 7 == 0) v /= 7;
+    return v == 1;
+}
+
+// Plan build work for each element in route model units. The route model adds it under
+// effort::fast. Root: one output of dd_fill_powers. Line pad: one element of the Bluestein pad
+// of a line leaf, its tables and inner line. Blue pad: one element of the pad of the Bluestein
+// route, its chirp, b and bmul tables. The FFT runs of a build are priced by the exec model.
+// The three constants are fitted, not sourced: medians of the per-element build residuals on
+// Sapphire Rapids, 84 sizes, each width timed on its own build.
+// shortcut: fitted on one core type; measure again on other cores.
+inline constexpr std::size_t kDdRootUnits = kDdW == 8 ? 23 : 34;
+inline constexpr std::size_t kDdLinePadUnits = kDdW == 8 ? 253 : 292;
+inline constexpr std::size_t kDdBluePadUnits = kDdW == 8 ? 48 : 66;
+
 // Forward DFT of length n over the kDdW lanes of a panel, the DIF recursion of scalar_c2c at
 // V = gdd. Every twiddle is lane-uniform. The output is digit-reversed: natural index k sits
 // at element pos(k).
@@ -740,6 +761,19 @@ public:
         return c;
     }
 
+    // Build work of a line in model units: the root tables of the levels and of the leaf. A
+    // Bluestein leaf builds its pad tables and inner line instead, and runs that line once.
+    [[nodiscard]] static std::size_t build_cost(std::size_t n) {
+        std::size_t c = 0;
+        std::size_t m = n;
+        for (std::size_t p; m > 1 && (p = factor(m)) != 0; m /= p) c += kDdRootUnits * m;
+        if (m > kDirectMax) {
+            const std::size_t pad = blue_pad(m);
+            return c + build_cost(pad) + kDdLinePadUnits * pad + cost(pad);
+        }
+        return m > 1 ? c + kDdRootUnits * m : c;
+    }
+
     void run(double* x, double* work) const {
         if (levels_.empty()) leaf(x, work);
         else dft(x, 0, 0, work);
@@ -753,12 +787,9 @@ private:
     }
 
     static std::size_t blue_pad(std::size_t n) {
-        for (std::size_t cand = 2 * n - 1;; ++cand) {
-            std::size_t v = cand;
-            for (const std::size_t p : {4u, 3u, 5u, 7u, 2u})
-                while (v % p == 0) v /= p;
-            if (v == 1) return cand;
-        }
+        std::size_t pad = 2 * n - 1;
+        while (!dd_seven_smooth(pad)) ++pad;
+        return pad;
     }
 
     void leaf(double* x, double* work) const {
@@ -860,9 +891,13 @@ private:
         explicit blue_state(std::size_t len) : m(len), pad(blue_pad(len)), inner(pad) {
             const dd_roots w(2 * m);
             chirp.resize(m);
-            // ce steps through k * k mod 2m. The product overflows a 32-bit size_t.
-            std::size_t ce = 0;
-            for (std::size_t k = 0; k < m; ce = (ce + 2 * k + 1) % (2 * m), ++k) chirp[k] = w(ce);
+            // ce steps through k * k mod 2m. The product overflows a 32-bit size_t. ce < 2m and
+            // 2k + 1 < 2m, so one subtraction reduces the sum.
+            for (std::size_t k = 0, ce = 0; k < m; ++k) {
+                chirp[k] = w(ce);
+                ce += 2 * k + 1;
+                if (ce >= 2 * m) ce -= 2 * m;
+            }
             // FFT(b), b the conjugate chirp wrapped around pad, by this engine on a grid that
             // holds |b| <= 1 grown by pad. |FFT(b)| <= 2m - 1 <= pad, so every product constant
             // bmul is at most 1.
@@ -873,9 +908,10 @@ private:
                 std::fill_n(p, kDdW, r);
                 std::fill_n(p + kDdW, kDdW, (a - r) + std::ldexp(l, sb));
             };
-            std::fill_n(panel.get(), pad * kDdElem, 0.0);
+            // The loop writes the elements [0, m) and [pad - m + 1, pad); zero the ones between.
+            std::fill(panel.get() + m * kDdElem, panel.get() + (pad - m + 1) * kDdElem, 0.0);
             for (std::size_t k = 0; k < m; ++k)
-                for (const std::size_t j : {k, (pad - k) % pad}) {
+                for (const std::size_t j : {k, k == 0 ? 0 : pad - k}) {
                     put(panel.get() + j * kDdElem, chirp[k].rh, chirp[k].rl);
                     put(panel.get() + j * kDdElem + 2 * kDdW, -chirp[k].ih, -chirp[k].il);
                 }
@@ -946,11 +982,6 @@ public:
         std::size_t cost;
     };
 
-    // blocked: n1 and n2 are multiples of kDdW, so the lanes of every element are one aligned
-    // block of kDdW consecutive indices.
-    dd_four_step(std::size_t n, bool blocked)
-        : dd_four_step(n, split(n, blocked).n1, dd_roots(n)) {}
-
     // One root table of n serves the twist table and both line engines. mul maps the
     // exponents of an engine of length n onto a parent table of n * mul roots: the engine
     // of length n / mul of a real plan reads w_n^e as w_(n * mul)^(e * mul).
@@ -980,17 +1011,20 @@ public:
     // Panel lines above this length leave L2: 4096 * kDdElem doubles is 1 MiB at kDdW = 8.
     static constexpr std::size_t kLineCap = 4096;
 
+    // blocked: n1 and n2 are multiples of kDdW, so the lanes of every element are one aligned
+    // block of kDdW consecutive indices.
     static split_t split(std::size_t n, bool blocked) {
         split_t best{0, 0};
         bool best_over = true;
         for (std::size_t d = 1; d * d <= n; ++d) {
-            if (n % d) continue;
-            for (const std::size_t n1 : {d, n / d}) {
-                const std::size_t n2 = n / n1;
-                if (blocked && (n1 % kDdW != 0 || n2 % kDdW != 0)) continue;
+            if (n % d != 0 || (blocked && (d % kDdW != 0 || n / d % kDdW != 0))) continue;
+            // One cost per line length serves both orders of the pair.
+            const std::size_t e = n / d, cd = dd_lines<T>::cost(d), ce = dd_lines<T>::cost(e);
+            for (const bool swap : {false, true}) {
+                const std::size_t n1 = swap ? e : d, n2 = swap ? d : e;
                 const bool over = std::max(n1, n2) > kLineCap;
-                const std::size_t c = ((n2 + kDdW - 1) / kDdW) * dd_lines<T>::cost(n1) +
-                                      ((n1 + kDdW - 1) / kDdW) * dd_lines<T>::cost(n2);
+                const std::size_t c = ((n2 + kDdW - 1) / kDdW) * (swap ? ce : cd) +
+                                      ((n1 + kDdW - 1) / kDdW) * (swap ? cd : ce);
                 if (best.n1 == 0 ? true
                     : over != best_over ? !over
                     : c != best.cost    ? c < best.cost
@@ -1001,6 +1035,12 @@ public:
             }
         }
         return best;
+    }
+
+    // Build work of the four-step of n at split n1 in model units: the twist table and the two
+    // line engines.
+    static std::size_t build_cost(std::size_t n, std::size_t n1) {
+        return kDdRootUnits * n + dd_lines<T>::build_cost(n1) + dd_lines<T>::build_cost(n / n1);
     }
 
     template<typename Src, typename Sink>
@@ -1143,20 +1183,24 @@ template<typename T>
 class dd_c2c {
 public:
     // Up to kX87MaxLen the x87 engine runs the transform, so the dd engine is not built.
-    explicit dd_c2c(std::size_t n, std::size_t = 1) : n_(n), pad_(0) {
+    // price_build: the route choice adds the plan build (see route).
+    explicit dd_c2c(std::size_t n, std::size_t = 1, bool price_build = false) : n_(n), pad_(0) {
         if (n_ <= kX87MaxLen) x87_ = std::make_unique<scalar_c2c<T>>(n_);
-        else build_dd();
+        else build_dd(price_build);
     }
 
     // dd_r2c pairs the bins of its half-length c2c on the dd grid, so that c2c always runs on
     // the dd engine.
-    dd_c2c(std::size_t n, dd_engine_tag) : n_(n), pad_(0) { build_dd(); }
+    dd_c2c(std::size_t n, dd_engine_tag, bool price_build = false) : n_(n), pad_(0) {
+        build_dd(price_build);
+    }
 
     // The dd engine of length n over a parent root table of n * mul roots: w_n^e is
     // w_(n * mul)^(e * mul). The parent table serves the twist and the line engines. A
     // Bluestein build still folds its own chirp roots.
-    dd_c2c(std::size_t n, const dd_roots& parent, std::size_t mul) : n_(n), pad_(0) {
-        build_dd(&parent, mul);
+    dd_c2c(std::size_t n, const dd_roots& parent, std::size_t mul, bool price_build = false)
+        : n_(n), pad_(0) {
+        build_dd(price_build, &parent, mul);
     }
 
     [[nodiscard]] std::size_t size() const { return n_; }
@@ -1254,28 +1298,37 @@ public:
             pool);
     }
 
-    // The Bluestein length: the smallest blocked 7-smooth pad >= 2n - 1, or 0 when the direct
-    // four-step costs less. l2 is the L2 size in bytes; the tests pass it to fix the route.
-    static std::size_t blue_pad(std::size_t n, std::size_t l2 = cpu_cache().l2) {
-        // A 7-smooth n runs the direct four-step and skips the two split searches of the
-        // model below.
-        if (n < 2 || seven_smooth(n)) return 0;
+    // pad: the Bluestein length, the smallest blocked 7-smooth pad >= 2n - 1, or 0 when the
+    // direct four-step costs less. n1: the split of the four-step that the route runs.
+    struct route_t {
+        std::size_t pad, n1;
+    };
+
+    // The build reuses the splits of the model. l2 is the L2 size in bytes; the tests pass it
+    // to fix the route. price_build adds the plan build to each route, for effort::fast: a plan
+    // that runs few times pays its build. Without it the model computes no build work.
+    static route_t route(std::size_t n, std::size_t l2 = cpu_cache().l2,
+                         bool price_build = false) {
+        const auto dir = dd_four_step<T>::split(n, false);
+        // A 7-smooth n runs the direct four-step and skips the Bluestein split search.
+        if (n < 2 || dd_seven_smooth(n)) return {0, dir.n1};
         constexpr std::size_t blk = kDdW * kDdW;
         std::size_t pad = (2 * n - 1 + blk - 1) / blk * blk;
-        while (!seven_smooth(pad / blk)) pad += blk;
-        const std::size_t blue = 2 * dd_four_step<T>::split(pad, true).cost +
-                                 kBlueOps * (2 * n + pad) * 16 / kDdW +
-                                 spill(2 * n + 4 * pad, 4 * n + 9 * pad, l2);
-        return blue < dd_four_step<T>::split(n, false).cost + spill(3 * n, 5 * n, l2) ? pad : 0;
+        while (!dd_seven_smooth(pad / blk)) pad += blk;
+        const auto blue = dd_four_step<T>::split(pad, true);
+        std::size_t cost = 2 * blue.cost + kBlueOps * (2 * n + pad) * 16 / kDdW +
+                           spill(2 * n + 4 * pad, 4 * n + 9 * pad, l2);
+        std::size_t dir_cost = dir.cost + spill(3 * n, 5 * n, l2);
+        if (price_build) {
+            // The Bluestein build runs FFT(b) once.
+            cost += dd_four_step<T>::build_cost(pad, blue.n1) + kDdBluePadUnits * pad + blue.cost;
+            dir_cost += dd_four_step<T>::build_cost(n, dir.n1);
+        }
+        if (cost < dir_cost) return {pad, blue.n1};
+        return {0, dir.n1};
     }
 
 private:
-    static bool seven_smooth(std::size_t v) {
-        for (const std::size_t p : {2u, 3u, 5u, 7u})
-            while (v % p == 0) v /= p;
-        return v == 1;
-    }
-
     // Vector operations of the chirp and spectrum products per element, against the units of
     // dd_lines::cost.
     static constexpr std::size_t kBlueOps = 2;
@@ -1353,19 +1406,20 @@ private:
         }
     }
 
-    void build_dd(const dd_roots* parent = nullptr, std::size_t mul = 1) {
+    void build_dd(bool price_build, const dd_roots* parent = nullptr, std::size_t mul = 1) {
         if (parent == nullptr && ct_is_prime(n_) && is_pow2(n_ - 1)) {
             rader_ = std::make_unique<dd_rader<T>>(n_);
             return;
         }
-        pad_ = blue_pad(n_);
+        const route_t r = route(n_, cpu_cache().l2, price_build);
+        pad_ = r.pad;
         if (pad_ != 0) {
-            fs_.emplace(pad_, true);
+            fs_.emplace(pad_, r.n1, dd_roots(pad_));
             build_blue();
         } else if (parent != nullptr) {
-            fs_.emplace(n_, dd_four_step<T>::split(n_, false).n1, *parent, mul);
+            fs_.emplace(n_, r.n1, *parent, mul);
         } else {
-            fs_.emplace(n_, false);
+            fs_.emplace(n_, r.n1, dd_roots(n_));
         }
     }
 
@@ -1398,7 +1452,7 @@ ADM_ALWAYS_INLINE dd_batch dd_reverse(dd_batch v) {
 template<typename T>
 class dd_r2c {
 public:
-    explicit dd_r2c(std::size_t n, std::size_t = 1)
+    explicit dd_r2c(std::size_t n, std::size_t = 1, bool price_build = false)
         : n_(n), nh_(n / 2 + 1), m_(n % 2 == 0 ? n / 2 : n) {
         // Up to kX87MaxLen the x87 r2c runs the transform, so the dd engine is not built.
         if (n_ <= kX87MaxLen) {
@@ -1406,13 +1460,13 @@ public:
             return;
         }
         if (n_ % 2 != 0) {
-            eng_.emplace(m_, dd_engine_tag{});
+            eng_.emplace(m_, dd_engine_tag{}, price_build);
             return;
         }
         // One root table of n serves the post-twiddle and the inner engine of length n / 2,
         // which reads w_m^e as w_n^(2 e).
         const dd_roots w(n_);
-        eng_.emplace(m_, w, 2);
+        eng_.emplace(m_, w, 2, price_build);
         const std::size_t nb = m_ / kDdW + 1;
         tw_ = make_aligned_buffer<double>(nb * kDdElem);
         double* const t0 = tw_.get();

@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <admiral/admiral.hpp>
+#include <admiral/detail/dd_fft.hpp>
 #include <admiral/detail/scratch.hpp>
 
 #include <atomic>
@@ -163,6 +164,36 @@ TEST_CASE("nd plans reach zero steady-state scratch allocations", "[alloc][scrat
             p.forward(d.data());
             REQUIRE(admiral::detail::scratch_alloc_count() == before);
         }
+    }
+}
+
+// effort::fast adds the plan build to the long double route choice. At 301 = 7 * 43 the dd
+// engine runs Bluestein faster, but the Bluestein build costs more than one run saves, so the two
+// efforts build different routes. The allocation count of the build identifies the route.
+TEST_CASE("long double effort::fast reaches the dd route choice", "[alloc][longdouble]") {
+    using E = admiral::detail::dd_c2c<long double>;
+    constexpr std::size_t n = 301;
+    const std::size_t l2 = admiral::detail::cpu_cache().l2;
+    if (!admiral::detail::kDdLongDouble || E::route(n, l2).pad == 0 ||
+        E::route(n, l2, true).pad != 0)
+        SKIP("the dd route of 301 is the same at both efforts here");
+    const auto builds = [](const auto& make) {
+        const long before = g_alloc_count.load(std::memory_order_relaxed);
+        make();
+        return g_alloc_count.load(std::memory_order_relaxed) - before;
+    };
+    const admiral::options est{1, admiral::effort::estimate}, fast{1, admiral::effort::fast};
+    const std::vector<std::size_t> c2c{n};
+    CHECK(builds([&] { const admiral::plan<long double> p(c2c, est); }) !=
+          builds([&] { const admiral::plan<long double> p(c2c, fast); }));
+    // The r2c of 2n runs the c2c of n over the root table of 2n, the r2c of n runs it on x + 0i,
+    // and the 2-D r2c runs it on the outer axis.
+    for (const std::vector<std::size_t>& shape :
+         {std::vector<std::size_t>{2 * n}, std::vector<std::size_t>{n},
+          std::vector<std::size_t>{n, 32}}) {
+        INFO("r2c shape " << shape.size() << "-D, first extent " << shape[0]);
+        CHECK(builds([&] { const admiral::plan_r2c<long double> p(shape, est); }) !=
+              builds([&] { const admiral::plan_r2c<long double> p(shape, fast); }));
     }
 }
 

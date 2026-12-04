@@ -59,7 +59,8 @@ inline std::complex<T> maybe_conj(std::complex<T> w, bool conj) {
 template<typename T>
 class scalar_c2c {
 public:
-    explicit scalar_c2c(std::size_t n, std::size_t nthreads = 1)
+    // The bool is the build price flag of the dd engines; this engine has one route.
+    explicit scalar_c2c(std::size_t n, std::size_t nthreads = 1, bool = false)
         : n_(n),
           nthreads_(nthreads),
           small_fwd_(pick_small<c2c_small_pick<T, true>>(n)),
@@ -312,7 +313,7 @@ template<typename T, typename Eng = scalar_c2c<T>>
 class scalar_nd_c2c {
 public:
     explicit scalar_nd_c2c(span<const std::size_t> shape, std::size_t n_axes,
-                           std::size_t nthreads = 1)
+                           std::size_t nthreads = 1, bool price_build = false)
         : shape_(shape.begin(), shape.end()), stride_(shape_.size(), 1) {
         if (!extent_product(shape_)) ADM_UNLIKELY
             throw size_error("Plan size must be greater than 0");
@@ -326,7 +327,7 @@ public:
         for (std::size_t d = 0; d < active_; ++d) {
             std::size_t e = 0;
             while (e < eng_.size() && eng_[e].size() != shape_[d]) ++e;
-            if (e == eng_.size()) eng_.emplace_back(shape_[d], nthreads);
+            if (e == eng_.size()) eng_.emplace_back(shape_[d], nthreads, price_build);
             axis_engine_.push_back(e);
         }
         line_cap_ = 1;
@@ -422,11 +423,11 @@ void c2r_small_scaled(c2r_small_fn<T> leaf, const std::complex<T>* spec, T* out,
 template<typename T, typename Eng = scalar_c2c<T>>
 class scalar_r2c_1d {
 public:
-    explicit scalar_r2c_1d(std::size_t n, std::size_t nthreads = 1)
+    explicit scalar_r2c_1d(std::size_t n, std::size_t nthreads = 1, bool price_build = false)
         : n_(n),
           nh_(n / 2 + 1),
           even_(n % 2 == 0),
-          eng_(even_ ? n / 2 : n, nthreads),
+          eng_(even_ ? n / 2 : n, nthreads, price_build),
           small_fwd_(pick_small<r2c_small_pick<T>>(n)),
           small_inv_(pick_small<c2r_small_pick<T>>(n)) {
         // A codelet runs the whole transform, so the recombine twiddles are not built.
@@ -515,14 +516,17 @@ template<typename T>
 
 template<typename T, typename Eng = scalar_c2c<T>>
 struct scalar_plan_state {
-    scalar_plan_state(span<const std::size_t> shape, std::size_t nthreads, bool pin = false)
-        : scalar_plan_state(shape, scalar_resolve<T>(shape, nthreads), resolved_tag{}, pin) {}
+    // price_build: the engines add the plan build to their route choice (effort::fast).
+    scalar_plan_state(span<const std::size_t> shape, std::size_t nthreads, bool pin = false,
+                      bool price_build = false)
+        : scalar_plan_state(shape, scalar_resolve<T>(shape, nthreads), resolved_tag{}, pin,
+                            price_build) {}
 
 private:
     struct resolved_tag {};
     scalar_plan_state(span<const std::size_t> shape, std::size_t nthreads, resolved_tag,
-                      bool pin)
-        : plan(shape, shape.size(), nthreads),
+                      bool pin, bool price_build)
+        : plan(shape, shape.size(), nthreads, price_build),
           pool_(nthreads > 1 ? std::make_unique<thread_pool>(nthreads, pin) : nullptr) {}
 
 public:
@@ -567,19 +571,21 @@ template<typename T>
 
 template<typename T, typename Eng = scalar_c2c<T>, typename R2c = scalar_r2c_1d<T, Eng>>
 struct scalar_real_state {
-    scalar_real_state(span<const std::size_t> shape, std::size_t nthreads, bool pin = false)
+    // price_build: the engines add the plan build to their route choice (effort::fast).
+    scalar_real_state(span<const std::size_t> shape, std::size_t nthreads, bool pin = false,
+                      bool price_build = false)
         : scalar_real_state(shape, scalar_real_resolve<T>(shape, nthreads), resolved_tag{},
-                            pin) {}
+                            pin, price_build) {}
 
 private:
     struct resolved_tag {};
     scalar_real_state(span<const std::size_t> shape, std::size_t nthreads, resolved_tag,
-                      bool pin)
+                      bool pin, bool price_build)
         : n_(last_extent(shape)),
           nh_(n_ / 2 + 1),
           rows_(outer_extent_product(shape)),
-          inner_(n_, nthreads),
-          outer_(half_spectrum_shape(shape, nh_), shape.size() - 1, nthreads),
+          inner_(n_, nthreads, price_build),
+          outer_(half_spectrum_shape(shape, nh_), shape.size() - 1, nthreads, price_build),
           fwd_leaf_(pick_small<r2c_small_pick<T>>(n_)),
           inv_leaf_(pick_small<c2r_small_pick<T>>(n_)),
           pool_(nthreads > 1 ? std::make_unique<thread_pool>(nthreads, pin) : nullptr) {

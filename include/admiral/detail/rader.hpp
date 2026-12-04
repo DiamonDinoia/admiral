@@ -3,6 +3,7 @@
 // Prime N as a cyclic convolution of length N-1 over the multiplicative group mod N.
 // Rader, Proc. IEEE 56 (1968) 1107: DFTs when the number of data samples is prime.
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -78,12 +79,17 @@ template<typename T>
     return 2.0 * rader_inner_cyc<T>(p - 1) + a * double(p);
 }
 
-// Execute cycles of Bluestein at n: two FFTs on the pad it runs plus the per-pad-element passes.
+// Execute cycles of Bluestein on pad M: two FFTs plus the per-pad-element passes.
+template<typename T>
+[[nodiscard]] inline double bluestein_pad_exec_cost(std::size_t M) {
+    constexpr double b = sizeof(T) == 4 ? kBluesteinCycPerPadF32 : kBluesteinCycPerPadF64;
+    return 2.0 * fft_model_cyc<T>(M) + b * double(M);
+}
+
+// Execute cycles of Bluestein at n, on the pad its plan runs.
 template<typename T>
 [[nodiscard]] inline double bluestein_exec_cost(std::size_t n) {
-    constexpr double b = sizeof(T) == 4 ? kBluesteinCycPerPadF32 : kBluesteinCycPerPadF64;
-    const std::size_t M = bluestein_pick_pad<T>(n);
-    return 2.0 * fft_model_cyc<T>(M) + b * double(M);
+    return bluestein_pad_exec_cost<T>(bluestein_pick_pad<T>(n));
 }
 
 // Fitted, no counted form holds: one-shot build cycles per element outside the counted FFT.
@@ -105,20 +111,33 @@ template<typename T>
     return rho * double(L) + rader_inner_cyc<T>(L);
 }
 
-// Build cycles of Bluestein at n: the per-pad-element passes plus the kernel transform.
+// Build cycles of Bluestein on pad M: the per-pad-element passes plus the kernel transform.
 template<typename T>
-[[nodiscard]] inline double bluestein_build_cost(std::size_t n) {
+[[nodiscard]] inline double bluestein_pad_build_cost(std::size_t M) {
     constexpr double W = double(xsimd::batch<T>::size);
-    const std::size_t M = bluestein_pick_pad<T>(n);
     return (kBluesteinBuildPerPad + kBluesteinBuildPerPadVector / W) * double(M)
            + fft_model_cyc<T>(M);
 }
 
+// Build cycles of Bluestein at n, on the pad its plan runs.
+template<typename T>
+[[nodiscard]] inline double bluestein_build_cost(std::size_t n) {
+    return bluestein_pad_build_cost<T>(bluestein_pick_pad<T>(n));
+}
+
+// bluestein_pick_pad returns the smooth pad or the power of two, and its two chain scores cost
+// more than the rest of this test. A Rader cost outside the Bluestein costs at the two pads
+// gives the same answer at either pad, so only a cost between them runs the pick.
 template<typename T>
 [[nodiscard]] inline bool rader_beats_bluestein(std::size_t p, bool with_build = false) {
     const double r = rader_model_cost<T>(p) + (with_build ? rader_build_cost<T>(p) : 0.0);
-    const double b = bluestein_exec_cost<T>(p) + (with_build ? bluestein_build_cost<T>(p) : 0.0);
-    return r < b;
+    const auto blue = [with_build](std::size_t M) {
+        return bluestein_pad_exec_cost<T>(M) + (with_build ? bluestein_pad_build_cost<T>(M) : 0.0);
+    };
+    const double smooth = blue(bluestein_choose_pad(p)), pow2 = blue(bit_ceil(2 * p - 1));
+    if (r < (std::min)(smooth, pow2)) return true;
+    if (r >= (std::max)(smooth, pow2)) return false;
+    return r < blue(bluestein_pick_pad<T>(p));
 }
 
 template<typename T>

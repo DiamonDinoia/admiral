@@ -174,6 +174,8 @@ TEMPLATE_TEST_CASE("dif candidate list: legal, distinct, and the election lands 
         for (std::size_t k = 0; k < c.count; ++k)
             any_ok = any_ok || shape(c[k]);
         REQUIRE(any_ok == shape(el));
+        // select_route skips the strict election when no dif_radix_set member divides N.
+        if (!relaxed && !divides_any(dif_radix_set{}, N)) REQUIRE_FALSE(any_ok);
         }
     };
     for (std::size_t N = 2; N <= 20000; ++N) census(N);

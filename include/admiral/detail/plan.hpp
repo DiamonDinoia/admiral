@@ -431,6 +431,12 @@ private:
     static route_kind select_route(std::size_t size, std::size_t nthreads,
                                    dif_factor_plan* dif_out = nullptr,
                                    bool price_build = false) {
+        // The fast gate in the ranking and the ladder below ask the same question; ask it once.
+        int rader_wins = -1;
+        const auto rader_gate = [&] {
+            if (rader_wins < 0) rader_wins = rader_beats_bluestein<T>(size, price_build);
+            return rader_wins == 1;
+        };
         {
             const auto& ranking = base_route_ranking<T>(size);
             for (std::size_t i = 0; i < ranking.count; ++i) {
@@ -448,6 +454,9 @@ private:
                     // table is refit and the ranking alone picks the codelet.
                     if (detail::has_single_bit(size) || is_codelet_supported(size))
                         return is_codelet_catalog(size) ? route_kind::codelet : rk;
+                    // A strict chain opens on a non-generic dif_radix_set radix, which divides
+                    // size. With no such divisor (a prime, say) no chain passes; skip the election.
+                    if (!divides_any(dif_radix_set{}, size)) continue;
                     const dif_factor_plan chain = detail::dif_elected_chain<T>(size);
                     // The fitted ranking models the base chain contract (strict). The
                     // relaxed generic-end chain is admitted only on the ladder below.
@@ -461,8 +470,7 @@ private:
                     // The fitted ranking prices execute only. Under one-shot pricing a
                     // fitted Rader route must also win the build+execute gate, else fall
                     // through to the priced ladder below.
-                    if (price_build && rk == route_kind::rader
-                        && !rader_beats_bluestein<T>(size, true)) continue;
+                    if (price_build && rk == route_kind::rader && !rader_gate()) continue;
                     return rk;
                 }
             }
@@ -470,15 +478,17 @@ private:
         if (is_codelet_catalog(size)) return route_kind::codelet;
         if (four_step_batched_supported<T>(size)) return route_kind::four_step_batched;
         if (large_route_admits(size, nthreads)) return route_kind::four_step_large;
-        const dif_factor_plan strict_chain = detail::dif_elected_chain<T>(size);
-        const bool strict = detail::has_single_bit(size) || is_codelet_supported(size) ||
-                            detail::dif_chain_shape_strict_ok<T>(size, strict_chain);
-        if (strict) {
-            if (dif_out != nullptr) *dif_out = strict_chain;
-            return route_kind::iterative_dif;
+        const bool smooth = detail::has_single_bit(size) || is_codelet_supported(size);
+        // The ranking's skip: no dif_radix_set divisor, no strict chain.
+        if (smooth || divides_any(dif_radix_set{}, size)) {
+            const dif_factor_plan strict_chain = detail::dif_elected_chain<T>(size);
+            if (smooth || detail::dif_chain_shape_strict_ok<T>(size, strict_chain)) {
+                if (dif_out != nullptr) *dif_out = strict_chain;
+                return route_kind::iterative_dif;
+            }
         }
         const bool four = four_step_supported(size) && four_step_beats_bluestein<T>(size);
-        const bool rad = rader_supported(size) && rader_beats_bluestein<T>(size, price_build);
+        const bool rad = rader_supported(size) && rader_gate();
         // The relaxed generic-end chain is the odd-prime class. Admit it only where the
         // base route has no dedicated engine (four_step or whole-size Bluestein): that is
         // what keeps codelet/rader/good_thomas sizes on the route the base elected

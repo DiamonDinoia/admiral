@@ -17,9 +17,12 @@ namespace detail {
 
 [[nodiscard]] constexpr bool is_codelet_supported(std::size_t N) {
     if (N == 0) return false;
-    for (unsigned p : {2u, 3u, 5u, 7u, 11u}) {
-        while (N % p == 0) N /= p;
-    }
+    // Literal divisors: gcc turns each into a multiply; a loop variable divisor costs a div.
+    while (N % 2 == 0) N /= 2;
+    while (N % 3 == 0) N /= 3;
+    while (N % 5 == 0) N /= 5;
+    while (N % 7 == 0) N /= 7;
+    while (N % 11 == 0) N /= 11;
     return N == 1;
 }
 
@@ -55,16 +58,25 @@ template<typename T>
     return is_forward ? T(1) : inv_extent<T>(total);
 }
 
+// The planner asks this many times per plan; a table replaces the scan of the catalog list.
+inline constexpr auto kCodeletCatalogMask = [] {
+    std::array<bool, CODELET_CATALOG_MAX + 1> m{};
+    for (const std::size_t n : CODELET_CATALOG_SIZES) m.at(n) = true;
+    return m;
+}();
+
 [[nodiscard]] constexpr bool is_codelet_catalog(std::size_t N) {
-    for (const std::size_t n : CODELET_CATALOG_SIZES) {
-        if (N == n) return true;
-    }
-    return false;
+    return N <= CODELET_CATALOG_MAX && kCodeletCatalogMask[N];
 }
 
 template<std::size_t... N>
 [[nodiscard]] constexpr bool in_seq(std::integer_sequence<std::size_t, N...>, std::size_t v) {
     return ((v == N) || ...);
+}
+
+template<std::size_t... N>
+[[nodiscard]] constexpr bool divides_any(std::integer_sequence<std::size_t, N...>, std::size_t v) {
+    return ((v % N == 0) || ...);
 }
 
 inline constexpr std::size_t kFourStepLeafMax = 64;

@@ -81,6 +81,7 @@ private:
     void r2c_even(const T* in, std::complex<T>* out, std::size_t rows, thread_pool* pool) const {
         std::size_t done = 0;
         if (rows >= W && tile_fits_l1() && tiles_batched()) {
+            lazy_tables();
             const std::size_t ntiles = rows / W;
             run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
                 r2c_even_tile(in + t * W * N_, out + t * W * Nh_, sc);
@@ -93,6 +94,7 @@ private:
     void c2r_even(const std::complex<T>* in, T* out, std::size_t rows, thread_pool* pool) const {
         std::size_t done = 0;
         if (rows >= W && tile_fits_l1() && tiles_batched()) {
+            lazy_tables();
             const std::size_t ntiles = rows / W;
             run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
                 c2r_even_tile(in + t * W * Nh_, out + t * W * N_, sc);
@@ -354,10 +356,28 @@ private:
     template<typename F>
     ADM_NOINLINE ADM_COLD void build_twin(twin_slot& slot, F& build) const {
         std::lock_guard<std::mutex> lock(build_mtx_);
+        build_tables_locked();
         if (!slot.ready.load(std::memory_order_relaxed)) {
             slot.st.reset(new plan_impl<T>(build()));  // from the prvalue: no move
             slot.ready.store(true, std::memory_order_release);
         }
+    }
+
+    // The recombine row and the memo circle build on first use, before any twin, as the
+    // constructor built them: a codelet row (N <= 17) reads neither. A twin that is ready
+    // implies the tables are ready, so the twin paths need no second test.
+    void lazy_tables() const {
+        if (!tables_ready_.load(std::memory_order_acquire)) ADM_UNLIKELY build_tables();
+    }
+    ADM_NOINLINE ADM_COLD void build_tables() const {
+        std::lock_guard<std::mutex> lock(build_mtx_);
+        build_tables_locked();
+    }
+    void build_tables_locked() const {
+        if (tables_ready_.load(std::memory_order_relaxed)) return;
+        block_ = make_plan_block(N_, even_, &memo_);
+        tw_ = fill_recombine_tw(N_, even_, block_, &memo_);
+        tables_ready_.store(true, std::memory_order_release);
     }
 
     // The forward and the inverse c2c twins build on first use, not in the constructor:
@@ -396,7 +416,7 @@ private:
     mutable portable_trig::turns_memo memo_;
     // One block per real plan: the recombine row up front, the memo's two-level circle
     // behind it. The half-length c2c state keeps its own single arena block.
-    dif_arena block_;
+    mutable dif_arena block_;
     static dif_arena make_plan_block(std::size_t N, bool even, portable_trig::turns_memo* memo);
     // The recombine row keeps a mirror pad for the full-width tail step of the recombine
     // (real_recombine.hpp): it reads a maximum of W - 1 twiddle values above k = M / 2.
@@ -410,7 +430,8 @@ private:
                                                       dif_arena& block,
                                                       portable_trig::turns_memo* memo);
     // k = 0 .. M / 2 plus the mirror pad. See mirror_tw.
-    dif_buf<std::complex<T>> tw_;
+    mutable dif_buf<std::complex<T>> tw_;
+    mutable std::atomic<bool> tables_ready_{false};
     std::complex<T> tw_at(std::size_t k) const {
         return 2 * k <= M_ ? tw_[k] : mirror_tw(tw_[M_ - k]);
     }
@@ -429,8 +450,6 @@ real_adm_plan<T>::real_adm_plan(std::size_t N, admiral::effort eff)
       Nh_(N / 2 + 1),
       eff_(eff),
       memo_(),
-      block_(make_plan_block(N, even_, &memo_)),
-      tw_(fill_recombine_tw(N, even_, block_, &memo_)),
       small_fwd_(pick_small<r2c_small_pick<T>>(N)),
       small_inv_(pick_small<c2r_small_pick<T>>(N)) {
 }
@@ -454,7 +473,7 @@ dif_arena real_adm_plan<T>::make_plan_block(std::size_t N, bool even,
 // One batched row replaces per-entry sincos calls. Entries carry the product rounding
 // every dif twiddle row already carries (seed times block reseed); the recombine
 // consumers multiply this table into the same data stream the dif tables feed.
-// It runs in the constructor, before any c2c twin builds, so the twins' dif tables at
+// It runs before any c2c twin builds (build_tables_locked), so the twins' dif tables at
 // den N/2 read the same two-level circle over den N instead of building their own: one
 // table build per plan, one sincos batch total.
 template<typename T>

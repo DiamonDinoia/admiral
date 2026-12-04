@@ -110,8 +110,8 @@ inline dd_const dd_conj(dd_const w) { return {w.rh, w.rl, -w.ih, -w.il}; }
 // ct_dd without the volatile pins. The pins cost about 14 store round trips per add and hold
 // every link-time copy of the ct_dd bodies to one rounding where -ffast-math can reassociate
 // them; this file's TUs build with -fno-fast-math (kDdStrictFp, src/inst_api_ld.cpp), so the
-// pinned and plain formulas are bit-identical there. The plain arithmetic runs the dd build
-// fills only, never in a fast-math TU.
+// pinned and plain formulas are bit-identical there. The plain arithmetic runs in the dd build
+// and in the scale of each call, never in a fast-math TU.
 struct ct_dd_plain {
     double hi = 0, lo = 0;
     ct_dd_plain() = default;
@@ -466,10 +466,9 @@ struct dd_grid {
         int q = 0;
         const long double m = std::frexp(f, &q);
         const double mh = static_cast<double>(m);
-        const ct_dd head(mh, static_cast<double>(m - static_cast<long double>(mh)));
-        // The out-of-line dd division costs more than a small transform; div is 1 on every
-        // forward call.
-        const ct_dd t = div == 1 ? head : head / ct_dd(div);
+        const ct_dd_plain head(mh, static_cast<double>(m - static_cast<long double>(mh)));
+        // div is 1 on every forward call.
+        const ct_dd_plain t = div == 1 ? head : head / ct_dd_plain(div);
         fh = t.hi;
         fl = t.lo;
         out_bias = 16383 - 1023 + q - so;
@@ -917,11 +916,11 @@ private:
                 }
             inner.run(panel.get(), nullptr);
             bmul.resize(pad);
-            const ct_dd scale = ct_dd(std::ldexp(1.0, -sb)) / ct_dd(pad);
+            const ct_dd_plain scale = ct_dd_plain(std::ldexp(1.0, -sb)) / ct_dd_plain(pad);
             for (std::size_t k = 0; k < pad; ++k) {
                 const double* e = panel.get() + inner.pos(k) * kDdElem;
-                const ct_dd re = dd_two_sum(e[0], e[kDdW]) * scale;
-                const ct_dd im = dd_two_sum(e[2 * kDdW], e[3 * kDdW]) * scale;
+                const ct_dd_plain re = dd_plain_two_sum(e[0], e[kDdW]) * scale;
+                const ct_dd_plain im = dd_plain_two_sum(e[2 * kDdW], e[3 * kDdW]) * scale;
                 bmul[k] = {re.hi, re.lo, im.hi, im.lo};
             }
         }
@@ -1394,11 +1393,11 @@ private:
                 std::copy_n(src, kDdElem, bmul_.get() + k / kDdW * kDdElem);
             },
             nullptr);
-        const ct_dd scale = ct_dd(std::ldexp(1.0, -sb)) / ct_dd(pad_);
+        const ct_dd_plain scale = ct_dd_plain(std::ldexp(1.0, -sb)) / ct_dd_plain(pad_);
         for (std::size_t k = 0; k < pad_; ++k) {
             double* e = bmul_.get() + k / kDdW * kDdElem + k % kDdW;
-            const ct_dd re = dd_two_sum(e[0], e[kDdW]) * scale;
-            const ct_dd im = dd_two_sum(e[2 * kDdW], e[3 * kDdW]) * scale;
+            const ct_dd_plain re = dd_plain_two_sum(e[0], e[kDdW]) * scale;
+            const ct_dd_plain im = dd_plain_two_sum(e[2 * kDdW], e[3 * kDdW]) * scale;
             e[0] = re.hi;
             e[kDdW] = re.lo;
             e[2 * kDdW] = im.hi;

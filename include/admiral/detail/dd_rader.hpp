@@ -162,11 +162,11 @@ private:
                     std::copy_n(p, kDdElem, dst.get() + k / kDdW * kDdElem);
                 },
                 nullptr);
-            const ct_dd scale = ct_dd(std::ldexp(1.0, -sb)) / ct_dd(L_);
+            const ct_dd_plain scale = ct_dd_plain(std::ldexp(1.0, -sb)) / ct_dd_plain(L_);
             for (std::size_t k = 0; k < L_; ++k) {
                 double* e = dst.get() + k / kDdW * kDdElem + k % kDdW;
-                const ct_dd re = dd_two_sum(e[0], e[kDdW]) * scale;
-                const ct_dd im = dd_two_sum(e[2 * kDdW], e[3 * kDdW]) * scale;
+                const ct_dd_plain re = dd_plain_two_sum(e[0], e[kDdW]) * scale;
+                const ct_dd_plain im = dd_plain_two_sum(e[2 * kDdW], e[3 * kDdW]) * scale;
                 e[0] = re.hi;
                 e[kDdW] = re.lo;
                 e[2 * kDdW] = im.hi;

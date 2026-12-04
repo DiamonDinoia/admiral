@@ -11,6 +11,7 @@
 #include "admiral/admiral.hpp"
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 #include <mutex>
@@ -278,14 +279,27 @@ public:
                              });
                 return;
             }
+            // A group of lines per scatter pass: with out_dist 1 each output row gets the
+            // group's elements as one contiguous run. One line per pass wrote a column, and a
+            // power-of-two out_stride put each of its elements on the same L1 set.
+            constexpr std::size_t kGroup = 2 * kCacheLine / sizeof(std::complex<T>);
+            const std::size_t pitch = st.pitch;
+            const std::size_t group = std::clamp<std::size_t>(
+                cpu_cache().l2 / 2 / (pitch * sizeof(std::complex<T>)), 1, kGroup);
             parallel_for(pool.get(), nbatch, len * nbatch,
                          [&](std::size_t b, std::size_t e, std::size_t) {
-                             detail::soa_scratch<std::complex<T>, 1> scratch(len);
-                             std::complex<T>* const line = scratch.buf(0);
-                             for (std::size_t r = b; r < e; ++r) {
-                                 st.plan->execute(src + r * in_dist, line, opts);
+                             const std::size_t gmax = std::min(group, e - b);
+                             detail::soa_scratch<std::complex<T>, 1> scratch(gmax * pitch);
+                             std::complex<T>* const rows = scratch.buf(0);
+                             for (std::size_t r0 = b; r0 < e; r0 += gmax) {
+                                 const std::size_t gw = std::min(gmax, e - r0);
+                                 for (std::size_t g = 0; g < gw; ++g)
+                                     st.plan->execute(src + (r0 + g) * in_dist, rows + g * pitch,
+                                                      opts);
                                  for (std::size_t p = 0; p < len; ++p)
-                                     dst[p * out_stride + r * out_dist] = line[p];
+                                     for (std::size_t g = 0; g < gw; ++g)
+                                         dst[p * out_stride + (r0 + g) * out_dist] =
+                                             rows[g * pitch + p];
                              }
                          });
             return;
@@ -538,14 +552,27 @@ public:
                              });
                 return;
             }
+            // A group of lines per scatter pass: with out_dist 1 each output row gets the
+            // group's elements as one contiguous run. One line per pass wrote a column, and a
+            // power-of-two out_stride put each of its elements on the same L1 set.
+            constexpr std::size_t kGroup = 2 * kCacheLine / sizeof(std::complex<T>);
+            const std::size_t pitch = st.pitch;
+            const std::size_t group = std::clamp<std::size_t>(
+                cpu_cache().l2 / 2 / (pitch * sizeof(std::complex<T>)), 1, kGroup);
             parallel_for(pool.get(), nbatch, len * nbatch,
                          [&](std::size_t b, std::size_t e, std::size_t) {
-                             detail::soa_scratch<std::complex<T>, 1> scratch(len);
-                             std::complex<T>* const line = scratch.buf(0);
-                             for (std::size_t r = b; r < e; ++r) {
-                                 st.plan->execute(src + r * in_dist, line, opts);
+                             const std::size_t gmax = std::min(group, e - b);
+                             detail::soa_scratch<std::complex<T>, 1> scratch(gmax * pitch);
+                             std::complex<T>* const rows = scratch.buf(0);
+                             for (std::size_t r0 = b; r0 < e; r0 += gmax) {
+                                 const std::size_t gw = std::min(gmax, e - r0);
+                                 for (std::size_t g = 0; g < gw; ++g)
+                                     st.plan->execute(src + (r0 + g) * in_dist, rows + g * pitch,
+                                                      opts);
                                  for (std::size_t p = 0; p < len; ++p)
-                                     dst[p * out_stride + r * out_dist] = line[p];
+                                     for (std::size_t g = 0; g < gw; ++g)
+                                         dst[p * out_stride + (r0 + g) * out_dist] =
+                                             rows[g * pitch + p];
                              }
                          });
             return;

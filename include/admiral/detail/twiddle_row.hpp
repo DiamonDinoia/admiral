@@ -80,7 +80,10 @@ void geom_row_circle(std::size_t step, std::size_t den, std::size_t n, T* ADM_RE
     using B = xsimd::batch<T>;
     constexpr std::size_t W = B::size;
     std::size_t idx = step * i0;
-    if (n < W) {
+    // A one-block row from i0 == 0 has the anchor w^0 = (1, 0), and the circle holds no
+    // -0: the block is its seeds bit for bit. Read it straight; the seed path would also
+    // reload its own scalar stores as a vector, which cannot store-forward.
+    if (n < W || (i0 == 0 && n < 2 * W)) {
         for (std::size_t i = 0; i < n; ++i, idx += step) {
             const auto [sn, cs] = portable_trig::sincos_turns_circle<Forward>(idx, den);
             re[i] = static_cast<T>(cs);

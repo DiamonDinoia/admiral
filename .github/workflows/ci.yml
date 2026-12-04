@@ -481,26 +481,34 @@ jobs:
       - uses: hendrikmuhs/ccache-action@v1.2.24
         with: {key: v4-sde}
       - uses: petarpetrovt/setup-sde@6d2773bc0ef3005fd52e0ae0bb91782321793aec  # v6.0
-      - name: SDE wrapper
+      # run-v4 runs a test natively when glibc reports x86-64-v4 for this CPU, else under SDE -spr.
+      - name: v4 wrapper
         run: |
-          printf '#!/bin/sh\nexec "%s/sde64" -spr -- "$@"\n' "$SDE_PATH" | sudo tee /usr/local/bin/sde-spr
-          sudo chmod +x /usr/local/bin/sde-spr
+          grep -m1 'model name' /proc/cpuinfo
+          if /lib64/ld-linux-x86-64.so.2 --help | grep -q 'x86-64-v4 (supported'; then
+            echo "x86-64-v4 supported: the tests run natively"
+            printf '#!/bin/sh\nexec "$@"\n' | sudo tee /usr/local/bin/run-v4
+          else
+            echo "x86-64-v4 not supported: the tests run under SDE -spr"
+            printf '#!/bin/sh\nexec "%s/sde64" -spr -- "$@"\n' "$SDE_PATH" | sudo tee /usr/local/bin/run-v4
+          fi
+          sudo chmod +x /usr/local/bin/run-v4
       - name: Build v4
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_COMPILER=g++-14 -DADM_TARGET_ARCH=x86-64-v4 \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DCMAKE_CROSSCOMPILING_EMULATOR=/usr/local/bin/sde-spr
+            -DCMAKE_CROSSCOMPILING_EMULATOR=/usr/local/bin/run-v4
           scripts/check_flags.sh build want:=x86-64-v4 not:=native
           cmake --build build
-      - name: Test under SDE
+      - name: Test v4
         run: |
           ctest --test-dir build --output-on-failure --no-tests=error --timeout 1800
-          sde-spr build/benchmark/admiral_benchmark --verify
+          run-v4 build/benchmark/admiral_benchmark --verify
 
   # One x86-64 build with the v1/v3/v4 tiers: the (a)-(h) checks and controls of
-  # scripts/check_dispatch.sh, ctest per tier (v1 and v3 natively, v4 under SDE -spr), the
-  # run-time pick test under three SDE models, and the installed library through the
+  # scripts/check_dispatch.sh, ctest per tier (v1 and v3 natively, v4 natively or under SDE
+  # -spr), the run-time pick test under three SDE models, and the installed library through the
   # test/package consumer under the same models. XED comes from the SDE kit. -j3 by the RAM
   # rule of spec section 9.
   dispatch-x86:
@@ -544,8 +552,15 @@ jobs:
         run: |
           ADM_TEST_TIER=v1 ctest --test-dir build -j3 --output-on-failure --no-tests=error --timeout 1800
           ADM_TEST_TIER=v3 ctest --test-dir build -j3 --output-on-failure --no-tests=error --timeout 1800
-      - name: ctest v4 under SDE -spr
-        run: ADM_TEST_TIER=v4 ADM_RUN_SDE=spr ctest --test-dir build -j3 --output-on-failure --no-tests=error --timeout 1800
+      - name: ctest v4 (natively when glibc reports x86-64-v4, else under SDE -spr)
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          if /lib64/ld-linux-x86-64.so.2 --help | grep -q 'x86-64-v4 (supported'; then
+            echo "x86-64-v4 supported: the v4 tier runs natively"; sde=
+          else
+            echo "x86-64-v4 not supported: the v4 tier runs under SDE -spr"; sde=spr
+          fi
+          ADM_TEST_TIER=v4 ADM_RUN_SDE=$sde ctest --test-dir build -j3 --output-on-failure --no-tests=error --timeout 1800
       - name: Run-time pick under three SDE models
         run: |
           LD_LIBRARY_PATH=$PWD/build/src $SDE_PATH/sde64 -p4p -- env ADM_EXPECT_TIER=sse2 build/test/test_dispatch

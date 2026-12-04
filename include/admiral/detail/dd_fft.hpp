@@ -672,16 +672,27 @@ ADM_ALWAYS_INLINE void dd_store_ld(const double* src, const dd_grid& g,
     return v == 1;
 }
 
-// Plan build work for each element in route model units. The route model adds it under
-// effort::fast. Root: one output of dd_fill_powers. Line pad: one element of the Bluestein pad
-// of a line leaf, its tables and inner line. Blue pad: one element of the pad of the Bluestein
-// route, its chirp, b and bmul tables. The FFT runs of a build are priced by the exec model.
-// The three constants are fitted, not sourced: medians of the per-element build residuals on
-// Sapphire Rapids, 84 sizes, each width timed on its own build.
-// shortcut: fitted on one core type; measure again on other cores.
-inline constexpr std::size_t kDdRootUnits = kDdW == 8 ? 23 : 34;
-inline constexpr std::size_t kDdLinePadUnits = kDdW == 8 ? 253 : 292;
-inline constexpr std::size_t kDdBluePadUnits = kDdW == 8 ? 48 : 66;
+// Plan build work in route model units. The route model adds it under effort::fast. One unit
+// is one floating-point operation: a radix-2 element of dd_lines::cost is 16 units and runs 16
+// vector operations (per pair, 24 in the dd_cmul twiddle and 2 in each of four gdd sums). The
+// build terms count the scalar operations of the formulas above at the same price. The FFT runs
+// of a build are priced by the exec model.
+// ct_dd_plain: two_sum 6; product 9 (two_prod 2, cross terms 3, sum 1, fast_two_sum 3); sum
+// 20 (two two_sums, two sums, two fast_two_sums). A dd_roots read is one complex product of
+// ct_dd_plain: four products and two sums.
+inline constexpr std::size_t kDdTwoSumOps = 6;
+inline constexpr std::size_t kDdPlainMulOps = 9;
+inline constexpr std::size_t kDdRootReadOps = 4 * kDdPlainMulOps + 2 * 20;
+// Root: one output of dd_fill_powers, one dd_const_cmul (40), and one dd_roots read for each
+// kDdReSeed outputs.
+inline constexpr std::size_t kDdRootUnits = 40 + kDdRootReadOps / kDdReSeed;
+
+// The Bluestein tables of length m on pad P. Each chirp element: one dd_roots read and four
+// grid puts of 5 (two products, a rounding, a difference, a sum). Each bmul element: two
+// two_sums and two ct_dd_plain products.
+[[nodiscard]] constexpr std::size_t dd_blue_table_units(std::size_t m, std::size_t P) {
+    return m * (kDdRootReadOps + 4 * 5) + P * (2 * kDdTwoSumOps + 2 * kDdPlainMulOps);
+}
 
 // Forward DFT of length n over the kDdW lanes of a panel, the DIF recursion of scalar_c2c at
 // V = gdd. Every twiddle is lane-uniform. The output is digit-reversed: natural index k sits
@@ -768,7 +779,7 @@ public:
         for (std::size_t p; m > 1 && (p = factor(m)) != 0; m /= p) c += kDdRootUnits * m;
         if (m > kDirectMax) {
             const std::size_t pad = blue_pad(m);
-            return c + build_cost(pad) + kDdLinePadUnits * pad + cost(pad);
+            return c + build_cost(pad) + dd_blue_table_units(m, pad) + cost(pad);
         }
         return m > 1 ? c + kDdRootUnits * m : c;
     }
@@ -868,19 +879,31 @@ private:
         }
     }
 
+    // j counts in mixed radix with no division: the leaf digit (radix leaf_) is the least
+    // significant, then the level digits from the last level to the first (radix p). natural
+    // adds each digit times its weight: p_0 ... p_(l-1) at level l, all the p at the leaf.
+    // Each level divides m by p >= 2, so a 64-bit n has at most 63 levels and one leaf digit.
     void build_perm() {
         pos_of_.resize(n_);
-        for (std::size_t j = 0; j < n_; ++j) {
-            std::size_t residual = j, stride_k = 1, natural = 0;
-            for (const level_state& lv : levels_) {
-                const std::size_t u = lv.m / lv.p;
-                const std::size_t s = residual / u;
-                residual -= s * u;
-                natural += s * stride_k;
-                stride_k *= lv.p;
-            }
-            natural += residual * stride_k;
+        const std::size_t nd = levels_.size() + 1;
+        std::size_t digit[64] = {}, radix[64], weight[64];
+        std::size_t w = 1;
+        for (std::size_t l = 0; l + 1 < nd; ++l) {
+            radix[l] = levels_[l].p;
+            weight[l] = w;
+            w *= levels_[l].p;
+        }
+        radix[nd - 1] = leaf_;
+        weight[nd - 1] = w;
+        for (std::size_t j = 0, natural = 0; j < n_; ++j) {
             pos_of_[natural] = j;
+            for (std::size_t d = nd; d-- > 0;) {
+                natural += weight[d];
+                if (++digit[d] < radix[d])
+                    break;
+                natural -= weight[d] * radix[d];
+                digit[d] = 0;
+            }
         }
     }
 
@@ -902,10 +925,11 @@ private:
             // bmul is at most 1.
             const int sb = 48 - bit_width(pad - 1);
             auto panel = make_aligned_buffer<double>(pad * kDdElem);
-            const auto put = [sb](double* p, double h, double l) {
-                const double a = std::ldexp(h, sb), r = std::nearbyint(a);
+            const double sb_scale = std::ldexp(1.0, sb);
+            const auto put = [sb_scale](double* p, double h, double l) {
+                const double a = h * sb_scale, r = std::nearbyint(a);
                 std::fill_n(p, kDdW, r);
-                std::fill_n(p + kDdW, kDdW, (a - r) + std::ldexp(l, sb));
+                std::fill_n(p + kDdW, kDdW, (a - r) + l * sb_scale);
             };
             // The loop writes the elements [0, m) and [pad - m + 1, pad); zero the ones between.
             std::fill(panel.get() + m * kDdElem, panel.get() + (pad - m + 1) * kDdElem, 0.0);
@@ -1320,7 +1344,8 @@ public:
         std::size_t dir_cost = dir.cost + spill(3 * n, 5 * n, l2);
         if (price_build) {
             // The Bluestein build runs FFT(b) once.
-            cost += dd_four_step<T>::build_cost(pad, blue.n1) + kDdBluePadUnits * pad + blue.cost;
+            cost +=
+                dd_four_step<T>::build_cost(pad, blue.n1) + dd_blue_table_units(n, pad) + blue.cost;
             dir_cost += dd_four_step<T>::build_cost(n, dir.n1);
         }
         if (cost < dir_cost) return {pad, blue.n1};

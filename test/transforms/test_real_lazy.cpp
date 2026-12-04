@@ -149,4 +149,54 @@ TEMPLATE_TEST_CASE("8 threads run r2c and c2r on one shared plan bit-equal to se
     }
 }
 
+TEMPLATE_TEST_CASE("8 threads race the first tiled call of a multi-row real plan",
+                   "[real][threads]", float, double) {
+    // 16 rows of 256 take the tile path at every SIMD width: rows >= W, the row fits the
+    // 4 KiB tile and 128 >= 2. Its first call builds the recombine row under the race.
+    const std::vector<std::size_t> shape = {16, 256};
+    const admiral::options opts{1, admiral::effort::estimate};
+    constexpr std::size_t kReps = 4;
+    constexpr std::size_t kHalf = 4;
+    admiral::plan_r2c<TestType> ref(shape, opts);
+    std::vector<TestType> x(ref.real_size());
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = TestType((i * 7) % 31) * TestType(0.5) - TestType((i * 13) % 17);
+    std::vector<std::complex<TestType>> spec0(ref.cplx_size());
+    for (std::size_t i = 0; i < spec0.size(); ++i)
+        spec0[i] = {TestType(i % 13), TestType(i % 7)};
+    std::vector<std::complex<TestType>> ref_r2c(ref.cplx_size());
+    std::vector<TestType> ref_c2r(ref.real_size());
+    {
+        auto s = spec0;
+        ref.forward(x.data(), ref_r2c.data());
+        ref.inverse(s.data(), ref_c2r.data());
+    }
+    for (std::size_t rep = 0; rep < kReps; ++rep) {
+        admiral::plan_r2c<TestType> p(shape, opts);
+        std::vector<std::vector<std::complex<TestType>>> outs(
+            kHalf, std::vector<std::complex<TestType>>(ref.cplx_size()));
+        std::vector<std::vector<TestType>> routs(kHalf, std::vector<TestType>(ref.real_size()));
+        std::vector<std::vector<std::complex<TestType>>> specs(kHalf, spec0);
+        spin_barrier bar(int(2 * kHalf));
+        std::vector<std::thread> ts;
+        ts.reserve(2 * kHalf);
+        for (std::size_t t = 0; t < 2 * kHalf; ++t) {
+            const bool fwd = t < kHalf;
+            ts.emplace_back([&, t, fwd] {
+                bar.arrive();
+                bar.wait();
+                if (fwd) p.forward(x.data(), outs[t].data());
+                else     p.inverse(specs[t - kHalf].data(), routs[t - kHalf].data());
+            });
+        }
+        for (auto& th : ts) th.join();
+        for (std::size_t t = 0; t < kHalf; ++t) {
+            INFO("rep=" << rep << " r2c thread " << t);
+            REQUIRE(outs[t] == ref_r2c);
+            INFO("rep=" << rep << " c2r thread " << t);
+            REQUIRE(routs[t] == ref_c2r);
+        }
+    }
+}
+
 #endif  // ADM_THREADS

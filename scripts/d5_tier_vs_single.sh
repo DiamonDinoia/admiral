@@ -22,7 +22,7 @@ fail=0
 #   them as vague linkage in every TU that includes errors.hpp. Filtered out of both sides.
 ERRS='7admiral(5error|10size_error|14internal_error|17unsupported_error)'
 # - The six plan-machinery TUs are the only allowed movers, per tier. The seam is the cause,
-#   not per-tier statics (route_memo statics exist identically in the single-ISA build):
+#   not per-tier statics (the plan.hpp probe statics exist identically in the single-ISA build):
 #   -DADM_DISPATCH changes errors.hpp (the key function above) and -DADM_STATIC_DEFINE empties
 #   the ADM_API attribute. The isolated probe proves it: inst_plan_f.cpp compiled with the
 #   single-ISA-v3 flags moves its size multiset from the two -Ds alone. Throw paths stop

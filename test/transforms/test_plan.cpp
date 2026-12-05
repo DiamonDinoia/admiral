@@ -8,7 +8,6 @@
 #include <complex>
 #include <cmath>
 #include <limits>
-#include <array>
 #include <chrono>
 #include <random>
 #include <string>
@@ -475,41 +474,25 @@ TEMPLATE_TEST_CASE("plan with effort::measure at N=1 and N=2 stays exact", "[pla
     }
 }
 
-TEMPLATE_TEST_CASE("effort::measure elects twice the same route at one shape",
-                   "[plan][measure]", float, double) {
-    using T = TestType;
-    for (const admiral::effort eff : {admiral::effort::automatic, admiral::effort::measure}) {
-        CAPTURE(int(eff));
-        for (const std::size_t n : {std::size_t{250}, std::size_t{500}, std::size_t{3720}}) {
-            CAPTURE(n);
-            const std::string ra =
-                admiral::detail::plan_impl<T>(n, true, 0, nullptr, eff).route_name();
-            const std::string rb =
-                admiral::detail::plan_impl<T>(n, true, 0, nullptr, eff).route_name();
-            REQUIRE(ra == rb);
-        }
-    }
-}
-
-// Races the first election of a cold key (nthreads=4: earlier cases warm 0 and 1) through the
-// memo's lock. tsan is the detector; the REQUIRE alone does not reliably catch an unlocked map.
-TEMPLATE_TEST_CASE("effort::measure elects the same route under concurrent first election",
+// Eight threads build effort::measure plans at once. Each racer elects its own route, so the
+// check is each output against the DFT, not route equality.
+TEMPLATE_TEST_CASE("effort::measure plans built concurrently give the DFT",
                    "[plan][measure][threads]", float, double) {
     using T = TestType;
     constexpr std::size_t kRacers = 8;
     for (const std::size_t n : {std::size_t{250}, std::size_t{500}, std::size_t{3720}}) {
         CAPTURE(n);
-        std::array<std::string, kRacers> routes;
+        const auto input = make_input<T>(n);
+        const auto ref = reference_dft<T>(input, true);
+        std::vector<std::vector<std::complex<T>>> out(kRacers, input);
         std::vector<std::thread> racers;
         racers.reserve(kRacers);
         for (std::size_t i = 0; i < kRacers; ++i)
-            racers.emplace_back([&, i] {
-                routes[i] = admiral::detail::plan_impl<T>(n, true, 4, nullptr,
-                                                           admiral::effort::measure)
-                                .route_name();
+            racers.emplace_back([&out, n, i] {
+                admiral::plan<T>(n, {4, admiral::effort::measure}).forward(span(out[i]));
             });
         for (auto& t : racers) t.join();
-        for (std::size_t i = 1; i < kRacers; ++i) REQUIRE(routes[i] == routes[0]);
+        for (const auto& o : out) require_close(o, ref, fft_tol<T>());
     }
 }
 

@@ -49,6 +49,7 @@ enum class r2r_kind { dct2, dct3, dst2, dst3 };
 // model: a plan that runs once and is thrown away (one-shot wrappers) pays build+execute, so
 // it picks the cheapest build+execute route, not the cheapest execute. `automatic` and
 // `measure` also time the top candidates at construction, so the route depends on the host.
+// Each plan times its own candidates: two plans of one shape can elect different routes.
 enum class effort { estimate, automatic, measure, fast };
 
 struct options {

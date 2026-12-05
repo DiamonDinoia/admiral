@@ -369,12 +369,9 @@ private:
     }
 
     static std::size_t large_route_bytes(std::size_t nthreads) {
-        if (nthreads > 1) {
-            // The threaded law reads the pool width once, cached: a topology probe, not a
-            // host key (thread_pool.hpp's own resolve statics work the same way).
-            static const std::size_t pool = resolve_nthreads(0);
-            return large_route_threaded_bytes(sizeof(std::complex<T>), nthreads, pool);
-        }
+        if (nthreads > 1)
+            return large_route_threaded_bytes(sizeof(std::complex<T>), nthreads,
+                                              resolve_nthreads(0));
         return large_route_serial_bytes();
     }
 

@@ -127,6 +127,23 @@ TEMPLATE_TEST_CASE("cost model: the ranking is sorted, and empty exactly outside
     REQUIRE(base_route_ranking<TestType>(0).count == 0);
 }
 
+TEMPLATE_TEST_CASE("cost model: the compile-time ranking equals score_ranking at run time",
+                   "[route][model]", float, double) {
+    using admiral::detail::base_model_ranking;
+    const auto same = [](const base_model_ranking& a, const base_model_ranking& b) {
+        return a.form == b.form && a.log_cyc == b.log_cyc && a.count == b.count &&
+               a.best_cyc == b.best_cyc;
+    };
+    std::size_t shifted_diffs = 0;
+    for (std::size_t n = 0; n <= admiral::detail::BASE_MODEL_NMAX + 8; ++n) {
+        const auto& r = admiral::detail::base_route_ranking<TestType>(n);
+        REQUIRE(same(r, admiral::detail::score_ranking<TestType>(n)));
+        shifted_diffs += !same(r, admiral::detail::score_ranking<TestType>(n + 1));
+    }
+    // Positive control: the comparison sees a table that is off by one length.
+    REQUIRE(shifted_diffs > 0);
+}
+
 TEST_CASE("cost model: no bluestein pad falls off the radix chain") {
     for (std::size_t n = admiral::detail::BASE_MODEL_NMIN; n <= admiral::detail::BASE_MODEL_NMAX;
          ++n) {

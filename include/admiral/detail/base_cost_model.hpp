@@ -282,15 +282,25 @@ template<typename T>
     return out;
 }
 
-// score_ranking memoized for 2..512 in a function-local static table.
+// score_ranking at one length, evaluated at compile time. One constant expression for all of
+// 2..512 is over the default clang step limit, so each length is its own expression.
+template<typename T, std::size_t N>
+inline constexpr base_model_ranking base_rank_at = score_ranking<T>(N);
+
+template<typename T, std::size_t... N>
+[[nodiscard]] constexpr std::array<base_model_ranking, sizeof...(N)>
+base_rank_table(std::index_sequence<N...>) {
+    return {base_rank_at<T, N>...};
+}
+
+// score_ranking for n in 0..512, built at compile time; entries 0 and 1 are empty.
+template<typename T>
+inline constexpr std::array<base_model_ranking, BASE_MODEL_NMAX + 1> base_rank_tab =
+    base_rank_table<T>(std::make_index_sequence<BASE_MODEL_NMAX + 1>{});
+
 template<typename T>
 [[nodiscard]] inline const base_model_ranking& base_route_ranking(std::size_t n) {
-    static const std::array<base_model_ranking, BASE_MODEL_NMAX + 1> table = [] {
-        std::array<base_model_ranking, BASE_MODEL_NMAX + 1> t{};
-        for (std::size_t i = BASE_MODEL_NMIN; i <= BASE_MODEL_NMAX; ++i) t[i] = score_ranking<T>(i);
-        return t;
-    }();
-    return table[n <= BASE_MODEL_NMAX ? n : 0];
+    return base_rank_tab<T>[n <= BASE_MODEL_NMAX ? n : 0];
 }
 
 // The cheapest form at n and its predicted cycles; cyc is -1 outside 2..512.

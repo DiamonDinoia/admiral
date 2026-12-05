@@ -65,25 +65,18 @@ template<typename T>
     return gate_four_step_cost(s.n1, s.n2);
 }
 
-// Fitted, no counted form holds: cycles per element outside the FFTs, medians for p > 512 of
-// the same runs. Rader: gather, bhat multiply, scatter. Bluestein: chirp, zero pad, kernel.
-inline constexpr double kRaderCycPerElementF32 = 5.02;
-inline constexpr double kRaderCycPerElementF64 = 7.87;
-inline constexpr double kBluesteinCycPerPadF32 = 1.76;
-inline constexpr double kBluesteinCycPerPadF64 = 3.52;
-
-// Execute cycles of Rader at prime p: two inner transforms of p-1 plus the per-element passes.
+// Execute cycles of Rader at prime p: two inner transforms of p-1. The per-element passes
+// (gather, bhat multiply, scatter) carry no term: a fitted price for them changed no pick.
 template<typename T>
 [[nodiscard]] inline double rader_model_cost(std::size_t p) {
-    constexpr double a = sizeof(T) == 4 ? kRaderCycPerElementF32 : kRaderCycPerElementF64;
-    return 2.0 * rader_inner_cyc<T>(p - 1) + a * double(p);
+    return 2.0 * rader_inner_cyc<T>(p - 1);
 }
 
-// Execute cycles of Bluestein on pad M: two FFTs plus the per-pad-element passes.
+// Execute cycles of Bluestein on pad M: two FFTs. The per-pad passes (chirp, zero pad, kernel)
+// carry no term, as for Rader.
 template<typename T>
 [[nodiscard]] inline double bluestein_pad_exec_cost(std::size_t M) {
-    constexpr double b = sizeof(T) == 4 ? kBluesteinCycPerPadF32 : kBluesteinCycPerPadF64;
-    return 2.0 * fft_model_cyc<T>(M) + b * double(M);
+    return 2.0 * fft_model_cyc<T>(M);
 }
 
 // Execute cycles of Bluestein at n, on the pad its plan runs.

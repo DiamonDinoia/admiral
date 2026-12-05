@@ -322,8 +322,6 @@ TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][r
         CHECK(fft_model_cyc<T>(n) == leaf_cost_cyc<T>(n));
     }
 
-    const double a = sizeof(T) == 4 ? kRaderCycPerElementF32 : kRaderCycPerElementF64;
-    const double b = sizeof(T) == 4 ? kBluesteinCycPerPadF32 : kBluesteinCycPerPadF64;
     std::size_t inner_kinds[3] = {0, 0, 0};
     for (std::size_t p = 67; p < 5000; ++p) {
         if (!rader_supported(p)) continue;
@@ -338,11 +336,11 @@ TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][r
             inner = gate_four_step_cost(s.n1, s.n2);
         }
         REQUIRE(near(rader_inner_cyc<T>(L), inner));
-        REQUIRE(near(rader_model_cost<T>(p), 2.0 * inner + a * double(p)));
+        REQUIRE(near(rader_model_cost<T>(p), 2.0 * inner));
 
         // Bluestein is priced on the pad its plan runs, smooth or power of two.
         const std::size_t M = bluestein_pick_pad<T>(p);
-        REQUIRE(near(bluestein_exec_cost<T>(p), 2.0 * fft_model_cyc<T>(M) + b * double(M)));
+        REQUIRE(near(bluestein_exec_cost<T>(p), 2.0 * fft_model_cyc<T>(M)));
 
         // One-shot build: per-element passes plus one more transform on the same routes.
         const double rho = kind == rader_inner_kind::four_step ? kRaderBuildPerElementFourStep
@@ -365,7 +363,7 @@ TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][r
     CHECK(inner_kinds[std::size_t(rader_inner_kind::iterative_dif)] > 0);
 
     // An ordering the formulas give for every W up to 32: at p = 2^k + 1 the Rader inner 2^k is
-    // under half the Bluestein pad (M >= 2p - 1). The FFT terms then outweigh a p - b M.
+    // under half the Bluestein pad (M >= 2p - 1), so its two FFTs cost less.
     for (const std::size_t p : {257u, 65537u}) {
         CAPTURE(p);
         CHECK(rader_beats_bluestein<T>(p));

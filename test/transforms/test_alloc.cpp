@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <new>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 // MSVC spells the noinline attribute differently, and an over-aligned block there must go back
@@ -164,6 +165,30 @@ TEST_CASE("nd plans reach zero steady-state scratch allocations", "[alloc][scrat
             p.forward(d.data());
             REQUIRE(admiral::detail::scratch_alloc_count() == before);
         }
+    }
+}
+
+// The inverse half of a plan takes the scratch arena of the built forward half. Its build then
+// makes one scratch allocation less than the build of an inverse half that comes first. Each case
+// has an arena. The 32^3 plan with 4 threads has no arena, so it is not a case.
+TEST_CASE("the two directions of an nd plan share one scratch arena", "[alloc][scratch]") {
+    const std::vector<std::pair<std::vector<std::size_t>, std::size_t>> cases = {
+        {{32, 32, 32}, 1}, {{64, 64, 64}, 1}, {{64, 64, 64}, 4}, {{128, 128}, 1}, {{128, 128}, 4}};
+    for (const auto& [shape, nt] : cases) {
+        INFO("shape=" << shape.size() << "d^" << shape[0] << " nt=" << nt);
+        std::size_t n = 1;
+        for (const auto e : shape) n *= e;
+        std::vector<std::complex<double>> d(n, {1, 0});
+        admiral::plan<double> first(shape, {nt});
+        long before = admiral::detail::scratch_alloc_count();
+        first.inverse(d.data());
+        const long alone = admiral::detail::scratch_alloc_count() - before;
+        admiral::plan<double> second(shape, {nt});
+        second.forward(d.data());
+        before = admiral::detail::scratch_alloc_count();
+        second.inverse(d.data());
+        const long shared = admiral::detail::scratch_alloc_count() - before;
+        REQUIRE(shared == alone - 1);
     }
 }
 

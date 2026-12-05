@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <complex>
 #include <cstddef>
@@ -235,21 +236,6 @@ struct line_plan {
     }
 };
 
-// Reusable per-thread scratch slice for the strided-line arms, held thread-locally the way the
-// snmalloc cache holds its blocks: without it a 3d_128 execute allocated and freed heap scratch
-// 129 times (128 fused per-plane col dispatches plus the outermost axis). One slice per thread
-// suffices -- a parallel body's tid identifies a worker THREAD, and the axis dispatches of an
-// execute are sequential, so no thread ever needs two live slices. Grown on demand, never shrunk
-// until thread exit; concurrent executes of one plan stay safe because distinct threads hold
-// distinct slices. The slice an axis needs follows from its cached route: 0 for a stack-covered
-// or uncached (axis_plan/live-resolved) dispatch, which keeps those paths on master's per-body
-// allocation byte for byte.
-template<typename T>
-struct nd_ws_slot {
-    aligned_buffer<T> buf;
-    std::size_t elems = 0;
-};
-
 // Elements the axis's per-body soa_scratch takes from the heap arm, per the cached route;
 // 0 when its scratch stays on the stack or the route is not plan-cached.
 template<typename T>
@@ -265,15 +251,36 @@ template<typename T>
     return n > SBO_MAX ? soa_scratch<T, 1>::heap_elems(n) : 0;
 }
 
+// The strided-line scratch of a plan: one slice of the largest axis need for each pool thread.
+// The two directions of one plan share it, so a forward-inverse loop keeps one arena in cache.
+// An execute holds it through `busy`. A concurrent execute finds it held and allocates its own
+// buffer, so no two executes share a slice.
 template<typename T>
-[[nodiscard]] inline T* nd_ws_slice(std::size_t need) {
-    static thread_local nd_ws_slot<T> slot;
-    if (slot.elems < need) {
-        slot.buf = make_aligned_buffer<T>(need);
-        slot.elems = need;
+struct nd_ws_arena {
+    aligned_buffer<T> buf;
+    std::size_t elems = 0;
+    std::atomic<bool> busy{false};
+};
+
+// The scratch of one execute: the plan arena if no other execute holds it, else a new buffer.
+template<typename T>
+class nd_ws_lease {
+public:
+    explicit nd_ws_lease(nd_ws_arena<T>* a)
+        : a_(a != nullptr && !a->busy.exchange(true, std::memory_order_acquire) ? a : nullptr),
+          own_(a != nullptr && a_ == nullptr ? make_aligned_buffer<T>(a->elems)
+                                             : aligned_buffer<T>{}) {}
+    nd_ws_lease(const nd_ws_lease&) = delete;
+    nd_ws_lease& operator=(const nd_ws_lease&) = delete;
+    ~nd_ws_lease() {
+        if (a_ != nullptr) a_->busy.store(false, std::memory_order_release);
     }
-    return slot.buf.get();
-}
+    [[nodiscard]] T* get() const noexcept { return a_ != nullptr ? a_->buf.get() : own_.get(); }
+
+private:
+    nd_ws_arena<T>* a_;
+    aligned_buffer<T> own_;
+};
 
 // The live route/tile/unit-count decision, from the dispatch's own (len, inner, run_len, nruns,
 // nthreads). resolve_line_plan() below is what callers use.
@@ -434,7 +441,7 @@ ADM_ALWAYS_INLINE void apply_lines_strided(std::complex<T>* data, std::size_t le
                                            const nd_axis_state<T>& st, std::optional<T> fct,
                                            thread_pool* pool, std::size_t nruns,
                                            std::size_t run_len, std::size_t total_elems,
-                                           LineBase line_base) {
+                                           LineBase line_base, T* ws = nullptr) {
     const std::size_t nthreads = pool_size(pool);
     const line_plan lp = resolve_line_plan<T>(st, len, inner, run_len, nruns, nthreads,
                                               pool != nullptr);
@@ -447,8 +454,8 @@ ADM_ALWAYS_INLINE void apply_lines_strided(std::complex<T>* data, std::size_t le
         // already spills its induction variables around the non-inlined kernel call.
         const bool one_tile = ntiles == 1;
         assert(!one_tile || Bt == run_len);
-        const std::size_t ws_elems = nd_ws_need(st);
-        parallel_for(pool, nunits, total_elems, [&](std::size_t b, std::size_t e, std::size_t) {
+        const std::size_t ws_elems = ws ? nd_ws_need(st) : 0;
+        parallel_for(pool, nunits, total_elems, [&](std::size_t b, std::size_t e, std::size_t tid) {
             std::size_t run = b / ntiles, tile = b % ntiles;
             auto* line = data + line_base(run);
             if (st.col_codelet) {
@@ -466,8 +473,7 @@ ADM_ALWAYS_INLINE void apply_lines_strided(std::complex<T>* data, std::size_t le
                                      line, unused_sline, unused_dline, nullptr, st.dtw);
                 return;
             }
-            soa_scratch<T, 4> sc(len * Bt, ws_elems ? nd_ws_slice<T>(ws_elems) : nullptr,
-                                 ws_elems);
+            soa_scratch<T, 4> sc(len * Bt, ws_elems ? ws + tid * ws_elems : nullptr, ws_elems);
             if (one_tile) {
                 for (std::size_t r = b; r < e; ++r)
                     col_dif_dispatch<T>(forward, data + line_base(r), len, inner, run_len,
@@ -489,10 +495,10 @@ ADM_ALWAYS_INLINE void apply_lines_strided(std::complex<T>* data, std::size_t le
     const std::size_t nunits = nruns * ngroups;
     const exec_options<T> opts{fct};
     const std::size_t pitch = st.pitch;
-    const std::size_t ws_elems = nd_ws_need(st);
-    parallel_for(pool, nunits, total_elems, [&](std::size_t b, std::size_t e, std::size_t) {
-        soa_scratch<T, 1> scratch(2 * pitch * group,
-                                  ws_elems ? nd_ws_slice<T>(ws_elems) : nullptr, ws_elems);
+    const std::size_t ws_elems = ws ? nd_ws_need(st) : 0;
+    parallel_for(pool, nunits, total_elems, [&](std::size_t b, std::size_t e, std::size_t tid) {
+        soa_scratch<T, 1> scratch(2 * pitch * group, ws_elems ? ws + tid * ws_elems : nullptr,
+                                  ws_elems);
         auto* const buf = reinterpret_cast<std::complex<T>*>(scratch.buf(0));
         for (std::size_t u = b; u < e; ++u) {
             const std::size_t c0 = (u % ngroups) * group;
@@ -620,7 +626,7 @@ template<typename T>
 void nd_apply_axis(std::complex<T>* data, std::size_t total, std::size_t len,
                    std::size_t inner, bool innermost, bool is_forward,
                    const nd_axis_state<T>& st, std::optional<T> axis_fct,
-                   thread_pool* pool = nullptr) {
+                   thread_pool* pool = nullptr, T* ws = nullptr) {
     if (len <= 1) return;
     const std::size_t outer = st.plan_nruns;
     if (innermost)
@@ -628,16 +634,8 @@ void nd_apply_axis(std::complex<T>* data, std::size_t total, std::size_t len,
                                   [len](std::size_t r) { return r * len; }, len);
     else
         apply_lines_strided<T>(data, len, inner, is_forward, st, axis_fct, pool, outer, inner,
-                               total, [len, inner](std::size_t r) { return r * (len * inner); });
-}
-
-// PROTOTYPE (scratch, uncommitted): rank-2 in-place fast path.
-// The gate is decided once in the constructor; execute() only tests the flag.
-// nd_fast2d_disable() is read ONLY at construction, so one binary can build a fast-path plan
-// and a general-path plan over the same shape and compare their bits.
-[[nodiscard]] ADM_VISIBILITY inline bool& nd_fast2d_disable() {
-    static bool off = false;
-    return off;
+                               total, [len, inner](std::size_t r) { return r * (len * inner); },
+                               ws);
 }
 
 template<typename T>
@@ -654,6 +652,8 @@ class nd_runtime_plan {
         std::size_t total = 0;
         std::vector<nd_axis_state<T>> axes;
         std::unique_ptr<thread_pool> pool;
+        // Null when every axis scratch fits the stack.
+        std::shared_ptr<nd_ws_arena<T>> ws;
         bool fuse_planes = false;
         bool fast2d = false;
         bool fast3d = false;
@@ -673,10 +673,13 @@ class nd_runtime_plan {
 
 public:
     nd_runtime_plan() = default;
+    // allow_fast2d = false keeps a rank-2 plan on the general path, so a test can compare both.
+    // The plan uses `ws_share` (the arena of the other direction) if it holds the scratch need.
     nd_runtime_plan(span<const std::size_t> shape, bool is_forward,
                     std::size_t nthreads = 1,
                     admiral::effort eff = admiral::effort::estimate, bool pin = false,
-                    portable_trig::turns_memo* memo = nullptr, unsigned debug = 0);
+                    portable_trig::turns_memo* memo = nullptr, unsigned debug = 0,
+                    bool allow_fast2d = true, std::shared_ptr<nd_ws_arena<T>> ws_share = nullptr);
     // Inline, so that a caller reaches the fast1d codelet with no call between. The fct
     // pointer passes to the kernel thunk unchanged. The plan-time debug level is the only
     // debug source: a plan built with debug > 0 never takes the fast path.
@@ -696,6 +699,7 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return m.total; }
     [[nodiscard]] bool uses_fast2d() const noexcept { return m.fast2d; }
     [[nodiscard]] bool uses_fast3d() const noexcept { return m.fast3d; }
+    [[nodiscard]] const std::shared_ptr<nd_ws_arena<T>>& ws_arena() const noexcept { return m.ws; }
 
 private:
     // Rank-2 in-place fast path: the two axis bodies, called directly. No scale_plan, no
@@ -792,7 +796,8 @@ private:
 template<typename T>
 nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forward,
                                     std::size_t nthreads, admiral::effort eff, bool pin,
-                                    portable_trig::turns_memo* memo, unsigned debug) {
+                                    portable_trig::turns_memo* memo, unsigned debug,
+                                    bool allow_fast2d, std::shared_ptr<nd_ws_arena<T>> ws_share) {
     m.shape.assign(shape.begin(), shape.end());
     m.is_forward = is_forward;
     const auto total = extent_product(m.shape);
@@ -878,7 +883,7 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
     // reaching codelet_dispatch_many through plan_impl::execute_many, and the col axis reaching
     // col_codelet_dispatch as ONE tile of one run. Anything else keeps the general path.
     if (m.shape.size() == 2 && m.pool == nullptr && !m.fuse_planes && m.shape[0] > 1 &&
-        m.shape[1] > 1 && !nd_fast2d_disable()) {
+        m.shape[1] > 1 && allow_fast2d) {
         const nd_axis_state<T>& row = m.axes[1];
         const nd_axis_state<T>& col = m.axes[0];
         m.fast2d = row.plan && is_codelet_catalog(m.shape[1]) && row.plan_nruns == m.shape[0] &&
@@ -916,6 +921,16 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
             if (!is_forward) m.fast1d_s = good_thomas_catalog::fn<T, false, T>(m.shape[0]);
         }
     }
+    std::size_t need = 0;
+    for (const auto& st : m.axes) need = std::max(need, nd_ws_need(st));
+    need *= pool_size(m.pool.get());
+    if (need != 0 && ws_share != nullptr && ws_share->elems >= need) {
+        m.ws = std::move(ws_share);
+    } else if (need != 0) {
+        m.ws = std::make_shared<nd_ws_arena<T>>();
+        m.ws->elems = need;
+        m.ws->buf = make_aligned_buffer<T>(need);
+    }
     m.debug = debug;
     m.fast_run = m.fast1d != nullptr && m.fast1d_s == nullptr && debug == 0;
     m.fast_run_s = m.fast1d_s != nullptr && debug == 0;
@@ -947,6 +962,7 @@ void nd_runtime_plan<T>::execute_nd(std::complex<T>* data, std::optional<T> fct)
     const std::size_t plane_axes = m.fuse_planes ? 2 : ndim;
     const std::size_t plane = m.fuse_planes ? m.shape[ndim - 1] * m.shape[ndim - 2] : m.total;
     if (m.fuse_planes && m.debug >= dbg_route) ADM_UNLIKELY dbg_print("  fused planes");
+    const nd_ws_lease<T> ws(m.ws.get());
     std::size_t inner = 1;
     for (std::size_t off = 0; off < m.total; off += plane) {
         inner = 1;
@@ -954,7 +970,7 @@ void nd_runtime_plan<T>::execute_nd(std::complex<T>* data, std::optional<T> fct)
             const std::size_t d = ndim - 1 - di;
             nd_apply_axis<T>(data + off, plane, m.shape[d], inner,
                              d == ndim - 1, m.is_forward, m.axes[d],
-                             axis_fct(sp, d), m.pool.get());
+                             axis_fct(sp, d), m.pool.get(), ws.get());
             inner *= m.shape[d];
         }
     }
@@ -962,7 +978,7 @@ void nd_runtime_plan<T>::execute_nd(std::complex<T>* data, std::optional<T> fct)
         const std::size_t d = ndim - 1 - di;
         nd_apply_axis<T>(data, m.total, m.shape[d], inner,
                          false, m.is_forward, m.axes[d],
-                         axis_fct(sp, d), m.pool.get());
+                         axis_fct(sp, d), m.pool.get(), ws.get());
         inner *= m.shape[d];
     }
     if (sp.custom && sp.scale_axis == ndim) scale_inplace(data, m.total, sp.fct);
@@ -1002,6 +1018,7 @@ void nd_runtime_plan<T>::execute_nd(const std::complex<T>* src, std::complex<T>*
     const exec_options<T> row_opts{axis_fct(sp, ndim - 1)};
     const std::size_t plane = m.fuse_planes ? len * m.shape[ndim - 2] : m.total;
     if (m.fuse_planes && m.debug >= dbg_route) ADM_UNLIKELY dbg_print("  fused planes");
+    const nd_ws_lease<T> ws(m.ws.get());
     for (std::size_t off = 0; off < m.total; off += plane) {
         const std::complex<T>* const ps = src + off;
         std::complex<T>* const pd = dst + off;
@@ -1023,14 +1040,14 @@ void nd_runtime_plan<T>::execute_nd(const std::complex<T>* src, std::complex<T>*
         });
         if (m.fuse_planes)
             nd_apply_axis<T>(pd, plane, m.shape[ndim - 2], len, false, m.is_forward,
-                             m.axes[ndim - 2], axis_fct(sp, ndim - 2), nullptr);
+                             m.axes[ndim - 2], axis_fct(sp, ndim - 2), nullptr, ws.get());
     }
     std::size_t inner = m.fuse_planes ? plane : len;
     for (std::size_t di = m.fuse_planes ? 2 : 1; di < ndim; ++di) {
         const std::size_t d = ndim - 1 - di;
         nd_apply_axis<T>(dst, m.total, m.shape[d], inner,
                          false, m.is_forward, m.axes[d],
-                         axis_fct(sp, d), m.pool.get());
+                         axis_fct(sp, d), m.pool.get(), ws.get());
         inner *= m.shape[d];
     }
     if (sp.custom && sp.scale_axis == ndim) scale_inplace(dst, m.total, sp.fct);

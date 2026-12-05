@@ -157,10 +157,9 @@ endif()
 # groups to the floor's by name at link time (check_dispatch.sh (a) pins the prefixed state).
 # The per-source COMPILE_OPTIONS of this file (the col pin and the inst_api_ld strict-FP set)
 # ride the tier copies through CMake's directory-scoped source properties; check (g) asserts
-# this per tier from compile_commands.json. Tier code keeps master's mutable header statics
-# (thread_pool.hpp, the plan.hpp probe/pool caches, plan.hpp's route_memo, nd_plan.hpp's
-# workspace slot): one tier runs per process, and a measured route choice is ISA-specific, so
-# route_memo must be -- and is -- a per-tier copy.
+# this per tier from compile_commands.json. Tier code keeps master's header statics
+# (thread_pool.hpp, the plan.hpp probe and pool): one tier runs per process, and the probe
+# result is ISA-specific, so each tier holds its own copy.
 set(ADM_TIER_OBJECTS "")
 if(ADM_DISPATCH)
     if(MSVC)

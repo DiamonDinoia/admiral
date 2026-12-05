@@ -115,6 +115,8 @@ TEMPLATE_TEST_CASE("c2c N-D nthreads=1 vs 4 agrees within the FFT rounding floor
         {16, 8192},
         {67, 512},
         {8, 8, 512},
+        {64, 64, 64},
+        {128, 128, 128},
     };
     for (const auto& shape : shapes) {
         INFO("shape=" << shape_str(shape) << " prec=" << (sizeof(T) == 4 ? "f32" : "f64"));
@@ -533,23 +535,28 @@ TEMPLATE_TEST_CASE("concurrent execute on one plan: correctness at nthreads=1 an
     }
 
     // ---- N-D c2c ----
-    {
-        const std::vector<std::size_t> shape = {64, 512};
-        const std::size_t Ntot = 64 * 512;
+    // 64^3 takes heap scratch on a col_dif axis, so the two executes contend for the plan's
+    // scratch arena; the repeats make the two executes overlap.
+    for (const std::vector<std::size_t> shape :
+         {std::vector<std::size_t>{64, 512}, std::vector<std::size_t>{64, 64, 64}}) {
+        std::size_t Ntot = 1;
+        for (const auto e : shape) Ntot *= e;
         const auto in0 = make_input<TestType>(Ntot, 0xCCCCu);
         const auto in1 = make_input<TestType>(Ntot, 0xDDDDu);
         const auto tol = forecast_tol<TestType>(Ntot);
         for (std::size_t nt : {std::size_t{1}, std::size_t{4}}) {
-            INFO("N-D c2c {64,512} nt=" << nt);
+            INFO("N-D c2c rank=" << shape.size() << " Ntot=" << Ntot << " nt=" << nt);
             admiral::plan<TestType> p(shape, {nt});
             auto ref0 = in0, ref1 = in1;
             p.forward(ref0.data());
             p.forward(ref1.data());
-            auto d0 = in0, d1 = in1;
-            concurrent_pair([&]{ p.forward(d0.data()); },
-                            [&]{ p.forward(d1.data()); });
-            REQUIRE(relerrtwonorm(d0, ref0) < tol);
-            REQUIRE(relerrtwonorm(d1, ref1) < tol);
+            for (int rep = 0; rep < 8; ++rep) {
+                auto d0 = in0, d1 = in1;
+                concurrent_pair([&]{ p.forward(d0.data()); },
+                                [&]{ p.forward(d1.data()); });
+                REQUIRE(relerrtwonorm(d0, ref0) < tol);
+                REQUIRE(relerrtwonorm(d1, ref1) < tol);
+            }
         }
     }
 

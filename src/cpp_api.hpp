@@ -112,8 +112,10 @@ struct plan_state_impl final : plan_state<T> {
         // capture frame costs stores on every call and only the first call needs it.
         if (const nd_runtime_plan<T>* p = sl.try_get()) return *p;
         return sl.get([&] {
-            return nd_runtime_plan<T>(shape, is_forward, nthreads, eff, pin_threads,
-                                      nullptr, debug);
+            // The other direction, if built, lends its scratch arena.
+            const nd_runtime_plan<T>* twin = (is_forward ? inv : fwd).try_get();
+            return nd_runtime_plan<T>(shape, is_forward, nthreads, eff, pin_threads, nullptr,
+                                      debug, true, twin ? twin->ws_arena() : nullptr);
         });
     }
 
@@ -397,8 +399,10 @@ struct plan_state {
         // capture frame costs stores on every call and only the first call needs it.
         if (const nd_runtime_plan<T>* p = sl.try_get()) return *p;
         return sl.get([&] {
-            return nd_runtime_plan<T>(shape, is_forward, nthreads, eff, pin_threads,
-                                      nullptr, debug);
+            // The other direction, if built, lends its scratch arena.
+            const nd_runtime_plan<T>* twin = (is_forward ? inv : fwd).try_get();
+            return nd_runtime_plan<T>(shape, is_forward, nthreads, eff, pin_threads, nullptr,
+                                      debug, true, twin ? twin->ws_arena() : nullptr);
         });
     }
 

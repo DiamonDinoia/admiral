@@ -335,15 +335,11 @@ TEMPLATE_TEST_CASE("fast2d rank-2 path is bit-identical to the general nd_execut
         const std::size_t n = shape[0] * shape[1];
         const auto in = make_input<T>(n, seed);
 
-        // nd_fast2d_disable() is read only at plan construction, so one binary runs both
-        // routes over the same shape. Restore the flag as soon as both plans are built.
-        admiral::detail::nd_fast2d_disable() = false;
-        admiral::detail::nd_runtime_plan<T> fast(
-            admiral::span<const std::size_t>(shape.data(), 2), forward);
-        admiral::detail::nd_fast2d_disable() = true;
-        admiral::detail::nd_runtime_plan<T> general(
-            admiral::span<const std::size_t>(shape.data(), 2), forward);
-        admiral::detail::nd_fast2d_disable() = false;
+        // allow_fast2d = false builds the general route over the same shape.
+        const admiral::span<const std::size_t> sp(shape.data(), 2);
+        admiral::detail::nd_runtime_plan<T> fast(sp, forward);
+        admiral::detail::nd_runtime_plan<T> general(sp, forward, 1, admiral::effort::estimate,
+                                                    false, nullptr, 0, false);
         REQUIRE(fast.uses_fast2d());
         REQUIRE_FALSE(general.uses_fast2d());
 
@@ -369,18 +365,11 @@ TEMPLATE_TEST_CASE("fast2d rank-2 path is bit-identical to the general nd_execut
         check_2d({12, 20}, 94, true, T(2));
     }
 
-    // Rank guard: the gate is rank == 2, so a rank-3 plan takes the general path regardless
-    // of the disable flag.
+    // Rank guard: the gate is rank == 2, so a rank-3 plan takes the general path.
     const std::array<std::size_t, 3> shape3{4, 6, 8};
-    admiral::detail::nd_fast2d_disable() = false;
     admiral::detail::nd_runtime_plan<T> f3(
         admiral::span<const std::size_t>(shape3.data(), 3), true);
-    admiral::detail::nd_fast2d_disable() = true;
-    admiral::detail::nd_runtime_plan<T> g3(
-        admiral::span<const std::size_t>(shape3.data(), 3), true);
-    admiral::detail::nd_fast2d_disable() = false;
     REQUIRE_FALSE(f3.uses_fast2d());
-    REQUIRE_FALSE(g3.uses_fast2d());
 }
 
 TEMPLATE_TEST_CASE("Unified plan<T> handles N-D via runtime shape", "[nd][plan]",

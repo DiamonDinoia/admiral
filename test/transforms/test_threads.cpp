@@ -537,7 +537,7 @@ TEMPLATE_TEST_CASE("concurrent execute on one plan: correctness at nthreads=1 an
     // ---- N-D c2c ----
     // 64^3 takes heap scratch on a col_dif axis, so the two executes contend for the plan's
     // scratch arena; the repeats make the two executes overlap.
-    for (const std::vector<std::size_t> shape :
+    for (const auto& shape :
          {std::vector<std::size_t>{64, 512}, std::vector<std::size_t>{64, 64, 64}}) {
         std::size_t Ntot = 1;
         for (const auto e : shape) Ntot *= e;

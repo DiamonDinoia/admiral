@@ -185,50 +185,42 @@ struct turns_memo {
 
    private:
 
-    // sin/cos of a first-octant residual angle without the platform CRT: the Taylor tails of
-    // the ct_dd fold (ct_math.hpp sincos_turns_fold_dbl) at double precision, alternating sums
-    // of the term recurrence with reciprocal steps (one multiply per term, no divide). Table
-    // accuracy then carries no libm rounding: the MSVC CRT's ~1 ulp error put the memo
-    // contract at 2.5 ulp and the transform norm above tolerance (CI 125981420115). One
-    // merged loop serves both tails; each tail stops at its own term threshold, so a small
-    // angle pays only the terms it needs. The term sequences are bit-identical to the
-    // separate-loop fold.
+    // sin/cos of a first-octant residual angle without the platform CRT: the Taylor series to
+    // x^17 (sin) and x^16 (cos), Horner in x^2. At x = pi/4 the first dropped terms are
+    // x^19/19! < 8.4e-20 and x^18/18! < 2.1e-18, both below 2^-57. Table accuracy then carries
+    // no libm rounding: the MSVC CRT's ~1 ulp error put the memo contract at 2.5 ulp and the
+    // transform norm above tolerance (CI 125981420115). The body has no branch, so the table
+    // loop in libm_base vectorizes; the multiply-adds contract to FMA where the ISA has it.
     static void series_sincos(double x, double& s, double& c) {
-        static constexpr double kSinStep[] = {1.0 / 20.0, 1.0 / 42.0, 1.0 / 72.0,
-                                              1.0 / 110.0, 1.0 / 156.0, 1.0 / 210.0,
-                                              1.0 / 272.0, 1.0 / 342.0};
-        static constexpr double kCosStep[] = {1.0 / 12.0, 1.0 / 30.0, 1.0 / 56.0,
-                                              1.0 / 90.0, 1.0 / 132.0, 1.0 / 182.0,
-                                              1.0 / 240.0, 1.0 / 306.0};
-        const double x2 = x * x;
-        double t = x * x2 * (1.0 / 6.0), ts = t;
-        double u = x2 * 0.5, tu = u;
-        for (unsigned k = 2; k <= 9 && (t > 0x1p-56 || u > 0x1p-56); ++k) {
-            if (t > 0x1p-56) {
-                t *= x2 * kSinStep[k - 2];
-                ts = (k & 1) ? ts + t : ts - t;
-            }
-            if (u > 0x1p-56) {
-                u *= x2 * kCosStep[k - 2];
-                tu = (k & 1) ? tu + u : tu - u;
-            }
-        }
-        s = x - ts;
-        c = 1.0 - tu;
+        const double y = x * x;
+        double ps = 1.0 / 355687428096000.0;  // 1/17!
+        ps = ps * y - 1.0 / 1307674368000.0;
+        ps = ps * y + 1.0 / 6227020800.0;
+        ps = ps * y - 1.0 / 39916800.0;
+        ps = ps * y + 1.0 / 362880.0;
+        ps = ps * y - 1.0 / 5040.0;
+        ps = ps * y + 1.0 / 120.0;
+        ps = ps * y - 1.0 / 6.0;
+        double pc = 1.0 / 20922789888000.0;  // 1/16!
+        pc = pc * y - 1.0 / 87178291200.0;
+        pc = pc * y + 1.0 / 479001600.0;
+        pc = pc * y - 1.0 / 3628800.0;
+        pc = pc * y + 1.0 / 40320.0;
+        pc = pc * y - 1.0 / 720.0;
+        pc = pc * y + 1.0 / 24.0;
+        pc = pc * y - 0.5;
+        s = x + x * y * ps;
+        c = 1.0 + y * pc;
     }
 
     // Table of w^(k*step/d) for k = 0..count-1, evaluated like pocketfft's sincos_2pibyn:
     // every index maps to a first-octant residual angle below pi/4 and mirrors analytically,
     // so no libm call ever sees a big argument (a 2*pi-scale argument quantizes at ~1.6
-    // absolute ulp and the transform norm feels it). The phase pi/(4d) is double-double:
+    // absolute ulp and the transform norm feels it). The phase ph = pi/(4d) is double-double:
     // a lone double ph rounds once and every base angle inherits that bias coherently, which
     // the transform reads as a systematic rotation. Base error is ~1 absolute ulp.
-    void libm_base(std::size_t step, std::size_t count, std::size_t d, double* out_s,
+    void libm_base(std::size_t step, std::size_t count, std::size_t d, ct_dd ph, double* out_s,
                    double* out_c) {
-        const ct_dd phdd = d <= kPhaseDenMax
-                               ? ct_dd{kPhase.hi[d], kPhase.lo[d]}
-                               : ct_pi<ct_dd> / ct_dd{4.0 * static_cast<double>(d), 0.0};
-        const double phh = phdd.hi, phl = phdd.lo;
         // sqrt(1/2) as double-double: the diagonal mirror s2*t stays inside one ulp of the
         // plain double product (each mirror would otherwise carry s2's own rounding).
         constexpr double s2h = 0x1.6a09e667f3bcdp-1;
@@ -238,12 +230,19 @@ struct turns_memo {
         // angle stays bit-identical, at one divide per table instead of one per entry.
         const std::size_t oct_jump = (8 * step) / d;
         const std::size_t rem_jump = 8 * step - oct_jump * d;
-        std::size_t oct = 0, rem = 0;
+        // Three passes: the residual angles, the series over the whole table (no loop-carried
+        // state, so it vectorizes), then the octant mirror in place.
+        std::size_t rem = 0;
         for (std::size_t k = 0; k < count; ++k) {
-            double rs, rc;
-            series_sincos(std::fma(static_cast<double>(rem), phl,
-                                   static_cast<double>(rem) * phh),
-                          rs, rc);
+            out_s[k] = std::fma(static_cast<double>(rem), ph.lo, static_cast<double>(rem) * ph.hi);
+            rem += rem_jump;
+            if (rem >= d) rem -= d;
+        }
+        for (std::size_t k = 0; k < count; ++k) series_sincos(out_s[k], out_s[k], out_c[k]);
+        std::size_t oct = 0;
+        rem = 0;
+        for (std::size_t k = 0; k < count; ++k) {
+            const double rs = out_s[k], rc = out_c[k];
             double s, c;
             switch (oct & 7) {
                 case 0: s = rs;                     c = rc;                     break;
@@ -298,8 +297,12 @@ struct turns_memo {
         two_hi_s = {base + 2 * two_q, nh};
         two_hi_c = {base + 2 * two_q + nh, nh};
         // Phase den stays d; the fold only truncates the table extent to one quadrant.
-        libm_base(1, two_q, d, two_lo_s.data(), two_lo_c.data());      // w^(i/d),   i < q
-        libm_base(two_q, nh, d, two_hi_s.data(), two_hi_c.data());     // w^(j*q/d), j < nh
+        // One phase for both tables: the run-time ct_dd division is not cheap.
+        const ct_dd ph = d <= kPhaseDenMax
+                             ? ct_dd{kPhase.hi[d], kPhase.lo[d]}
+                             : ct_pi<ct_dd> / ct_dd{4.0 * static_cast<double>(d), 0.0};
+        libm_base(1, two_q, d, ph, two_lo_s.data(), two_lo_c.data());   // w^(i/d),   i < q
+        libm_base(two_q, nh, d, ph, two_hi_s.data(), two_hi_c.data());  // w^(j*q/d), j < nh
     }
 
     std::size_t two_den = 0;

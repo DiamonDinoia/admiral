@@ -1,0 +1,9 @@
+#include "dif_tape_group.hpp"
+
+namespace admiral {
+namespace detail {
+
+template struct dif_tape_group<@DIF_T@, @DIF_FWD@, std::tuple_element_t<@DIF_IDX@, dif_tape_groups>>;
+
+}
+}

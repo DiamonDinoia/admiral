@@ -5,6 +5,8 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -137,35 +139,77 @@ void dif_tape_step_first_chip(const T*, const T*, T* dr, T* di,
                                         es_stride(s.es, 1));
 }
 
-template<typename T, bool Forward>
-struct dif_tape_fill_first_chip {
-    template<std::size_t IP>
-    void operator()(dif_step<T>& s) const noexcept {
-        s.fn = &dif_tape_step_first_chip<T, Forward, IP>;
-    }
+// The first and last pass kernels split into groups. Each (T, Forward, group) compiles in its own
+// TU (src/inst_dif_group.cpp.in), because one TU with all of them does not fit in the memory
+// of a 4 GiB build machine. A chiplet group keeps the primes that share a Rader butterfly clone,
+// as inst_dif_thunks_ip_f.cpp does.
+template<bool Chip, std::size_t... Rs>
+struct dif_group {};
+
+// A plain group: the radices Rs exist on every target, the radices Ws only on 32-register
+// targets (dif_radix_set).
+template<std::size_t... Ws>
+struct dif_wide {
+    template<std::size_t... Rs>
+    using group = std::conditional_t<dif_wide_radices, dif_group<false, Rs..., Ws...>,
+                                     dif_group<false, Rs...>>;
 };
 
-template<typename T, bool Forward>
-struct dif_tape_fill_first {
-    template<std::size_t IP>
-    void operator()(dif_step<T>& s) const noexcept { s.fn = &dif_tape_step_first<T, Forward, IP>; }
+using dif_tape_groups =
+    std::tuple<dif_wide<9, 10, 15>::group<8, 11>, dif_wide<16, 32>::group<2, 3>,
+               dif_wide<25>::group<4, 5, 7>, dif_group<true, 29, 43, 59, 71>,
+               dif_group<true, 23, 47, 67, 89>, dif_group<true, 53, 79, 13, 17, 19>,
+               dif_group<true, 31, 37, 41, 83>, dif_group<true, 61, 73, 97>>;
+
+template<bool Chip, std::size_t... Rs>
+constexpr std::size_t dif_group_hits(std::size_t r, bool chip, dif_group<Chip, Rs...>) {
+    return Chip == chip ? (std::size_t{Rs == r} + ... + 0) : 0;
+}
+
+template<bool Chip, std::size_t... Rs>
+constexpr std::size_t dif_group_size(dif_group<Chip, Rs...>) {
+    return sizeof...(Rs);
+}
+
+// Each radix of dif_radix_set is in one plain group, each generic prime in one chiplet group,
+// and no group holds a radix outside those sets. No group is empty: an empty group compiles to
+// the same object in each tier, and two empty groups are one type with two explicit
+// instantiations.
+template<typename... Gs>
+constexpr bool dif_groups_partition(std::tuple<Gs...>*) {
+    if (((dif_group_size(Gs{}) == 0) || ...)) return false;
+    for (const std::size_t r : dif_candidate_radices)
+        if ((dif_group_hits(r, false, Gs{}) + ...) != 1) return false;
+    for (const std::size_t r : dif_generic_radices)
+        if ((dif_group_hits(r, true, Gs{}) + ...) != 1) return false;
+    return (dif_group_size(Gs{}) + ...) == dif_candidate_radices.size() + dif_generic_radices.size();
+}
+static_assert(dif_groups_partition(static_cast<dif_tape_groups*>(nullptr)));
+
+// src/dif_tape_group.hpp defines the two functions. Each returns nullptr when ip is not a
+// radix of Group.
+template<typename T, bool Forward, typename Group>
+struct dif_tape_group {
+    using fn_t = typename dif_step<T>::fn_t;
+    static auto first(std::size_t ip) -> fn_t;
+    static auto last(std::size_t ip) -> fn_t;
 };
 
-template<typename T, bool Forward>
-struct dif_tape_fill_last {
-    template<std::size_t IP>
-    void operator()(dif_step<T>& s) const noexcept {
-        s.fn = &dif_tape_step_last<T, Forward, IP>;
-    }
-};
+// The first (Last false) or last pass kernel of radix ip, from the first group that has it.
+template<typename T, bool Forward, bool Last, typename... Gs>
+[[nodiscard]] typename dif_step<T>::fn_t dif_tape_end(std::size_t ip, std::tuple<Gs...>*) {
+    typename dif_step<T>::fn_t f = nullptr;
+    (void)(((f = Last ? dif_tape_group<T, Forward, Gs>::last(ip)
+                      : dif_tape_group<T, Forward, Gs>::first(ip)) != nullptr) ||
+           ...);
+    if (f == nullptr) throw poet::no_match_error("dif_tape_end: no group has the radix");
+    return f;
+}
 
-template<typename T, bool Forward>
-struct dif_tape_fill_last_chip {
-    template<std::size_t IP>
-    void operator()(dif_step<T>& s) const noexcept {
-        s.fn = &dif_tape_step_last<T, Forward, IP, true>;
-    }
-};
+template<typename T, bool Forward, bool Last>
+[[nodiscard]] typename dif_step<T>::fn_t dif_tape_end(std::size_t ip) {
+    return dif_tape_end<T, Forward, Last>(ip, static_cast<dif_tape_groups*>(nullptr));
+}
 
 template<typename T>
 struct dif_thunk {
@@ -256,11 +300,7 @@ dif_tape_last_step(const dif_twiddle_set<T>& dtw, std::size_t l1, bool ping) {
     st.src = static_cast<std::uint8_t>(ping);
     st.es = dtw.rowperm.empty() ? std::uint8_t{0} : std::uint8_t{4};
     st.sim = static_cast<std::uint8_t>(ping);
-    if (dif_is_generic_radix(dtw.radices[p]))
-        poet::dispatch(poet::throw_on_no_match, dif_tape_fill_last_chip<T, Forward>{},
-                       poet::dispatch_param<dif_generic_radix_seq>{dtw.radices[p]}, st);
-    else
-        dispatch_dif_radix(dtw.radices[p], dif_tape_fill_last<T, Forward>{}, st);
+    st.fn = dif_tape_end<T, Forward, true>(dtw.radices[p]);
     return st;
 }
 
@@ -294,14 +334,7 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N) {
         st.dim = static_cast<std::uint8_t>(es_bit(0) ? 2 : 0);
         st.es = static_cast<std::uint8_t>(es_bit(0) << 1);
         st.ido = N / dtw.radices[0];
-        if (dif_is_generic_radix(dtw.radices[0]))
-            poet::dispatch(poet::throw_on_no_match,
-                           dif_tape_fill_first_chip<T, Forward>{},
-                           poet::dispatch_param<dif_generic_radix_seq>{
-                               dtw.radices[0]},
-                           st);
-        else
-            dispatch_dif_radix(dtw.radices[0], dif_tape_fill_first<T, Forward>{}, st);
+        st.fn = dif_tape_end<T, Forward, false>(dtw.radices[0]);
         tp.blk[k] = st;
         st.dim = 0;
         st.es = 0;

@@ -534,10 +534,22 @@ TEST_CASE("the serial large-route probe runs and answers inside its ladder envel
           "[route][four_step_large][probe]") {
     using namespace admiral::detail;
     // The machinery runs and answers inside the ladder. Its wall clock is bounded by this
-    // test's ctest TIMEOUT. The probe runs inside a caller's first plan build, and numpy
-    // reads the FP flags after each call, so the probe must raise none. The test does not force
-    // a long walk, so nonzero probe data overflows here only when the walk runs long. Positive
-    // control: the same flag read sees the overflow of an in-place execute on saturated data.
+    // test's ctest TIMEOUT.
+    const std::size_t line64 = plan_impl<double>::probe_large_route_serial();
+    const std::size_t line32 = plan_impl<float>::probe_large_route_serial();
+    CAPTURE(line64, line32);
+    REQUIRE(line64 >= kLargeRouteProbeLadderF64[0] / 2);
+    REQUIRE(line64 <= 2 * kLargeRouteProbeLadderF64[kLargeRouteProbeLadderCount - 1]);
+    REQUIRE(line32 >= kLargeRouteProbeLadderF32[0] / 2);
+    REQUIRE(line32 <= 2 * kLargeRouteProbeLadderF32[kLargeRouteProbeLadderCount - 1]);
+}
+
+TEST_CASE("the serial large-route probe raises no FP flag", "[route][four_step_large][probe]") {
+    using namespace admiral::detail;
+    // The probe runs inside a caller's first plan build, and numpy reads the FP flags after
+    // each call, so the probe must raise none. The test does not force a long walk, so nonzero
+    // probe data overflows here only when the walk runs long. Positive control: the same flag
+    // read sees the overflow of an in-place execute on saturated data.
     std::vector<std::complex<float>> big(64, {3e38f, 0.0f});
     std::feclearexcept(FE_ALL_EXCEPT);
     plan_impl<float>(64, true).execute(big.data(), big.data());
@@ -548,10 +560,6 @@ TEST_CASE("the serial large-route probe runs and answers inside its ladder envel
     const int flags = std::fetestexcept(FE_OVERFLOW | FE_INVALID | FE_DIVBYZERO);
     CAPTURE(line64, line32, flags);
     REQUIRE(flags == 0);
-    REQUIRE(line64 >= kLargeRouteProbeLadderF64[0] / 2);
-    REQUIRE(line64 <= 2 * kLargeRouteProbeLadderF64[kLargeRouteProbeLadderCount - 1]);
-    REQUIRE(line32 >= kLargeRouteProbeLadderF32[0] / 2);
-    REQUIRE(line32 <= 2 * kLargeRouteProbeLadderF32[kLargeRouteProbeLadderCount - 1]);
 }
 
 // ---------------------------------------------------------------------------

@@ -252,10 +252,10 @@ for t in json.load(sys.stdin)["tests"]:
     # arithmetic) and test_dd_rader's cases, which carry [longdouble] for the same reason.
     # valgrind's SSE2 arithmetic sets no FP exception flags (manual, "Limitations"). Thus the
     # FP flag case of test_route_forced fails its FE_OVERFLOW positive control there, with no
-    # memcheck error.
+    # memcheck error. The envelope case of the same probe still runs under memcheck.
     local -A memcheck_filter=([test_ulp]='~[longdouble]~"ULP: c2r*"~"ULP: the factored*"'
                               [test_dd_rader]='~[longdouble]'
-                              [test_route_forced]='~[longdouble]~"the serial large-route probe*"')
+                              [test_route_forced]='~[longdouble]~"*raises no FP flag"')
     for t in $wf_names; do wffail[$t]=1; done
     if ((${#wffail[@]} > 0)); then
         local -a wf_sorted

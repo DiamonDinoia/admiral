@@ -799,9 +799,11 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
     const std::size_t top_n = ladder[count - 1] / elem;
     try {
         using clock = std::chrono::steady_clock;
-        std::vector<std::complex<T>> buf(top_n);  // value-init pays the pages once, up front
-        for (std::size_t i = 0; i < top_n; ++i)
-            buf[i] = {T(0.5 * int(i % 7) - 1), T(0.25 * int(i % 5) - 0.5)};
+        // Value-init pays the pages once, up front. The arms run unnormalized in place on buf,
+        // and two forward passes scale the data by n, so nonzero data overflows float after
+        // about a dozen passes: the flags reach the caller (numpy warns). Zeros stay zero, and
+        // the kernels run the same instructions.
+        std::vector<std::complex<T>> buf(top_n);
 
         const auto sample = [&](std::size_t i) {
             const std::size_t n = ladder[i] / elem;

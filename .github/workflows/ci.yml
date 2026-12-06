@@ -303,7 +303,8 @@ jobs:
       # The arm skips the WILL_FAIL binaries by ctest metadata and runs each other binary directly,
       # so one timeout per binary replaces ctest's. It filters ~[longdouble]: valgrind runs x87
       # long double at 53 bits, so an exact long-double reference fails there with no memcheck
-      # error (the test_ulp c2r and factored cases, and test_dd_rader's cases).
+      # error (the test_ulp c2r and factored cases, and test_dd_rader's cases). valgrind sets no
+      # SSE2 FP exception flags, so it also filters the FP flag case of test_route_forced.
       - name: Memcheck
         run: scripts/validate.sh valgrind
         env: {CXX: g++-14, ADM_VALIDATE_JOBS: 2}

@@ -1,0 +1,10 @@
+STE text of this message (2026-12-06):
+
+The valgrind job of CI failed on b9ef517 and 3745908 at test_route_forced.cpp:544. The
+positive control of the FP flag case reads FE_OVERFLOW after an execute that overflows. The
+SSE2 arithmetic of valgrind sets no FP exception flags (valgrind manual, "Limitations").
+The control fails in valgrind, with no memcheck error. The case passes on the CPU.
+
+scripts/validate.sh removes this case from the memcheck run of test_route_forced. It also
+removes the long double cases of test_ulp. The memcheck run keeps the other 39 cases of the
+binary.

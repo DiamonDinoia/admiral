@@ -1,0 +1,13 @@
+STE text of this message (2026-12-06):
+
+4cacc5a removed all of the probe case of test_route_forced from the memcheck run. No other
+case of the binary calls probe_large_route_serial. A gdb breakpoint on the two
+instantiations gets 0 hits with the 4cacc5a filter, and 2 hits on the probe case alone.
+As a result, memcheck did not see the probe.
+
+This commit makes the case into two cases. "the serial large-route probe runs and answers
+inside its ladder envelope" calls the probe and checks its answer. "the serial large-route
+probe raises no FP flag" holds the FE_OVERFLOW positive control and the flag check. The
+memcheck filter in scripts/validate.sh removes only the flag case. With this filter, the
+probe gets 2 hits, and valgrind runs 40 cases (38 pass, 2 skip) with 0 memcheck errors. In
+valgrind, the flag case alone fails its positive control. On the CPU, the two cases pass.

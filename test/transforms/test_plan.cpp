@@ -500,9 +500,8 @@ TEMPLATE_TEST_CASE("effort::measure plans built concurrently give the DFT",
 // same way `nthreads=1` does. Returning the cost-model estimate instead makes effort::measure
 // behave as effort::estimate, which cost up to 1.46x on a forced-route sweep.
 // The election is a race, so the observable is a bitwise change in the output. Two controls keep
-// it honest: every transform writes the SAME buffer, because the codelet's aligned arm makes the
-// bits depend on the output's alignment class, and the estimate-versus-estimate pair asserts that
-// the observable is quiet when nothing elects. The `nthreads=1` count is the sensitivity control:
+// it honest: the estimate-versus-estimate pair asserts that the observable is quiet when nothing
+// elects, and the `nthreads=1` count is the sensitivity control:
 // a host where measurement never overrides the model cannot tell the two implementations apart,
 // and the case says so instead of passing.
 TEMPLATE_TEST_CASE("effort::measure reaches the auto-thread route election", "[plan][measure]",

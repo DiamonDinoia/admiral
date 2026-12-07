@@ -1024,7 +1024,9 @@ void nd_runtime_plan<T>::execute_nd(const std::complex<T>* src, std::complex<T>*
         std::complex<T>* const pd = dst + off;
         parallel_for(m.pool.get(), plane / len, plane,
                      [&](std::size_t b, std::size_t e, std::size_t) {
-            if (len <= 32 && is_codelet_catalog(len)) {
+            // The in-place row pass reaches codelet_dispatch_many at every catalog length
+            // (plan_impl::execute_many), so this twin must too: same bits in both modes.
+            if (is_codelet_catalog(len)) {
                 const T row_fct =
                     row_opts.fct.value_or(default_transform_fct<T>(m.is_forward, len));
                 if (m.is_forward)

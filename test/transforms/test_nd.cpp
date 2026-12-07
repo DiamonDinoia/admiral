@@ -372,6 +372,38 @@ TEMPLATE_TEST_CASE("fast2d rank-2 path is bit-identical to the general nd_execut
     REQUIRE_FALSE(f3.uses_fast2d());
 }
 
+// Rule 4: `src == dst` may pick a store strategy, never the arithmetic. Catalog row lengths
+// above 32 once took the per-line plan out of place. At nthreads 4, {512,64}, {1001,33} and
+// {777,64} pass the thread gate (kThreadMinElems), and the last two split into row chunks
+// that are not a multiple of the batch width. {80,64,64} fuses planes where L2 holds a plane
+// but not the array.
+TEMPLATE_TEST_CASE("N-D out-of-place bits equal in-place bits", "[nd][plan][oop]", float, double) {
+    using T = TestType;
+    for (const auto& shape : std::vector<std::vector<std::size_t>>{
+             {33, 100}, {512, 64}, {7, 33}, {5, 65}, {3, 85}, {4, 120}, {3, 143}, {2, 360},
+             {16, 16}, {1001, 33}, {777, 64}, {4, 67}, {3, 97}, {4, 250}, {2, 1009},
+             {2, 33, 100}, {80, 64, 64}}) {
+        std::size_t n = 1;
+        for (const std::size_t d : shape) n *= d;
+        for (const std::size_t nthreads : {std::size_t{1}, std::size_t{4}}) {
+            for (const std::optional<T> fct : {std::optional<T>{}, std::optional<T>{T(0.25)}}) {
+                CAPTURE(shape, nthreads, fct.has_value());
+                const auto in = make_input<T>(n, 0x00Bu);
+                const admiral::plan<T> pl(shape, {nthreads, admiral::effort::estimate});
+                std::vector<std::complex<T>> oop(n);
+                auto ip = in;
+                pl.forward(ip.data(), fct);
+                pl.forward(in.data(), oop.data(), fct);
+                REQUIRE(ip == oop);
+                ip = in;
+                pl.inverse(ip.data(), fct);
+                pl.inverse(in.data(), oop.data(), fct);
+                REQUIRE(ip == oop);
+            }
+        }
+    }
+}
+
 TEMPLATE_TEST_CASE("Unified plan<T> handles N-D via runtime shape", "[nd][plan]",
                    float, double) {
     using T = TestType;

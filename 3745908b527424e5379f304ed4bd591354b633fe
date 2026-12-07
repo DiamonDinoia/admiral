@@ -1,0 +1,8 @@
+Correction (2026-12-06):
+
+The sentence "GCC inlines more in the smaller TUs, so some kernels change" has no support.
+asmcmp.py compares libadmiral.a of b9ef517 and 3745908 in the numpy configuration. 2168
+functions change. Of these, 118 have fewer instructions and 35 have more. Instruction counts
+do not measure inlining, and no data shows the cause of the changes.
+
+In the A/B paragraph, "new/old" is the time with 3745908 divided by the time with b9ef517.

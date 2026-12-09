@@ -170,10 +170,12 @@ TEST_CASE("nd plans reach zero steady-state scratch allocations", "[alloc][scrat
 
 // The inverse half of a plan takes the scratch arena of the built forward half. Its build then
 // makes one scratch allocation less than the build of an inverse half that comes first. Each case
-// has an arena. The 32^3 plan with 4 threads has no arena, so it is not a case.
+// has an arena. Each case has 4 MiB, more than half the L2 of a supported host. A plan of half
+// the L2 or less can have no arena: when the scratch of its run would push it out of L2, its
+// col_dif tile keeps the scratch in L1, inside the SBO.
 TEST_CASE("the two directions of an nd plan share one scratch arena", "[alloc][scratch]") {
     const std::vector<std::pair<std::vector<std::size_t>, std::size_t>> cases = {
-        {{32, 32, 32}, 1}, {{64, 64, 64}, 1}, {{64, 64, 64}, 4}, {{128, 128}, 1}, {{128, 128}, 4}};
+        {{64, 64, 64}, 1}, {{64, 64, 64}, 4}, {{512, 512}, 1}, {{512, 512}, 4}};
     for (const auto& [shape, nt] : cases) {
         INFO("shape=" << shape.size() << "d^" << shape[0] << " nt=" << nt);
         std::size_t n = 1;

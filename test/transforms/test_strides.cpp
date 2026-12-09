@@ -18,19 +18,21 @@ using admiral::span;
 
 namespace {
 
+// In place (matching in and out strides), the transform reads and writes dst, which starts as src.
 template<typename T>
 void check(std::size_t len, std::size_t nbatch, std::size_t in_stride, std::size_t in_dist,
-           std::size_t out_stride, std::size_t out_dist, bool forward) {
+           std::size_t out_stride, std::size_t out_dist, bool forward, bool in_place = false) {
     const std::size_t in_n = (len - 1) * in_stride + (nbatch - 1) * in_dist + 1;
     const std::size_t out_n = (len - 1) * out_stride + (nbatch - 1) * out_dist + 1;
     const auto src = make_input<T>(in_n, 0x11E5);
-    const auto orig_dst = make_input<T>(out_n, 0xDE57);
+    const auto orig_dst = in_place ? src : make_input<T>(out_n, 0xDE57);
     auto dst = orig_dst;
 
     admiral::strides_plan<T> lp(len, nbatch, in_stride, in_dist, out_stride, out_dist);
     REQUIRE(lp.size() == len * nbatch);
-    if (forward) lp.forward(src.data(), dst.data());
-    else         lp.inverse(src.data(), dst.data());
+    const std::complex<T>* from = in_place ? dst.data() : src.data();
+    if (forward) lp.forward(from, dst.data());
+    else         lp.inverse(from, dst.data());
 
     admiral::plan<T> ref(len);
     std::vector<std::complex<T>> want(out_n);
@@ -77,6 +79,11 @@ TEMPLATE_TEST_CASE("strides_plan matches per-line plan", "[transforms][strides]"
         check<T>(32, 24, 24, 1, 24, 1, forward);
         check<T>(256, 3, 3, 1, 3, 1, forward);
         check<T>(256, 1, 1, 1, 1, 1, forward);
+        // numpy's rfftn column pass: l2_resident in place, so tiles of the L1 width and a
+        // remainder tile of the run's last column.
+        check<T>(256, 129, 129, 1, 129, 1, forward, true);
+        check<T>(200, 101, 101, 1, 101, 1, forward, true);
+        check<T>(256, 129, 129, 1, 129, 1, forward);
     }
 }
 

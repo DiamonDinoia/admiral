@@ -705,7 +705,7 @@ TEMPLATE_TEST_CASE("col_dif tile row run is floored when the array does not fit 
     constexpr std::size_t floor_elems = admiral::detail::kColDifMinRowBytes / elem;
     // 4096 x 4096 x 64 elements overflow a 32-bit size_t and no 32-bit process holds the array.
     constexpr std::size_t big_runs = sizeof(std::size_t) > 4 ? 64 : 8;
-    const std::size_t big = nd_col_block<T>(4096, 4096, 1, big_runs);
+    const std::size_t big = nd_col_block<T>(4096, 4096, 1, big_runs, true, true);
     INFO("big " << big << ", floor " << floor_elems);
     REQUIRE(big >= floor_elems);
     REQUIRE(big % W == 0);
@@ -716,7 +716,59 @@ TEMPLATE_TEST_CASE("col_dif tile row run is floored when the array does not fit 
     const std::size_t budget = col_budget_block<T>(4096, 1);
     const std::size_t unfloored =
         budget < W ? std::min(run_len, W) : std::min(budget - budget % W, run_len);
-    REQUIRE(nd_col_block<T>(4096, run_len, 1, 1) == unfloored);
+    REQUIRE(nd_col_block<T>(4096, run_len, 1, 1, true, true) == unfloored);
+}
+
+// Past W columns the scratch tile is a multiple of W: the remainder of a run that is not a multiple
+// of W takes a last tile of its own. A col codelet tile has no scratch and keeps the whole run.
+// At len 32 both the budget tile and the L1 scratch tile hold 3 * W columns on every host.
+TEMPLATE_TEST_CASE("col_dif scratch tile is a multiple of W once the run is wider than W",
+                   "[nd][col_dif]", float, double) {
+    using T = TestType;
+    using admiral::detail::nd_col_block;
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr std::size_t len = 32;
+    REQUIRE(admiral::detail::col_budget_block<T>(len, 1) >= 3 * W);
+    REQUIRE(admiral::detail::cpu_cache().l1d / (4 * sizeof(T) * len) >= 3 * W);
+    for (std::size_t run = 1; run <= 3 * W; ++run) {
+        const std::size_t bt = nd_col_block<T>(len, run, 1, 1, true, true);
+        INFO("run " << run << ", tile " << bt);
+        REQUIRE(bt == (run > W ? run - run % W : run));
+        REQUIRE(nd_col_block<T>(len, run, 1, 1, false, true) == run);
+    }
+}
+
+// An l2_resident in-place array whose run of scratch would pass half the L2 keeps the col_dif
+// scratch in L1 (W columns at least). Out of place the same lines touch twice the bytes, which
+// here pass half the L2, so the tile stays at the budget. The run is the widest multiple of W
+// whose array fits half the L2. A run whose array and scratch (6 * sizeof(T) * len bytes per
+// column) fit half the L2 keeps the whole run.
+TEMPLATE_TEST_CASE("col_dif tile keeps its scratch in L1 only when it pushes the array out of L2",
+                   "[nd][col_dif]", float, double) {
+    using T = TestType;
+    using admiral::detail::nd_col_block;
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr std::size_t len = 256, elem = sizeof(std::complex<T>);
+    const admiral::detail::cache_bytes& cc = admiral::detail::cpu_cache();
+    const std::size_t run = cc.l2 / 2 / (len * elem) / W * W;
+    REQUIRE(run > W);
+    REQUIRE(admiral::detail::l2_resident(len * run * elem));
+    REQUIRE(!admiral::detail::l2_resident(2 * len * run * elem));
+    const std::size_t l1_cols = std::max(W, cc.l1d / (4 * sizeof(T) * len));
+    const std::size_t ip = nd_col_block<T>(len, run, 1, 1, true, true);
+    const std::size_t oop = nd_col_block<T>(len, run, 1, 1, true, false);
+    const std::size_t two_runs = nd_col_block<T>(len, run, 1, 2, true, true);
+    const std::size_t small = cc.l2 / 2 / (6 * sizeof(T) * len) / W * W;
+    REQUIRE(small > l1_cols);
+    const std::size_t small_ip = nd_col_block<T>(len, small, 1, 1, true, true);
+    INFO("run " << run << ", in place " << ip << ", out of place " << oop << ", L1 columns "
+                << l1_cols << ", two runs " << two_runs << ", small run " << small << ", tile "
+                << small_ip);
+    REQUIRE(ip <= l1_cols);
+    REQUIRE(ip % W == 0);
+    REQUIRE(oop > ip);
+    REQUIRE(two_runs == oop);
+    REQUIRE(small_ip == small);
 }
 
 // 2048^2 at f64 is 64 MiB: on a host with less L3 the col_dif axis runs with the floored tile

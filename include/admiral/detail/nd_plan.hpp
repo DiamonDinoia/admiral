@@ -149,7 +149,7 @@ template<typename T>
         if constexpr (sizeof(T) == 4) {
             constexpr std::size_t W = xsimd::batch<T>::size;
             const bool small_inner =
-                (nd_col_block<T>(length, inner, nthreads, 1) / W) < 4
+                (nd_col_block<T>(length, inner, nthreads, 1, !st.col_codelet, true) / W) < 4
                 || (inner % W) != 0;
             const bool pow2 = detail::has_single_bit(length);
             if (small_inner && pow2) { r4 = build_radix4_plan(length); ov = &r4; }
@@ -214,15 +214,6 @@ template<typename T>
     if (2 * run_len <= xsimd::batch<T>::size
         && len * inner * sizeof(std::complex<T>) > col_cache_budget(nthreads))
         return line_route::transposed;
-    // Packed half-spectrum column passes (r2c/c2r columns, run_len = len/2 + 1) run faster
-    // through the strip route in a band of run_len per SIMD width. Measured on this host
-    // (W=4 f64, W=8 f32, six interleaved reps each): 2d_256 f64 0.93x and 2d_512 f32 0.87x
-    // win inside the band (run_len/W 32); 2d_256 f32 1.04x and 2d_512 f64 1.01x sit just
-    // outside it; c2c full-run columns (2d_256 1.00x) and non-pow2 len 100 columns (1.25x)
-    // stay on col_dif.
-    if (has_single_bit(len) && run_len > len / 2 && run_len < len &&
-        run_len >= 24 * xsimd::batch<T>::size && run_len <= 48 * xsimd::batch<T>::size)
-        return line_route::transposed;
     return line_route::col_dif;
 }
 
@@ -283,17 +274,18 @@ private:
 };
 
 // The live route/tile/unit-count decision, from the dispatch's own (len, inner, run_len, nruns,
-// nthreads). resolve_line_plan() below is what callers use.
+// nthreads, in_place). resolve_line_plan() below is what callers use.
 template<typename T>
 [[nodiscard]] inline line_plan live_line_plan(const nd_axis_state<T>& st, std::size_t len,
                                               std::size_t inner, std::size_t run_len,
                                               std::size_t nruns, std::size_t nthreads,
-                                              bool has_pool, bool allow_col_dif) {
+                                              bool in_place, bool has_pool, bool allow_col_dif) {
     const line_route route =
         allow_col_dif ? choose_line_route<T>(st, len, inner, run_len, nthreads)
                       : line_route::transposed;
     if (route == line_route::col_dif) {
-        const std::size_t Bt = nd_col_block<T>(len, run_len, nthreads, nruns);
+        const std::size_t Bt =
+            nd_col_block<T>(len, run_len, nthreads, nruns, !st.col_codelet, in_place);
         return {route, Bt, (run_len + Bt - 1) / Bt};
     }
     std::size_t group = transpose_group<T>(len, run_len, inner);
@@ -317,15 +309,18 @@ template<typename T>
 [[nodiscard]] inline line_plan resolve_line_plan(const nd_axis_state<T>& st, std::size_t len,
                                                  std::size_t inner, std::size_t run_len,
                                                  std::size_t nruns, std::size_t nthreads,
-                                                 bool has_pool, bool allow_col_dif = true) {
+                                                 bool in_place, bool has_pool,
+                                                 bool allow_col_dif = true) {
     if (st.route_cached && (allow_col_dif || st.route != line_route::col_dif)) {
         // The cache is only valid while the dispatch's inputs stay what the constructor assumed.
         assert(nruns == st.plan_nruns);
-        assert(live_line_plan<T>(st, len, inner, run_len, nruns, nthreads, has_pool, allow_col_dif)
+        assert(live_line_plan<T>(st, len, inner, run_len, nruns, nthreads, in_place, has_pool,
+                                 allow_col_dif)
                    .same_as(st.route, st.tile, st.units));
         return {st.route, st.tile, st.units};
     }
-    return live_line_plan<T>(st, len, inner, run_len, nruns, nthreads, has_pool, allow_col_dif);
+    return live_line_plan<T>(st, len, inner, run_len, nruns, nthreads, in_place, has_pool,
+                             allow_col_dif);
 }
 
 // Tile the strip gather/scatter with the tree's own
@@ -443,7 +438,7 @@ ADM_ALWAYS_INLINE void apply_lines_strided(std::complex<T>* data, std::size_t le
                                            std::size_t run_len, std::size_t total_elems,
                                            LineBase line_base, T* ws = nullptr) {
     const std::size_t nthreads = pool_size(pool);
-    const line_plan lp = resolve_line_plan<T>(st, len, inner, run_len, nruns, nthreads,
+    const line_plan lp = resolve_line_plan<T>(st, len, inner, run_len, nruns, nthreads, true,
                                               pool != nullptr);
     if (lp.route == line_route::col_dif) {
         const std::size_t Bt = lp.tile, ntiles = lp.units;
@@ -522,7 +517,7 @@ apply_lines_strided_oop(const std::complex<T>* src, std::size_t src_line,
     const std::size_t nthreads = pool_size(pool);
     const bool batch_ok = src_batch == 1 && dst_batch == 1;
     const line_plan lp = resolve_line_plan<T>(st, len, src_line, run_len, nruns, nthreads,
-                                              pool != nullptr, batch_ok);
+                                              src == dst, pool != nullptr, batch_ok);
     if (lp.route == line_route::col_dif) {
         const std::size_t Bt = lp.tile, ntiles = lp.units;
         const std::size_t nunits = nruns * ntiles;
@@ -871,7 +866,7 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
             m.axes[d].plan_nruns = nruns;
             if (!innermost) {
                 const line_plan lp = resolve_line_plan<T>(m.axes[d], m.shape[d], inner, inner, nruns,
-                                                          route_nthreads, m.pool != nullptr);
+                                                          route_nthreads, true, m.pool != nullptr);
                 m.axes[d].route_cached = true;
                 m.axes[d].route = lp.route;
                 m.axes[d].tile = lp.tile;

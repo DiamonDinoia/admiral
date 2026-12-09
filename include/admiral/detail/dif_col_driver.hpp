@@ -41,14 +41,28 @@ template<typename T>
     return len == 0 ? 0 : col_cache_budget(nthreads) / (len * per_col);
 }
 
+// With scratch, the tile is a multiple of W: a tile of B columns lays each scratch plane out
+// with row stride B, and a B that is not a multiple of W starts most rows off a vector boundary.
+// A run that is not a multiple of W leaves its remainder columns to a last tile of their own.
+// A col codelet works on the lines in place (scratch false): no plane, so the whole run stays.
+// The lines the dispatch touches are src and dst, one array in place. When they are l2_resident
+// but they and the scratch of the tile (4 * sizeof(T) * len bytes per column) are not, the
+// scratch pushes the array out of L2. The tile then keeps its scratch in L1.
 template<typename T>
 [[nodiscard]] inline std::size_t nd_col_block(std::size_t len, std::size_t run_len,
-                                              std::size_t nthreads, std::size_t nruns) {
+                                              std::size_t nthreads, std::size_t nruns,
+                                              bool scratch, bool in_place) {
     constexpr std::size_t W = xsimd::batch<T>::size;
     if (len == 0) return run_len;
     std::size_t bt = col_budget_block<T>(len, nthreads);
     constexpr std::size_t elem = sizeof(std::complex<T>);
-    if (len * run_len * nruns * elem > cpu_cache().l3) bt = std::max(bt, kColDifMinRowBytes / elem);
+    const std::size_t bytes = len * run_len * nruns * elem;
+    if (bytes > cpu_cache().l3) bt = std::max(bt, kColDifMinRowBytes / elem);
+    const std::size_t touched = in_place ? bytes : 2 * bytes;
+    const std::size_t scratch_col = 4 * sizeof(T) * len;
+    if (scratch && l2_resident(touched) &&
+        !l2_resident(touched + scratch_col * std::min(bt, run_len)))
+        bt = std::min(bt, cpu_cache().l1d / scratch_col);
     if (nthreads > 1) {
         const std::size_t tiles = (kTilesPerWorker * nthreads + nruns - 1) / nruns;
         bt = std::min(bt, run_len / tiles);
@@ -56,9 +70,10 @@ template<typename T>
     constexpr std::size_t line_elems = kCacheLine / sizeof(std::complex<T>);
     const std::size_t gran =
         nthreads > 1 && W < line_elems ? line_elems : W;
-    if (bt < gran) return std::min(run_len, gran);
+    const std::size_t full = scratch && run_len > W ? run_len - run_len % W : run_len;
+    if (bt < gran) return std::min(full, gran);
     bt -= bt % gran;
-    return std::min(bt, run_len);
+    return std::min(bt, full);
 }
 
 template<typename T, bool Forward>

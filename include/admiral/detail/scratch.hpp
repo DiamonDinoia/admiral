@@ -131,7 +131,11 @@ private:
         M() {}
         std::size_t stride;
         T* ptr;
-        alignas(span_align<T>) T stack_buf[K * (SBO_MAX + SBO_PAD)];
+        // A variant member gets no initialization from M(). A plain T array runs the T default
+        // constructor on each element: std::complex<T> sets each one to zero (64 KiB per f64 call).
+        union {
+            alignas(span_align<T>) T stack_buf[K * (SBO_MAX + SBO_PAD)];
+        };
         aligned_buffer<T> heap;
     } m;
 };

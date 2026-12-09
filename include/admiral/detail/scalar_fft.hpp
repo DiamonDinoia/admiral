@@ -18,11 +18,12 @@
 #include "butterfly.hpp"
 #include "ct_math.hpp"
 #include "cxx_compat.hpp"
-#include "macros.hpp"
 #include "math.hpp"
 #include "real_recombine.hpp"
 #include "scratch.hpp"
 #include "thread_pool.hpp"
+// Last include: real_recombine.hpp defines and undefines the same macros.
+#include "macros.hpp"
 
 namespace admiral {
 namespace detail {

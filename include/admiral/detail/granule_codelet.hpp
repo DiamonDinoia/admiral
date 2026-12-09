@@ -31,15 +31,6 @@
 namespace admiral {
 namespace detail {
 
-// The one compile-time ISA probe: the arch families in which the pinned xsimd emits
-// vfmaddsub-class for the pooled fmas forms. Same spelling class as kFusedFma
-// (simd_swizzle.hpp), minus NEON/SVE/RVV/VSX/VXE: those lower the fmas idiom through
-// select+neg (gate-synthesis measurements), unmeasured for this dialect, so excluded in v1.
-// Below AVX2/FMA3 (e.g. x86-64-v2) the whole family is if constexpr-dead.
-inline constexpr bool kGranuleFmaddsub = XSIMD_WITH_FMA3_SSE || XSIMD_WITH_FMA3_AVX
-                                         || XSIMD_WITH_FMA3_AVX2 || XSIMD_WITH_FMA4
-                                         || XSIMD_WITH_AVX512F;
-
 // Admission: an entry is true only where the dialect was measured for that precision.
 // 16 f64 is a measured LOSS (0.87x and 0.93x) and stays out; N < 9 stays with
 // the flat arms; N > 24 waits on register-cliff work. Long double never compiles here.

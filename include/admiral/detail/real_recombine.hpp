@@ -1,11 +1,15 @@
 #pragma once
 
+#include <array>
 #include <complex>
 #include <cstddef>
 #include <type_traits>
 
+#include "cxx_compat.hpp"
 #include "math.hpp"
 #include "simd.hpp"
+#include "simd_swizzle.hpp"
+#include "macros.hpp"
 
 namespace admiral {
 namespace detail {
@@ -47,30 +51,27 @@ inline std::complex<T> c2r_even_bin(const std::complex<T>& Xk, const std::comple
     return {zer - zoi, zei + zor};
 }
 
-// Two-source gather masks for even_recombine_simd over the raw interleaved halves. Word
-// 2 * j of a raw half is the real part of bin j, word 2 * j + 1 its imaginary part. Mask
-// values 0 .. n - 1 take the first register, n .. 2 * n - 1 the second. Lane i of the mirror
-// half holds bin lo + L - 1 - i = M - k - i, the pair of lane i's bin k + i, so one indexed
-// permute per component fuses the deinterleave with the lane reverse: 2 lane shuffles in
-// place of the 4 of a deinterleave plus a lane reverse.
-template <std::size_t Imag>
-struct mirror_pair {
+// Swizzle masks for even_recombine_simd on interleaved complex lanes: word 2 * j + c is
+// component c of complex j. pair_reverse reverses the order of the complex values.
+struct pair_reverse {
     static constexpr std::size_t get(std::size_t i, std::size_t n) {
-        const std::size_t w = 2 * (n - 1 - i) + Imag;
-        return w < n ? w + n : w - n;
+        return n - 2 - (i & ~std::size_t{1}) + (i & 1);
     }
+};
+struct dup_real {
+    static constexpr std::size_t get(std::size_t i, std::size_t) { return i & ~std::size_t{1}; }
+};
+struct dup_imag {
+    static constexpr std::size_t get(std::size_t i, std::size_t) { return i | 1; }
 };
 
-// Store masks for the two raw halves of out + lo. Word 2 * i of the store is the real part of
-// bin lo + i, the mirror bin of pair L - 1 - i. One indexed permute per store half fuses the
-// lane reverse with the store interleave: 2 lane shuffles in place of 4.
-template <std::size_t Half>
-struct mirror_store {
-    static constexpr std::size_t get(std::size_t i, std::size_t n) {
-        const std::size_t w = Half * n + i, e = w / 2;
-        return (w & 1) == 0 ? 2 * n - 1 - e : n - 1 - e;
-    }
-};
+// Xor with this mask changes the sign of each imaginary word: the conjugate.
+template <typename T, std::size_t L>
+ADM_CONSTEVAL std::array<T, L> conj_mask() {
+    std::array<T, L> m{};
+    for (std::size_t i = 1; i < L; i += 2) m[i] = T(-0.0);
+    return m;
+}
 
 template <typename T>
 inline constexpr bool kRecombineSimd = std::is_same_v<T, float> || std::is_same_v<T, double>;
@@ -83,53 +84,81 @@ inline constexpr bool kRecombineSimd = std::is_same_v<T, float> || std::is_same_
 // step reads twiddle values above k = M / 2, the mirror pad of the row. Below that, the
 // same follows at L / 2 down to 4 lanes and then the scalar loop. The output is the
 // first k it did not do. hs scales the sum and difference terms: 0.5 for r2c, 0.5 / M for c2r.
+// The registers hold interleaved complex values, so only the pair reversals cross the
+// 128-bit lanes. The split re/im form needs a deinterleave or an interleave at each of its
+// 3 loads and 2 stores. GCC 14, f64 AVX2, for each 4 pairs: 10 shuffles (4 vpermq) here and 22
+// (12 vpermpd) in the split form, 14 FMA-class ops in both. vpermq and vpermpd have cpi 1.27
+// on Zen 2. At AVX-512 both forms take 10 shuffles and 14 FMA-class ops for each 8 pairs,
+// because vpermt2pd does each split deinterleave in one shuffle.
+// Always inline: at AVX-512 GCC keeps the two-tier body out of line, a call for each row.
 template <bool Forward, typename T, std::size_t L = xsimd::batch<T>::size>
-inline std::size_t even_recombine_simd(const std::complex<T>* in, const std::complex<T>* tw,
-                                       std::complex<T>* out, std::size_t M, T hs,
-                                       std::size_t k = 1) {
+ADM_ALWAYS_INLINE std::size_t even_recombine_simd(const std::complex<T>* in,
+                                                  const std::complex<T>* tw, std::complex<T>* out,
+                                                  std::size_t M, T hs, std::size_t k = 1) {
     using R = xsimd::make_sized_batch_t<T, L>;
     if constexpr (L >= 2 && !std::is_void_v<R>) {
-        using C = xsimd::batch<std::complex<T>, typename R::arch_type>;
-        using index = xsimd::as_unsigned_integer_t<typename R::value_type>;
+        using A = typename R::arch_type;
+        using index = xsimd::as_unsigned_integer_t<T>;
+        constexpr std::size_t P = L / 2;  // complex values in one register
+        constexpr auto cw = conj_mask<T, L>();
+        // 128-bit registers take the xor form. The pinned xsimd has no fmas kernel for them
+        // under FMA3, and at x86-64-v3 its fallback adds an xor and a blend to each fmas.
+        constexpr bool fmaddsub = kGranuleFmaddsub && sizeof(R) >= 32;
+        const R h(hs);
+        const auto rev = [](R v) {
+            if constexpr (P > 1)
+                return xsimd::swizzle(v, xsimd::make_batch_constant<index, pair_reverse, A>());
+            else return v;
+        };
         const std::size_t kend = (M - 1) / 2 + 1;
         for (; k < kend && k + L <= M - k + 1; k += L) {
             const std::size_t lo = M - k - L + 1;
-            const C a = C::load_unaligned(in + k);
-            // The mirror half loads raw: two indexed permutes fuse its deinterleave with the
-            // lane reverse. Lane i pairs bin k + i with bin M - k - i.
-            const T* blp = reinterpret_cast<const T*>(in + lo);
-            const R bl = R::load_unaligned(blp), bh = R::load_unaligned(blp + L);
-            const C br(
-                xsimd::shuffle(bh, bl, xsimd::make_batch_constant<index, mirror_pair<0>, typename R::arch_type>()),
-                xsimd::shuffle(bh, bl, xsimd::make_batch_constant<index, mirror_pair<1>, typename R::arch_type>()));
-            const C ta = C::load_unaligned(tw + k);
-            // h goes on the sum and difference terms before the twiddle FMAs, as in
-            // r2c_even_bin. A bin near the type maximum then does not overflow in the FMAs.
-            const R h(hs), two(typename R::value_type(2));
-            const R sre = (a.real() + br.real()) * h, si = (a.imag() + br.imag()) * h;
-            const R sd = (a.imag() - br.imag()) * h, d = (br.real() - a.real()) * h;
-            const R tr = ta.real(), ti = ta.imag();
-            R xkr, xki;
-            if constexpr (Forward) {
-                xkr = xsimd::fnma(ti, d, xsimd::fma(tr, si, sre));
-                xki = xsimd::fma(ti, si, xsimd::fma(tr, d, sd));
-            } else {
-                xkr = xsimd::fnma(ti, d, xsimd::fnma(tr, si, sre));
-                xki = xsimd::fma(ti, si, xsimd::fnma(tr, d, sd));
+            const T* ap = reinterpret_cast<const T*>(in + k);
+            const T* bp = reinterpret_cast<const T*>(in + lo);
+            const T* tp = reinterpret_cast<const T*>(tw + k);
+            // Lane j of register r holds bin k + r P + j. Its pair M - k - r P - j is in
+            // register 1 - r of the mirror block, in reverse lane order. All loads come
+            // before the first store.
+            const R a[2] = {R::load_unaligned(ap), R::load_unaligned(ap + L)};
+            const R b[2] = {rev(R::load_unaligned(bp + L)), rev(R::load_unaligned(bp))};
+            const R t[2] = {R::load_unaligned(tp), R::load_unaligned(tp + L)};
+            R m[2];
+            for (std::size_t r = 0; r < 2; ++r) {
+                const R ti = xsimd::swizzle(t[r], xsimd::make_batch_constant<index, dup_imag, A>());
+                const R tr = xsimd::swizzle(t[r], xsimd::make_batch_constant<index, dup_real, A>());
+                constexpr auto swap_pair = xsimd::make_batch_constant<index, fr_swap_pair, A>();
+                // h goes on the sum and difference terms before the twiddle FMAs, as in
+                // r2c_even_bin. A bin near the type maximum then does not overflow in the FMAs.
+                // s = (a + conj(b)) h and e = (a - conj(b)) h. The bin is
+                // x = s + e ti - i e tr (forward) or x = s + e ti + i e tr (inverse): the tr
+                // term first, then the ti term, the order of the scalar bin. The mirror bin is
+                // conj(2 s - x) in both directions: the scalar bin on the swapped inputs and the
+                // mirrored twiddle tw[M - k] = -conj(tw[k]). The product 2 s adds no rounding,
+                // and h <= 0.5 keeps it finite when a + conj(b) is.
+                if constexpr (fmaddsub) {
+                    // fmas(x, y, z) is x y - z in the real words and x y + z in the imaginary
+                    // words. It holds u = -conj(s) in place of s and gives the sign changes of
+                    // conj without an xor. Each word gets the same roundings as the xor form.
+                    const R u = xsimd::fmas(b[r], R(T(-1)), a[r]) * h;
+                    const R e = xsimd::fmas(a[r], R(T(1)), b[r]) * h;
+                    const R es = xsimd::swizzle(e, swap_pair);
+                    const R x = xsimd::fmas(e, ti, Forward ? xsimd::fnma(es, tr, u)
+                                                           : xsimd::fma(es, tr, u));
+                    x.store_unaligned(reinterpret_cast<T*>(out + k) + r * L);
+                    m[r] = rev(xsimd::fmas(R(T(-2)), u, x));
+                } else {
+                    const R cm = R::load_unaligned(cw.data());
+                    const R cb = xsimd::bitwise_xor(b[r], cm), trc = xsimd::bitwise_xor(tr, cm);
+                    const R s = (a[r] + cb) * h, e = (a[r] - cb) * h;
+                    const R es = xsimd::swizzle(e, swap_pair);
+                    const R x = xsimd::fma(e, ti, Forward ? xsimd::fma(es, trc, s)
+                                                          : xsimd::fnma(es, trc, s));
+                    x.store_unaligned(reinterpret_cast<T*>(out + k) + r * L);
+                    m[r] = rev(xsimd::bitwise_xor(xsimd::fms(R(T(2)), s, x), cm));
+                }
             }
-            C(xkr, xki).store_unaligned(out + k);
-            // The mirror bin of pair (k + i, M - k - i) is (2 sre - xkr, xki - 2 sd) in both
-            // directions: the scalar bin on the swapped inputs and the mirrored twiddle
-            // tw[M - k] = -conj(tw[k]). The conjugate of the partner is a different value.
-            // The product 2 sre adds no rounding, and h <= 0.5 keeps it finite when a + b is.
-            // This holds with and without FMA.
-            // Two indexed permutes fuse the lane reverse with the store interleave.
-            const R mre = xsimd::fms(two, sre, xkr), mim = xsimd::fnma(two, sd, xki);
-            T* bop = reinterpret_cast<T*>(out + lo);
-            xsimd::shuffle(mim, mre, xsimd::make_batch_constant<index, mirror_store<0>, typename R::arch_type>())
-                .store_unaligned(bop);
-            xsimd::shuffle(mim, mre, xsimd::make_batch_constant<index, mirror_store<1>, typename R::arch_type>())
-                .store_unaligned(bop + L);
+            m[0].store_unaligned(reinterpret_cast<T*>(out + lo) + L);
+            m[1].store_unaligned(reinterpret_cast<T*>(out + lo));
         }
         if constexpr (L / 2 >= 4)
             return even_recombine_simd<Forward, T, L / 2>(in, tw, out, M, hs, k);
@@ -187,3 +216,5 @@ inline void c2r_even_recombine(const std::complex<T>* X, const std::complex<T>* 
 
 }
 }
+
+#include "undef_macros.hpp"

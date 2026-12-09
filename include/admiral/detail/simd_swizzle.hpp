@@ -134,6 +134,15 @@ template<typename V>
 // deliberately absent: its portable fallback is not textually a*b+/-c, so any use breaks
 // the v2 byte-identity gate.
 
+// The one compile-time ISA probe: the arch families in which the pinned xsimd emits
+// vfmaddsub-class for the pooled fmas forms. Same spelling class as kFusedFma
+// (above), minus NEON/SVE/RVV/VSX/VXE: those lower the fmas idiom through
+// select+neg (gate-synthesis measurements), unmeasured for this dialect, so excluded in v1.
+// Below AVX2/FMA3 (e.g. x86-64-v2) the whole family is if constexpr-dead.
+inline constexpr bool kGranuleFmaddsub = XSIMD_WITH_FMA3_SSE || XSIMD_WITH_FMA3_AVX
+                                         || XSIMD_WITH_FMA3_AVX2 || XSIMD_WITH_FMA4
+                                         || XSIMD_WITH_AVX512F;
+
 template<typename T, std::size_t... Ws>
 ADM_CONSTEVAL std::uint64_t piece_width_mask(std::index_sequence<Ws...>) {
     return std::uint64_t{2} | ((sized_piece_width<T, Ws + 2>() == Ws + 2 ? std::uint64_t{1} << (Ws + 2)

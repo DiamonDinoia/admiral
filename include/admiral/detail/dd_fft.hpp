@@ -1605,41 +1605,48 @@ private:
             return;
         }
         auto* z = reinterpret_cast<std::complex<T>*>(out);
-        // The imaginary parts of DC and Nyquist are ignored, matching c2r_even_recombine.
-        soa_scratch<T, 1> sp_sc(2 * nh_);
-        auto* sp = reinterpret_cast<std::complex<T>*>(sp_sc.buf(0));
-        std::copy_n(spec, nh_, sp);
-        sp[0] = {sp[0].real(), T(0)};
-        sp[m_] = {sp[m_].real(), T(0)};
-        const unsigned emax = ld_max_exponent(sp, nh_);
+        // The imaginary parts of DC and Nyquist are ignored, matching c2r_even_recombine: the
+        // exponent scan skips them, and their grid values are set to zero after the conversion.
+        const std::complex<T> ends[2] = {{spec[0].real(), T(0)}, {spec[m_].real(), T(0)}};
+        const unsigned emax = std::max(ld_max_exponent(spec + 1, m_ - 1), ld_max_exponent(ends, 2));
         if (emax == kLdExpInfNan) ADM_UNLIKELY {
             std::fill_n(out, n_, std::numeric_limits<T>::quiet_NaN());
             return;
         }
         const dd_grid g(emax, n_, extra_scale, -1, m_);
+        // Four rows (re.hi, re.lo, im.hi, im.lo) of X_0 .. X_M on the grid, behind kDdW zeros
+        // so that the reversed loads of the last block stay inside: each X_k converts once.
+        const std::size_t xstride = nh_ + 2 * kDdW;
+        soa_scratch<double, 1> xs_sc(4 * xstride);
+        double* xs = xs_sc.buf(0);
+        alignas(dd_batch::arch_type::alignment()) double blk[kDdElem];
+        for (std::size_t k0 = 0; k0 < nh_; k0 += kDdW) {
+            dd_load_ld<true>(spec + k0, std::min(kDdW, nh_ - k0), g.s, blk);
+            for (std::size_t c = 0; c < 4; ++c)
+                dd_batch::load_aligned(blk + c * kDdW)
+                    .store_unaligned(xs + c * xstride + kDdW + k0);
+        }
+        for (std::size_t c = 0; c < 4; ++c) {
+            double* row = xs + c * xstride;
+            std::fill_n(row, kDdW, 0.0);
+            std::fill(row + kDdW + nh_, row + xstride, 0.0);
+            if (c >= 2) row[kDdW] = row[kDdW + m_] = 0.0;
+        }
         // Four rows of 2 Z_k = E + i conj(w_n^k) O, E = X_k + conj(X_(M-k)) and
-        // O = X_k - conj(X_(M-k)), for k < M.
+        // O = X_k - conj(X_(M-k)), for k < M. Lanes past M are never read.
         const std::size_t stride = m_ + kDdW;
         soa_scratch<double, 1> zs_sc(4 * stride);
         double* zs = zs_sc.buf(0);
-        alignas(dd_batch::arch_type::alignment()) double blk[kDdElem];
-        const dd_u64 rev =
-            xsimd::make_batch_constant<std::uint64_t, dd_rev_lane, dd_batch::arch_type>();
         for (std::size_t k0 = 0; k0 < m_; k0 += kDdW) {
-            const std::size_t valid = std::min(kDdW, m_ - k0);
-            gdd ar, ai, br, bi, wr, wi;
-            dd_load_ld<true>(sp + k0, valid, g.s, blk);
-            dd_load(blk, ar, ai);
-            // X_(M-k0-l) to lane l: the run that ends at X_(M-k0), reversed. The index of lane
-            // l is valid - 1 - l mod kDdW, so the zero lanes past valid stay zero.
-            dd_load_ld<true>(sp + m_ - k0 - (valid - 1), valid, g.s, blk);
-            dd_load(blk, br, bi);
-            const dd_u64 idx = (rev + dd_u64(valid)) & dd_u64(kDdW - 1);
-            const auto turn = [&idx](const gdd& v) {
-                return gdd{xsimd::swizzle(v.hi, idx), xsimd::swizzle(v.lo, idx)};
+            const auto row = [&](std::size_t c, std::size_t i) {
+                return dd_batch::load_unaligned(xs + c * xstride + i);
             };
-            br = turn(br);
-            bi = turn(bi);
+            // X_(M-k0-l) to lane l: the run that ends at X_(M-k0), reversed.
+            const std::size_t ia = kDdW + k0, ib = kDdW + m_ - k0 - (kDdW - 1);
+            const gdd ar{row(0, ia), row(1, ia)}, ai{row(2, ia), row(3, ia)};
+            const gdd br{dd_reverse(row(0, ib)), dd_reverse(row(1, ib))};
+            const gdd bi{dd_reverse(row(2, ib)), dd_reverse(row(3, ib))};
+            gdd wr, wi;
             dd_load(tw_.get() + k0 / kDdW * kDdElem, wr, wi);
             gdd tr = ar - br, ti = ai + bi;
             dd_cmul(wr, -wi, tr, ti);

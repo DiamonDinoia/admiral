@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <limits>
 #include <random>
 #include <sstream>
@@ -1010,6 +1011,45 @@ TEST_CASE("long double dd engine turns a non-finite input into an all-NaN output
             rp.inverse(spec.data(), r.data());
             for (const lt_t v : r) REQUIRE(std::isnan(v));
         }
+    }
+}
+
+// The even c2r drops the imaginary parts of the DC and Nyquist bins: the exponent scan skips
+// them, and the conversion sets them to zero. Any value there, a non-finite one too, gives the
+// bits of the spectrum with those parts zero. A change at bin 1 is the control: the bits move.
+TEST_CASE("long double dd c2r ignores the DC and Nyquist imaginary parts", "[longdouble][dd]") {
+    require_dd_engine();
+    std::uniform_real_distribution<lt_t> unif(-1, 1);
+    const lt_t odd[] = {lt_t(0.75), std::ldexp(lt_t(1), 16000),
+                        std::numeric_limits<lt_t>::infinity(),
+                        std::numeric_limits<lt_t>::quiet_NaN()};
+    for (const std::size_t n : {18u, 34u, 64u, 1000u}) {
+        CAPTURE(n);
+        const std::size_t nh = n / 2 + 1;
+        const admiral::plan_r2c<lt_t> p(n);
+        std::vector<lc_t> spec(nh);
+        for (auto& v : spec) v = {unif(rng), unif(rng)};
+        spec[0].imag(0);
+        spec[nh - 1].imag(0);
+        // The output of s, as its 10 value bytes per element.
+        const auto run = [&](std::vector<lc_t> s) {
+            std::vector<lt_t> o(n);
+            p.inverse(s.data(), o.data());
+            std::vector<unsigned char> b(10 * n);
+            for (std::size_t i = 0; i < n; ++i) std::memcpy(b.data() + 10 * i, &o[i], 10);
+            return b;
+        };
+        const auto want = run(spec);
+        for (const std::size_t k : {std::size_t{0}, nh - 1})
+            for (const lt_t v : odd) {
+                CAPTURE(k, static_cast<double>(v));
+                auto s = spec;
+                s[k].imag(v);
+                REQUIRE(run(s) == want);
+            }
+        auto s = spec;
+        s[1].imag(s[1].imag() + lt_t(0.5));
+        REQUIRE(run(s) != want);
     }
 }
 

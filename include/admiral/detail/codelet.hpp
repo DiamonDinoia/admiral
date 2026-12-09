@@ -485,7 +485,7 @@ template<typename T, unsigned R>
         if constexpr (2u * R <= Wc) return false;
         return true;
     }
-    const bool odd_m = M >= 3 && (M % 2 != 0) && !kernel_should_noinline(M);
+    const bool odd_m = M >= 3 && (M % 2 != 0);
     const bool pow2_m = (M == 4 || (M == 8 && 2 * M < poet::vector_register_count())) &&
                         cofactor_batch_width<T, R>() == R;
     const bool even_m = (M % 2 == 0) && M >= cofactor_batch_width<T, R>();

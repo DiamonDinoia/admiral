@@ -1,14 +1,15 @@
 // Bit test of the precomputed power-of-two circle: for every power-of-two den up to 2^16
 // and every k, the circle twiddle must equal the run-time series fold bit for bit. The
-// derivation below repeats the index math of sincos_turns's circle branch on purpose: an
-// off-by-stride or a swapped sign must fail here, and so must one flipped table bit. This
-// same TU also builds under the engine's fast-math flags (test_twiddle_circle_fast), where
-// the fold must fold to the same bits. The circle holds the 64-bit-mantissa long double
-// fold rounded once to double; the measured folds of the other formats differ (ld ==
-// double and the ppc64le double-double: 87448 of 262128 cells; aarch64 binary128: 752),
-// so the sweep runs only where portable_trig.hpp reads the circle (ADM_POW2_CIRCLE). The
-// ld_full_precision probe skips the sweep where the run time long double degrades
-// (valgrind, x87 precision control): the fold falls back to the double fold there.
+// derivation below finds the level-order index by a loop, not by the bit form of
+// sincos_turns_circle: a wrong index or a swapped sign must fail here, and so must one
+// flipped table bit. This same TU also builds under the engine's fast-math flags
+// (test_twiddle_circle_fast), where the fold must fold to the same bits. The circle holds
+// the 64-bit-mantissa long double fold rounded once to double; the measured folds of the
+// other formats differ (ld == double and the ppc64le double-double: 87448 of 262128 cells;
+// aarch64 binary128: 752), so the sweep runs only where portable_trig.hpp reads the circle
+// (ADM_POW2_CIRCLE). The ld_full_precision probe skips the sweep where the run time long
+// double degrades (valgrind, x87 precision control): the fold falls back to the double
+// fold there.
 #include <catch2/catch_test_macros.hpp>
 
 #include <admiral/detail/portable_trig.hpp>
@@ -29,8 +30,16 @@ static std::pair<double, double> circle_derive(bool forward, std::size_t num,
                                                std::size_t den) {
     num %= den;
     if (forward && num != 0) num = den - num;
-    const ct_sincos_v<double> w =
-        portable_trig::pow2_circle[num * (portable_trig::kPow2CircleDen / den)];
+    // Level order: strip the factors of two from num / den, then the odd numerator j of
+    // level 2^l sits at 2^(l-1) + (j - 1) / 2.
+    std::size_t j = num, l = 0;
+    while ((std::size_t{1} << l) < den) ++l;
+    while (j != 0 && j % 2 == 0) {
+        j /= 2;
+        --l;
+    }
+    const std::size_t p = j == 0 ? 0 : (std::size_t{1} << (l - 1)) + (j - 1) / 2;
+    const ct_sincos_v<double> w = portable_trig::pow2_circle[p];
     return {w.s, w.c};
 }
 #endif

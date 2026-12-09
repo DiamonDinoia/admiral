@@ -333,16 +333,18 @@ struct turns_memo {
 
 #ifdef ADM_POW2_CIRCLE
 // The straight circle read: bit-identical to the fold sincos_turns runs for the same
-// index, at one load per entry.
+// index, at one load per entry. The circle is in level order: num = j 2^t with j odd sits
+// at (j >> 1) + den / 2^(t+1), so a den d reads only the first d entries. num == 0 gives
+// ctz(den) and entry 0.
 template<bool Forward>
 ADM_QWAVE_INLINE std::pair<double, double> sincos_turns_circle(std::size_t num,
                                                                std::size_t den) {
-    const unsigned l2 = static_cast<unsigned>(countr_zero(den));
     num &= den - 1;
     if constexpr (Forward) {
         if (num != 0) num = den - num;
     }
-    const ct_sincos_v<double> w = pow2_circle[num << (16 - l2)];
+    const auto t = static_cast<unsigned>(countr_zero(num | den));
+    const ct_sincos_v<double> w = pow2_circle[(num + den) >> (t + 1)];
     return {w.s, w.c};
 }
 #endif

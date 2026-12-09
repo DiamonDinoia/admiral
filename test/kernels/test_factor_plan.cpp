@@ -263,33 +263,40 @@ TEMPLATE_TEST_CASE("four_step split: argmin, admissible, and order-blind",
 TEMPLATE_TEST_CASE("baked elected chain table rows match this build's live election",
                    "[factor_plan]", float, double) {
     using namespace admiral::detail;
-    constexpr bool is_f32 = sizeof(TestType) == 4;
-    const dif_elected_view view =
-        is_f32 ? dif_elected_view{dif_elected_table_f32, dif_elected_table_f32_len}
-               : dif_elected_view{dif_elected_table_f64, dif_elected_table_f64_len};
-    std::size_t prev = 0;
-    for (std::size_t i = 0; i < view.len; ++i) {
-        const dif_elected_row& row = view.rows[i];
-        CAPTURE(row.n);
-        if (i > 0) REQUIRE(row.n > prev);
-        prev = row.n;
-        std::size_t prod = 1;
-        for (std::size_t k = 0; k < row.count; ++k) prod *= row.radix[k];
-        REQUIRE(prod == row.n);
-        // No build may ship a chain its live election would not elect. On a build at the
-        // table's generation key (dif_elected_table_applies) the row is that election and
-        // the checks below pin the table content; on every other build the table must not
-        // be read, so the shipped chain equals the live election there.
-        const dif_factor_plan live = dif_elected_chain<TestType, false>(row.n);
-        const dif_factor_plan shipped = dif_elected_chain<TestType, true>(row.n);
+    // No build may ship a chain its live election would not elect. Every size the table
+    // covers is checked: on a key with a table the shipped chain is the row, elsewhere the
+    // live election itself.
+    std::size_t sizes = 0;
+    for (std::size_t n = 2; n <= kDifElectedMaxN; ++n) {
+        if (!dif_elected_size(n)) continue;
+        CAPTURE(n);
+        ++sizes;
+        const dif_factor_plan live = dif_elected_chain<TestType, false>(n);
+        const dif_factor_plan shipped = dif_elected_chain<TestType, true>(n);
         REQUIRE(shipped.count == live.count);
         for (std::size_t k = 0; k < live.count; ++k) REQUIRE(shipped[k] == live[k]);
-        if constexpr (dif_elected_table_applies<TestType>) {
-            for (std::size_t k = 0; k < row.count; ++k)
+    }
+    REQUIRE(sizes == 136);
+    if constexpr (dif_elected_table_applies<TestType>) {
+        // The table holds every covered size once, ascending, each row a factorization of n
+        // over radices this build dispatches.
+        const auto& rows = dif_elected_table_t<TestType>::rows;
+        REQUIRE(sizeof(rows) / sizeof(rows[0]) == sizes);
+        std::size_t prev = 0;
+        for (const dif_elected_row& row : rows) {
+            CAPTURE(row.n);
+            REQUIRE(row.n > prev);
+            REQUIRE(dif_elected_size(row.n));
+            prev = row.n;
+            std::size_t prod = 1;
+            for (std::size_t k = 0; k < row.count; ++k) {
+                prod *= row.radix[k];
                 if (!dif_is_generic_radix(row.radix[k]))
                     REQUIRE(in_seq(dif_radix_set{}, row.radix[k]));
-            REQUIRE(live.count == row.count);
-            for (std::size_t k = 0; k < row.count; ++k) REQUIRE(live[k] == row.radix[k]);
+            }
+            REQUIRE(prod == row.n);
+            const dif_elected_row* hit = dif_elected_lookup<TestType>(row.n);
+            REQUIRE(hit == &row);
         }
     }
 }

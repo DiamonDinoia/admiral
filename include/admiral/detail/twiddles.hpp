@@ -51,42 +51,59 @@ struct dif_factor_plan {
     }
 };
 
-// Baked chains for 235-smooth sizes up to 4096: generated from the live DP (see the
-// plan-arena round-2 record); the runtime probe proves the tables byte-identical to a
-// dif_chain_candidates election on the same arch.
+// Baked chains for the 235-smooth sizes up to kDifElectedMaxN, one table per cost-model key
+// (sizeof(T), xsimd::batch<T>::size, poet::vector_register_count()). The live election is a
+// pure function of that key: its cost rows (dif_cost_table, dif_surface) are keyed the same
+// way and it reads no cache size. tools/gen_chain_table.cpp prints each table from the live
+// election of a build at its key, so a row is valid only at that key. A key with no table
+// runs the live election.
 struct dif_elected_row {
     std::uint32_t n;
     std::uint8_t count;
     std::uint8_t radix[15];
 };
 
+inline constexpr std::size_t kDifElectedMaxN = 4096;
+
+[[nodiscard]] constexpr bool dif_elected_size(std::size_t n) {
+    if (n < 2 || n > kDifElectedMaxN) return false;
+    for (const std::size_t p : {std::size_t{2}, std::size_t{3}, std::size_t{5}})
+        while (n % p == 0) n /= p;
+    return n == 1;
+}
+
+template<std::size_t Bytes, std::size_t W, std::size_t Regs>
+struct dif_elected_table {};
+
 #include "elected_chains.inc"
 
-struct dif_elected_view {
-    const dif_elected_row* rows;
-    std::size_t len;
-};
+template<typename T>
+using dif_elected_table_t =
+    dif_elected_table<sizeof(T), xsimd::batch<T>::size, poet::vector_register_count()>;
 
-[[nodiscard]] inline const dif_elected_row* dif_elected_lookup(std::size_t n,
-                                                               std::uint8_t is_f32) {
-    const std::uint32_t key = static_cast<std::uint32_t>(n);
-    const dif_elected_view view =
-        is_f32 ? dif_elected_view{dif_elected_table_f32, dif_elected_table_f32_len}
-               : dif_elected_view{dif_elected_table_f64, dif_elected_table_f64_len};
-    const auto* at = std::lower_bound(view.rows, view.rows + view.len, key,
+#if ADM_CXX20
+template<typename T>
+inline constexpr bool dif_elected_table_applies = requires { dif_elected_table_t<T>::rows; };
+#else
+template<typename, typename = void>
+struct dif_elected_has_rows : std::false_type {};
+template<typename X>
+struct dif_elected_has_rows<X, std::void_t<decltype(X::rows)>> : std::true_type {};
+template<typename T>
+inline constexpr bool dif_elected_table_applies =
+    dif_elected_has_rows<dif_elected_table_t<T>>::value;
+#endif
+
+template<typename T>
+[[nodiscard]] inline const dif_elected_row* dif_elected_lookup(std::size_t n) {
+    const auto& rows = dif_elected_table_t<T>::rows;
+    const dif_elected_row* const end = rows + sizeof(rows) / sizeof(rows[0]);
+    const auto* at = std::lower_bound(rows, end, static_cast<std::uint32_t>(n),
                                       [](const dif_elected_row& r, std::uint32_t k) {
                                           return r.n < k;
                                       });
-    return (at != view.rows + view.len && at->n == key) ? at : nullptr;
+    return (at != end && at->n == n) ? at : nullptr;
 }
-
-// The baked rows freeze gen_chain_table.cpp's live election on one build. The election is a
-// pure function of the cost-model key (sizeof(T), xsimd::batch<T>::size,
-// poet::vector_register_count()), so a row is valid only at the generation key: 64-byte
-// vectors over 32 registers. Every other build must run the live election.
-template<typename T>
-inline constexpr bool dif_elected_table_applies =
-    xsimd::batch<T>::size * sizeof(T) == 64 && poet::vector_register_count() == 32;
 
 inline constexpr bool dif_wide_radices = poet::vector_register_count() >= 32;
 using dif_radix_set = std::conditional_t<
@@ -899,9 +916,8 @@ template<typename T, bool Baked = true>
     // election below.
     static_assert(sizeof(T) == 8 || sizeof(T) == 4);
     if constexpr (Baked && dif_elected_table_applies<T>) {
-        if (N <= 4096) {
-            if (const dif_elected_row* row =
-                    dif_elected_lookup(N, std::uint8_t{sizeof(T) == 4})) {
+        if (N <= kDifElectedMaxN) {
+            if (const dif_elected_row* row = dif_elected_lookup<T>(N)) {
                 dif_factor_plan p;
                 for (std::size_t i = 0; i < row->count; ++i) p.push(row->radix[i]);
                 return p;

@@ -515,10 +515,7 @@ ADM_ALWAYS_INLINE xsimd::batch_bool<std::uint64_t> ld_word_mask(std::size_t vali
 // significand words m and sign/exponent words e.
 ADM_ALWAYS_INLINE void ld_fields_load(const std::complex<long double>* p, std::size_t valid,
                                       dd_u64& mr, dd_u64& er, dd_u64& mi, dd_u64& ei) {
-    using arch = dd_u64::arch_type;
     const auto* w = reinterpret_cast<const std::uint64_t*>(p);
-    const auto even = xsimd::make_batch_constant<std::uint64_t, aos_even_lane, arch>();
-    const auto odd = xsimd::make_batch_constant<std::uint64_t, aos_odd_lane, arch>();
     dd_u64 b[4];
     if (valid == kDdW) {
         for (std::size_t c = 0; c < 4; ++c) b[c] = dd_u64::load_unaligned(w + c * kDdW);
@@ -526,12 +523,11 @@ ADM_ALWAYS_INLINE void ld_fields_load(const std::complex<long double>* p, std::s
         for (std::size_t c = 0; c < 4; ++c)
             b[c] = dd_u64::load(w + c * kDdW, ld_word_mask(valid, c), xsimd::unaligned_mode{});
     }
-    const dd_u64 m01 = xsimd::shuffle(b[0], b[1], even), e01 = xsimd::shuffle(b[0], b[1], odd);
-    const dd_u64 m23 = xsimd::shuffle(b[2], b[3], even), e23 = xsimd::shuffle(b[2], b[3], odd);
-    mr = xsimd::shuffle(m01, m23, even);
-    mi = xsimd::shuffle(m01, m23, odd);
-    er = xsimd::shuffle(e01, e23, even);
-    ei = xsimd::shuffle(e01, e23, odd);
+    dd_u64 m01, e01, m23, e23;
+    aos_split(b[0], b[1], m01, e01);
+    aos_split(b[2], b[3], m23, e23);
+    aos_split(m01, m23, mr, mi);
+    aos_split(e01, e23, er, ei);
 }
 
 // Writes the first `valid` of kDdW complex long doubles only. A full batch keeps the plain

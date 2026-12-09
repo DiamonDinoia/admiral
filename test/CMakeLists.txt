@@ -22,6 +22,7 @@ set(ADM_TEST_SOURCES
     kernels/test_factor_plan.cpp
     kernels/test_cost_model.cpp
     kernels/test_cxx_compat.cpp
+    kernels/test_simd_swizzle.cpp
     transforms/test_plan.cpp
     transforms/test_axis.cpp
     transforms/test_cpu_cache.cpp

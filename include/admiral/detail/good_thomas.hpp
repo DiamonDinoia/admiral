@@ -229,8 +229,7 @@ ADM_NOINLINE void good_thomas_execute(const std::complex<T>* in, std::complex<T>
     poet::static_for<0, NS>([&](const auto s) {
         const Batch lo = load_tail(IC<s * W * 2>{});
         const Batch hi = load_tail(IC<s * W * 2 + W>{});
-        re_src[s] = xsimd::shuffle(lo, hi, xsimd::make_batch_constant<U, aos_even_lane, Arch>());
-        im_src[s] = xsimd::shuffle(lo, hi, xsimd::make_batch_constant<U, aos_odd_lane,  Arch>());
+        aos_split(lo, hi, re_src[s], im_src[s]);
     });
 
     // The inverse negates the imaginary part in the same multiply as the scale. With no f the

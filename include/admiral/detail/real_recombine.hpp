@@ -86,10 +86,10 @@ inline constexpr bool kRecombineSimd = std::is_same_v<T, float> || std::is_same_
 // first k it did not do. hs scales the sum and difference terms: 0.5 for r2c, 0.5 / M for c2r.
 // The registers hold interleaved complex values, so only the pair reversals cross the
 // 128-bit lanes. The split re/im form needs a deinterleave or an interleave at each of its
-// 3 loads and 2 stores. GCC 14, f64 AVX2, for each 4 pairs: 10 shuffles (4 vpermq) here and 22
-// (12 vpermpd) in the split form, 14 FMA-class ops in both. vpermq and vpermpd have cpi 1.27
-// on Zen 2. At AVX-512 both forms take 10 shuffles and 14 FMA-class ops for each 8 pairs,
-// because vpermt2pd does each split deinterleave in one shuffle.
+// 3 loads and 2 stores. GCC 14, f64 AVX2, for each 4 pairs: 10 shuffles here (4 vperm2f128
+// for the pair reversals, half_swap) and 22 in the split form, 14 FMA-class ops in both. At
+// AVX-512 both forms take 10 shuffles and 14 FMA-class ops for each 8 pairs, because
+// vpermt2pd does each split deinterleave in one shuffle.
 // Always inline: at AVX-512 GCC keeps the two-tier body out of line, a call for each row.
 template <bool Forward, typename T, std::size_t L = xsimd::batch<T>::size>
 ADM_ALWAYS_INLINE std::size_t even_recombine_simd(const std::complex<T>* in,
@@ -106,7 +106,8 @@ ADM_ALWAYS_INLINE std::size_t even_recombine_simd(const std::complex<T>* in,
         constexpr bool fmaddsub = kGranuleFmaddsub && sizeof(R) >= 32;
         const R h(hs);
         const auto rev = [](R v) {
-            if constexpr (P > 1)
+            if constexpr (P == 2) return half_swap(v);
+            else if constexpr (P > 2)
                 return xsimd::swizzle(v, xsimd::make_batch_constant<index, pair_reverse, A>());
             else return v;
         };

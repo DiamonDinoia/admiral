@@ -513,9 +513,6 @@ inline constexpr bool kGranuleSplit = kGranuleCount<N, T> >= 2;
 template<unsigned N, typename T = double>
 inline constexpr bool kGranuleLine = kGranuleFmaddsub && kGranuleCount<N, T> >= 1;
 
-struct granule_half_swap {  // [lo | hi] -> [hi | lo]
-    static constexpr std::size_t get(std::size_t i, std::size_t n) { return (i + n / 2) % n; }
-};
 struct granule_lo_pair {  // [a.lo | b.lo]
     static constexpr std::size_t get(std::size_t i, std::size_t n) {
         return i < n / 2 ? i : n + i - n / 2;
@@ -646,8 +643,7 @@ ADM_NOINLINE void granule_line(const std::complex<T>* in, std::complex<T>* out, 
         poet::static_for<0, M>([&](auto k_) ADM_LAMBDA_ALWAYS_INLINE {
             constexpr std::size_t k = std::size_t(k_);
             const V u = granule_pow_twiddle<T, N, k, Forward>(g[k]);
-            g[k] = xsimd::fma(u, sgn,
-                              xsimd::swizzle(u, xsimd::make_batch_constant<U, granule_half_swap, A>()));
+            g[k] = xsimd::fma(u, sgn, half_swap(u));
         });
         poet::static_for<0, M / 2>([&](auto p) ADM_LAMBDA_ALWAYS_INLINE {
             constexpr std::size_t k = 2 * static_cast<std::size_t>(p);
@@ -659,8 +655,7 @@ ADM_NOINLINE void granule_line(const std::complex<T>* in, std::complex<T>* out, 
         if constexpr (M % 2 == 1) {
             constexpr auto lo = xsimd::make_batch_bool_constant<T, lane_lt<2>, A>();
             g[M - 1].store(dst + 2 * (M - 1), lo, xsimd::unaligned_mode{});
-            xsimd::swizzle(g[M - 1], xsimd::make_batch_constant<U, granule_half_swap, A>())
-                .store(dst + 2 * (N - 1), lo, xsimd::unaligned_mode{});
+            half_swap(g[M - 1]).store(dst + 2 * (N - 1), lo, xsimd::unaligned_mode{});
         }
     } else {
         using V = xsimd::make_sized_batch_t<T, 2 * G>;

@@ -30,6 +30,79 @@ struct fr_swap_pair {
     static constexpr std::size_t get(std::size_t i, std::size_t) { return i ^ 1; }
 };
 
+// x86 targets with 256-bit registers and no AVX-512 (x86-64-v3). On Zen 2 and Zen 3 a permute
+// of 64-bit words across the two 128-bit lanes (vpermpd, vpermq) takes 2 uops and latency 6.
+// A lane select (vperm2f128, vinsertf128) or an in-lane unpack takes 1 uop on all x86 cores.
+// AVX-512 targets keep the one-step forms: there vpermpd and vpermt2pd take 1 uop.
+inline constexpr bool kLaneSelect256 = XSIMD_WITH_AVX && !XSIMD_WITH_AVX512F;
+
+// Index i + n / 2 of a two-source shuffle of v with itself: the two halves of v, swapped.
+struct half_rotate {
+    static constexpr std::size_t get(std::size_t i, std::size_t n) { return i + n / 2; }
+};
+// The halves of the two sources: low halves (Hi = 0) or high halves (Hi = 1), first source first.
+template<std::size_t Hi>
+struct half_pick {
+    static constexpr std::size_t get(std::size_t i, std::size_t n) {
+        return (i < n / 2 ? i : i + n / 2) + Hi * n / 2;
+    }
+};
+// In each 128-bit lane: the even (Odd = 0) or odd (Odd = 1) words of the first source, then
+// those of the second.
+template<std::size_t Odd>
+struct lane_unpack {
+    static constexpr std::size_t get(std::size_t i, std::size_t n) {
+        const std::size_t q = n / 2, j = i % q, base = i - j;  // q words in a 128-bit lane
+        return (j < q / 2 ? base + 2 * j : n + base + 2 * (j - q / 2)) + Odd;
+    }
+};
+
+// The two halves of v, swapped. GCC 14 lowers this swizzle in 64-bit words at x86-64-v3 to
+// vpermpd or vpermq. The shuffle in 32-bit words of v with itself gives vperm2f128.
+template<typename V>
+[[nodiscard]] ADM_ALWAYS_INLINE V half_swap(V v) {
+    using A = typename V::arch_type;
+    using T = typename V::value_type;
+    if constexpr (kLaneSelect256 && sizeof(V) == 32) {
+        const auto f = xsimd::bitwise_cast<float>(v);
+        return xsimd::bitwise_cast<T>(
+            xsimd::shuffle(f, f, xsimd::make_batch_constant<std::uint32_t, half_rotate, A>()));
+    } else {
+        struct rot {
+            static constexpr std::size_t get(std::size_t i, std::size_t n) { return (i + n / 2) % n; }
+        };
+        return xsimd::swizzle(v, xsimd::make_batch_constant<xsimd::as_unsigned_integer_t<T>, rot, A>());
+    }
+}
+
+// The even words (re) and the odd words (im) of the 2 W words of lo, then hi. In one step each
+// output of a 256-bit register crosses the 128-bit lanes (vunpck, then vpermpd). The two-step
+// form selects the lanes first, then unpacks in each lane: 4 single-uop shuffles.
+template<typename Batch>
+ADM_ALWAYS_INLINE void aos_split(const Batch& lo, const Batch& hi, Batch& re, Batch& im) {
+    using arch = typename Batch::arch_type;
+    using T = typename Batch::value_type;
+    using index = xsimd::as_unsigned_integer_t<T>;
+    if constexpr (kLaneSelect256 && sizeof(Batch) == 32) {
+        // The shuffles run in floating words. On integer words the pinned xsimd takes
+        // lane_unpack<0> (0, 4, 2, 6) for a zip_lo: its common is_zip_lo matches that pattern.
+        static_assert(sizeof(T) == 4 || sizeof(T) == 8);
+        using F = std::conditional_t<sizeof(T) == 8, double, float>;
+        using FB = xsimd::batch<F, arch>;
+        using FI = xsimd::as_unsigned_integer_t<F>;
+        const FB l = xsimd::bitwise_cast<F>(lo), h = xsimd::bitwise_cast<F>(hi);
+        const FB a = xsimd::shuffle(l, h, xsimd::make_batch_constant<FI, half_pick<0>, arch>());
+        const FB b = xsimd::shuffle(l, h, xsimd::make_batch_constant<FI, half_pick<1>, arch>());
+        re = xsimd::bitwise_cast<T>(
+            xsimd::shuffle(a, b, xsimd::make_batch_constant<FI, lane_unpack<0>, arch>()));
+        im = xsimd::bitwise_cast<T>(
+            xsimd::shuffle(a, b, xsimd::make_batch_constant<FI, lane_unpack<1>, arch>()));
+    } else {
+        re = xsimd::shuffle(lo, hi, xsimd::make_batch_constant<index, aos_even_lane, arch>());
+        im = xsimd::shuffle(lo, hi, xsimd::make_batch_constant<index, aos_odd_lane, arch>());
+    }
+}
+
 template<bool Forward, typename V>
 [[nodiscard]] ADM_ALWAYS_INLINE auto plane_refs(V& re, V& im) {
     if constexpr (Forward) return std::tie(re, im);
@@ -52,13 +125,10 @@ template<bool Forward, typename V>
 
 template<typename T, typename Batch = xsimd::batch<T>>
 ADM_ALWAYS_INLINE void aos_deinterleave(const T* ADM_RESTRICT src, Batch& re, Batch& im) {
-    using arch = typename Batch::arch_type;
-    using index = xsimd::as_unsigned_integer_t<T>;
     constexpr std::size_t W = Batch::size;
     const Batch lo = Batch::load_unaligned(src);
     const Batch hi = Batch::load_unaligned(src + W);
-    re = xsimd::shuffle(lo, hi, xsimd::make_batch_constant<index, aos_even_lane, arch>());
-    im = xsimd::shuffle(lo, hi, xsimd::make_batch_constant<index, aos_odd_lane, arch>());
+    aos_split(lo, hi, re, im);
 }
 
 template<typename T, std::size_t N>
@@ -305,14 +375,11 @@ template<bool HiHalf, typename T, typename Mask>
 ADM_ALWAYS_INLINE void aos_deinterleave_masked(const T* ADM_RESTRICT src, xsimd::batch<T>& re,
                                                xsimd::batch<T>& im, const Mask m) {
     using batch = xsimd::batch<T>;
-    using arch = typename batch::arch_type;
-    using index = xsimd::as_unsigned_integer_t<T>;
     constexpr std::size_t W = batch::size;
     const batch lo = batch::load(src, m.lo, xsimd::unaligned_mode{});
     batch hi(T(0));
     if constexpr (HiHalf) hi = batch::load(src + W, m.hi, xsimd::unaligned_mode{});
-    re = xsimd::shuffle(lo, hi, xsimd::make_batch_constant<index, aos_even_lane, arch>());
-    im = xsimd::shuffle(lo, hi, xsimd::make_batch_constant<index, aos_odd_lane, arch>());
+    aos_split(lo, hi, re, im);
 }
 
 template<bool HiHalf, typename T, typename Mask>

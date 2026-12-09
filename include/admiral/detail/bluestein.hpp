@@ -84,13 +84,12 @@ public:
         // stays below 2N, so the sum is under 4N and one conditional subtract wraps it.
         const std::size_t two_n = 2 * m.size;
         std::size_t e = 0;
-        portable_trig::turns_memo memo;
-        for (std::size_t n = 0; n < m.size; ++n) {
-            const auto [s, c] = portable_trig::sincos_turns(e, two_n, m.is_forward, &memo);
-            m.chirp[n] = std::complex<T>(static_cast<T>(c), static_cast<T>(s));
+        turns_fill(two_n, m.is_forward, m.size, [&](std::size_t n) {
+            const std::size_t en = e;
             e += 2 * n + 1;
             if (e >= two_n) e -= two_n;
-        }
+            return en;
+        }, m.chirp.data());
 
         std::vector<std::complex<T>> kernel(std::max<std::size_t>(m.padded_size, 1));
         kernel[0] = std::conj(m.chirp[0]);

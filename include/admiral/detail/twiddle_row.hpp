@@ -312,6 +312,30 @@ void geom_rows_batched(portable_trig::turns_memo* memo, std::size_t l1, std::siz
     return true;
 }
 
+// out[j] = the sincos_turns value of idx(j)/den turns, for j < n, called in order of j.
+// One row_view runs the table decisions once; per entry, sincos_turns calls get_two.
+template<typename T, typename Idx>
+void turns_fill(std::size_t den, bool forward, std::size_t n, Idx idx, std::complex<T>* out) {
+    const auto fill = [&](auto fwd) {
+        constexpr bool Forward = decltype(fwd)::value;
+        portable_trig::turns_memo memo;
+        if (geom_batched_ok(den, &memo)) {
+            const auto v = memo.row_view(1, den);
+            for (std::size_t j = 0; j < n; ++j) {
+                const auto [c, s] = geom_table_entry<Forward>(&memo, v, idx(j));
+                out[j] = std::complex<T>(static_cast<T>(c), static_cast<T>(s));
+            }
+            return;
+        }
+        for (std::size_t j = 0; j < n; ++j) {
+            const auto [s, c] = portable_trig::sincos_turns<Forward>(idx(j), den, &memo);
+            out[j] = std::complex<T>(static_cast<T>(c), static_cast<T>(s));
+        }
+    };
+    if (forward) fill(std::true_type{});
+    else fill(std::false_type{});
+}
+
 template<typename T, bool Forward>
 void geom_twiddle_row(std::size_t step, std::size_t den, std::size_t n,
                       T* ADM_RESTRICT re, T* ADM_RESTRICT im,

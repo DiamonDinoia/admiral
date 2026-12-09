@@ -157,12 +157,7 @@ public:
         }
 
         std::vector<std::complex<T>> bp(m.L);
-        portable_trig::turns_memo memo;
-        for (std::size_t j = 0; j < m.L; ++j) {
-            const std::size_t ee = m.ginvpow[j];
-            const auto [sn, cs] = portable_trig::sincos_turns(ee, p, is_forward, &memo);
-            bp[j] = std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
-        }
+        turns_fill(p, is_forward, m.L, [&](std::size_t j) { return m.ginvpow[j]; }, bp.data());
         run_inner<true>(bp.data());
         m.bhat = std::move(bp);
     }

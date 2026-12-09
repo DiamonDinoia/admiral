@@ -1,8 +1,8 @@
 #pragma once
 
 // Rader's algorithm for prime N in the dd (double-double) engine.
-// Replaces Bluestein when N-1 is a power of two: the two length N-1 transforms then run the
-// four-step with no mixed-radix waste, and N-1 stays below Bluestein's pad.
+// Replaces Bluestein when dd_rader_fits(N): the callbacks below then get aligned blocks of
+// kDdW consecutive indices. Other splits give them partial blocks, and the result is wrong.
 // The route runs on one dd grid: the load and the scatter are the only long double boundaries.
 
 #include <algorithm>

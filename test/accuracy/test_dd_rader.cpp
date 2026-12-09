@@ -51,7 +51,9 @@ std::vector<lc_t> make_input(std::size_t N) {
 
 }  // namespace
 
-const std::size_t primes[] = {97, 193, 257};
+// Rader routes 193, 257, 449 and 577 at kDdW 4 and 8, and 97 at kDdW 4. 61, 97 and 101 have a
+// 7-smooth N - 1 whose split is not blocked: Rader there gives a wrong result (dd_rader_fits).
+const std::size_t primes[] = {61, 97, 101, 193, 257, 449, 577};
 
 // Both cases compare against an exact long-double reference. Tagged [longdouble] so the
 // valgrind legs drop them: valgrind runs x87 long double at 53 bits, so the reference then

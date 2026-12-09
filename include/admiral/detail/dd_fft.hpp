@@ -1190,10 +1190,17 @@ inline constexpr std::size_t kX87MaxLen = 17;
 // Selects the dd engine at every length.
 struct dd_engine_tag {};
 
-// Rader is chosen when n-1 is a power of two: the two length-(n-1) transforms then run the
-// four-step with no mixed-radix waste, and n-1 is always below Bluestein's pad.
-[[nodiscard]] inline bool is_pow2(std::size_t v) {
-    return (v & (v - 1)) == 0;
+// Rader runs a prime n when the direct four-step of n - 1 is blocked. Its engine then gives the
+// callbacks of dd_rader aligned blocks of kDdW consecutive indices, which the kernel table and
+// the staging buffer need. A 7-smooth n - 1 makes route run split(n - 1, false), the split read
+// here. The route is Bluestein's at length n - 1 < pad / 2: two blocked runs and one table
+// product per element.
+template<typename T>
+[[nodiscard]] bool dd_rader_fits(std::size_t n) {
+    const std::size_t m = n - 1;
+    if (!dd_seven_smooth(m)) return false;
+    const std::size_t n1 = dd_four_step<T>::split(m, false).n1;
+    return n1 % kDdW == 0 && m / n1 % kDdW == 0;
 }
 
 template<typename T>
@@ -1431,7 +1438,7 @@ private:
     }
 
     void build_dd(bool price_build, const dd_roots* parent = nullptr, std::size_t mul = 1) {
-        if (parent == nullptr && ct_is_prime(n_) && is_pow2(n_ - 1)) {
+        if (parent == nullptr && ct_is_prime(n_) && dd_rader_fits<T>(n_)) {
             rader_ = std::make_unique<dd_rader<T>>(n_);
             return;
         }

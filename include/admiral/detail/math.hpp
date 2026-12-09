@@ -10,6 +10,7 @@
 #include <utility>
 
 #include <admiral/detail/codelet_max.hpp>
+#include "build_id.hpp"
 #include "cxx_compat.hpp"
 
 namespace admiral {
@@ -149,15 +150,29 @@ template<typename T>
            (double(kFourStepLeafMax) * 6.0);
 }
 
+// Vector bytes of the ISA that measured the codelet catalog (SPR, AVX-512).
+inline constexpr std::size_t kCatalogVectorBytes = 64;
+
 template<typename T>
-// Cycles for one transform of length n: the measured leaf below the catalog top, else
-// n log2(n) at the octave rate. This is the W the auto-thread law minimises.
+// The catalog cycles over the cycles of this tier: a tier of half the vector width runs the same
+// flops in twice the cycles. long double runs no xsimd batch and keeps the catalog as is.
+[[nodiscard]] constexpr double tier_width_scale() {
+    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>)
+        return double(kCatalogVectorBytes) / double(build_width<T> * sizeof(T));
+    else
+        return 1.0;
+}
+
+template<typename T>
+// Cycles for one transform of length n on this tier: the measured leaf below the catalog top,
+// else n log2(n) at the octave rate, times tier_width_scale. This is the W the auto-thread law
+// minimises.
 [[nodiscard]] inline double line_work_cyc(std::size_t n) {
     if (n <= 1) return 0.0;
     if (n <= kFourStepLeafMax) {
-        if (const double c = catalog_leaf_cyc<T>(n); c > 0.0) return c;
+        if (const double c = catalog_leaf_cyc<T>(n); c > 0.0) return c * tier_width_scale<T>();
     }
-    return double(n) * std::log2(double(n)) * stream_octave_cyc<T>();
+    return double(n) * std::log2(double(n)) * stream_octave_cyc<T>() * tier_width_scale<T>();
 }
 
 static_assert([] {

@@ -80,6 +80,21 @@ TEST_CASE("cost model: the header's <T> wrapper binds this build's width") {
     }
 }
 
+TEST_CASE("cost model: line_work_cyc scales the AVX-512 catalog by this build's width") {
+    using admiral::detail::line_work_cyc;
+    const double f = 64.0 / double(admiral::detail::build_width<float> * sizeof(float));
+    const double d = 64.0 / double(admiral::detail::build_width<double> * sizeof(double));
+    REQUIRE(admiral::detail::tier_width_scale<float>() == f);
+    REQUIRE(admiral::detail::tier_width_scale<double>() == d);
+    REQUIRE(admiral::detail::tier_width_scale<long double>() == 1.0);
+    for (const std::size_t n : {std::size_t{16}, std::size_t{64}}) {
+        REQUIRE(line_work_cyc<float>(n) == admiral::detail::catalog_leaf_cyc<float>(n) * f);
+        REQUIRE(line_work_cyc<double>(n) == admiral::detail::catalog_leaf_cyc<double>(n) * d);
+    }
+    REQUIRE(line_work_cyc<double>(256) ==
+            256.0 * 8.0 * admiral::detail::stream_octave_cyc<double>() * d);
+}
+
 TEST_CASE("cost model: balanced_split is the largest divisor <= sqrt(n)") {
     for (std::size_t n = 2; n <= 1200; ++n) {
         const auto [n1, n2] = admiral::detail::balanced_split(n);

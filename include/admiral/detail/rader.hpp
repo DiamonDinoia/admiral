@@ -44,7 +44,7 @@ enum class rader_inner_kind { codelet, iterative_dif, four_step };
 
 // Fitted, no counted form holds: cycles per W-lane vector per octave of a dif FFT. The median of
 // the Bluestein pads, f32 and f64, AVX-512 and AVX2 builds. It under-prices the dif Rader inner at
-// AVX-512. line_work_cyc has no 1/W term, so it misprices the pads by ISA and loses one-shot picks.
+// AVX-512. line_work_cyc reads its octave rate off the length-64 codelet, not the dif route.
 inline constexpr double kDifCycPerVectorOctave = 3.65;
 
 // Cycles for one FFT of length n: the catalog codelet, else the dif (or six-step) n log2 n law.

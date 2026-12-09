@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <exception>
 #include <fstream>
+#include <istream>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -88,11 +89,39 @@ inline constexpr std::size_t kAutoSerialElems = std::size_t{1} << 15;
     return auto_n;
 }
 
-// (socket, core) names one physical core; SMT siblings share it.
+// Calls f(id) for each id of a sysfs list ("0-2,5" visits 0, 1, 2 and 5). False when the list
+// does not read.
+template<typename F>
+bool cpulist_visit(std::istream& in, F&& f) {
+    long long a = 0, b = 0;
+    char sep = 0;
+    bool any = false;
+    while (in >> a) {
+        b = a;
+        if (in.peek() == '-' && !(in >> sep >> b)) return false;
+        if (a < 0 || b < a) return false;
+        for (long long i = a; i <= b; ++i) f(i);
+        any = true;
+        if (in.peek() != ',') break;
+        in >> sep;
+    }
+    return any;
+}
+
+// The cpus of a sysfs cpu list ("0-47,96-143" holds 96). 0 when the list does not read.
+[[nodiscard]] inline std::size_t cpulist_count(std::istream& in) {
+    std::size_t n = 0;
+    return cpulist_visit(in, [&](long long) { ++n; }) ? n : 0;
+}
+
+// (socket, core) names one physical core; SMT siblings share it. l3 is the id of the L3 of the
+// cpu and node its NUMA node, -1 when sysfs does not report it.
 struct pool_topo_row {
     std::size_t cpu;
     long long socket;
     long long core;
+    long long l3 = -1;
+    long long node = -1;
 };
 
 // One row per allowed cpu, core_id missing => that cpu drops out (untrustworthy row, never
@@ -112,9 +141,20 @@ struct pool_topo_row {
                 if (!(std::ifstream(dir + "core_id") >> core)) continue;
                 long long pkg = 0;
                 std::ifstream(dir + "physical_package_id") >> pkg;
-                out.push_back({cpu, pkg, core});
+                long long l3 = -1;
+                std::ifstream("/sys/devices/system/cpu/cpu" + std::to_string(cpu) +
+                              "/cache/index3/id") >> l3;
+                out.push_back({cpu, pkg, core, l3});
             }
         }
+        std::ifstream online("/sys/devices/system/node/online");
+        (void)cpulist_visit(online, [&](long long k) {
+            std::ifstream f("/sys/devices/system/node/node" + std::to_string(k) + "/cpulist");
+            (void)cpulist_visit(f, [&](long long cpu) {
+                for (pool_topo_row& r : out)
+                    if (static_cast<long long>(r.cpu) == cpu) r.node = k;
+            });
+        });
 #endif
         return out;
     }();
@@ -138,6 +178,15 @@ struct pool_topo_row {
 #else
     return allowed_physical_cores();
 #endif
+}
+
+// Physical cores per socket of the host: the package of cpu 0 over its SMT siblings, whatever
+// the affinity mask. A mask keeps the host, and so its row of the wake table.
+[[nodiscard]] inline std::size_t host_cores_per_socket() {
+    const std::string t = "/sys/devices/system/cpu/cpu0/topology/";
+    std::ifstream pkg_f(t + "package_cpus_list"), smt_f(t + "thread_siblings_list");
+    const std::size_t pkg = cpulist_count(pkg_f), smt = cpulist_count(smt_f);
+    return pkg != 0 && smt != 0 ? pkg / smt : cores_per_socket();
 }
 
 // One pin per physical core: the lowest cpu of each (socket, core) pair (siblings collapse),
@@ -167,6 +216,83 @@ struct pool_topo_row {
     static const std::vector<std::size_t> pins = pool_pin_list(topology_rows());
     return pins;
 }
+
+// The allowed rows that share the `key` of cpu `me` (its L3 or its NUMA node): cores counts their
+// physical cores, cpus holds `me` and the first row cpu of each other core. cores is 0 when the
+// key of `me` is unknown, when the domain holds every allowed cpu (nothing to confine), or when it
+// spans two sockets (a node of the whole machine): core_id names a core only within its socket.
+struct cpu_domain {
+#if defined(__linux__)
+    cpu_set_t cpus;
+#endif
+    std::size_t cores = 0;
+};
+
+[[nodiscard]] inline cpu_domain domain_of([[maybe_unused]] span<const pool_topo_row> rows,
+                                          [[maybe_unused]] long long me,
+                                          [[maybe_unused]] long long pool_topo_row::*key) {
+    cpu_domain d;
+#if defined(__linux__)
+    CPU_ZERO(&d.cpus);
+    long long id = -1, my_core = -1, my_socket = -1;
+    for (const pool_topo_row& r : rows)
+        if (static_cast<long long>(r.cpu) == me)
+            id = r.*key, my_core = r.core, my_socket = r.socket;
+    if (id < 0) return d;
+    cpu_set_t cores;
+    CPU_ZERO(&cores);
+    std::size_t in = 0;
+    for (const pool_topo_row& r : rows) {
+        if (r.*key != id) continue;
+        if (r.socket != my_socket) return cpu_domain{};
+        ++in;
+        if (r.core < 0 || r.core >= CPU_SETSIZE ||
+            CPU_ISSET(static_cast<std::size_t>(r.core), &cores))
+            continue;
+        CPU_SET(static_cast<std::size_t>(r.core), &cores);
+        const std::size_t cpu = r.core == my_core ? static_cast<std::size_t>(me) : r.cpu;
+        if (cpu < CPU_SETSIZE) CPU_SET(cpu, &d.cpus);
+    }
+    if (in < rows.size()) d.cores = static_cast<std::size_t>(CPU_COUNT(&cores));
+#endif
+    return d;
+}
+
+[[nodiscard]] inline cpu_domain caller_domain(long long pool_topo_row::*key) {
+#if defined(__linux__)
+    return domain_of(topology_rows(), sched_getcpu(), key);
+#else
+    return {};
+#endif
+}
+
+// A new thread copies the mask of its creator, and the kernel searches that whole mask for an
+// idle cpu at each start. A pool of 2 to 4 threads costs 31 to 50 microsec per worker under 96
+// and 128 cpus, 16 to 25 under one L3 (EPYC 9474F, 7742). So the caller takes the mask of `dom`
+// while it starts the workers, then takes its own mask back. `dom` holds the cpu of the caller:
+// the caller does not move. Fail-soft: a rejected mask starts the workers under the caller mask.
+class spawn_mask {
+public:
+    explicit spawn_mask([[maybe_unused]] const cpu_domain& dom) noexcept {
+#if defined(__linux__)
+        set_ = dom.cores != 0 && sched_getaffinity(0, sizeof saved_, &saved_) == 0 &&
+               sched_setaffinity(0, sizeof dom.cpus, &dom.cpus) == 0;
+#endif
+    }
+    ~spawn_mask() {
+#if defined(__linux__)
+        if (set_) (void)sched_setaffinity(0, sizeof saved_, &saved_);
+#endif
+    }
+    spawn_mask(const spawn_mask&) = delete;
+    spawn_mask& operator=(const spawn_mask&) = delete;
+
+private:
+#if defined(__linux__)
+    cpu_set_t saved_;
+    bool set_ = false;
+#endif
+};
 
 // Fail-soft: a short mask or a rejected sched_setaffinity leaves the worker unpinned, with one
 // stderr note per process.
@@ -252,8 +378,10 @@ struct wake_family_row {
             {706915.08, 626240.16, 639765.27, 742786.47, 800771.67, 719099.1},
         }},
     };
+    // A row holds the wake times of one host: P threads, C0 cores per socket. An affinity mask
+    // keeps the host and its wake times: C0 of the host and P of the row or less take the row.
     for (const wake_family_row& r : rows)
-        if (r.P == P && r.C0 == C0) return r;
+        if (r.C0 == C0 && P <= r.P) return r;
     return rows[1];
 }
 
@@ -276,10 +404,23 @@ struct wake_family_row {
     return std::max(row[5], 0.0);
 }
 
+// Bytes of less than the L3 sit in the L3 of the caller that wrote them: the second pass of an
+// n-D transform runs in place on the output of the first. More bytes sit in the memory of the
+// NUMA node of the caller, which touched them first. A worker outside that L3, or that node, gets
+// them through the fabric, so a per-call pool takes at most the cores of that domain, where
+// thread_pool starts its workers.
+[[nodiscard]] inline std::size_t per_call_pool_cap(std::size_t bytes, std::size_t P) {
+    const std::size_t c =
+        caller_domain(bytes < cpu_cache().l3 ? &pool_topo_row::l3 : &pool_topo_row::node).cores;
+    return c != 0 ? std::min(P, c) : P;
+}
+
 // priced_bytes: 0 for a reused pool, else the bytes of a transform under effort::fast. Its pool
-// threads only when per_call_pool_pays, and starts its nt - 1 workers one after another, each on
-// an idle core: each start costs one cold wake of one worker, the nt = 2 row of the wake table
-// at its longest gap.
+// threads only when per_call_pool_pays, takes at most per_call_pool_cap workers, and starts its
+// nt - 1 workers one after another, each on an idle core: each start costs one cold wake of one
+// worker, the nt = 2 row of the wake table at its longest gap. Its first dispatch follows the
+// plan build on new workers (stacks not yet faulted in, no data in their L2), so it costs the
+// cold dispatch of nt workers, row nt at the longest gap, in place of a warm one.
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t n, std::size_t total,
                                                   std::size_t dispatch_k, double work_cyc,
                                                   unsigned cls, std::size_t priced_bytes) {
@@ -288,17 +429,18 @@ struct wake_family_row {
     if (priced_bytes != 0 && !per_call_pool_pays(priced_bytes)) return 1;
     static const std::size_t P = resolve_nthreads(0);
     static const std::size_t C0 = cores_per_socket();
-    static const wake_family_row& fam = wake_family_for(P, C0);
+    static const wake_family_row& fam = wake_family_for(P, host_cores_per_socket());
+    const std::size_t Pmax = priced_bytes != 0 ? per_call_pool_cap(priced_bytes, P) : P;
     // dhat_cyc clamps the infinite gap to the longest gap of the table.
-    const double spawn_cyc =
-        priced_bytes != 0 ? dhat_cyc(fam, 2, std::numeric_limits<double>::infinity()) : 0.0;
+    constexpr double cold_gap = std::numeric_limits<double>::infinity();
+    const double spawn_cyc = priced_bytes != 0 ? dhat_cyc(fam, 2, cold_gap) : 0.0;
     const std::size_t cls_i = std::min(cls, 2u);
     const bool deep = static_cast<double>(total) * 16.0 >
                       static_cast<double>(fam.gateMB[cls_i]) * 1e6;
     const std::size_t knee = fam.knee[cls_i][deep];
     std::size_t best = 1;
     double best_t = work_cyc;
-    for (std::size_t nt = 2; nt <= P; nt <<= 1) {
+    for (std::size_t nt = 2; nt <= Pmax; nt <<= 1) {
         const double work = work_cyc / static_cast<double>(std::min(nt, knee));
         const double gh = work / static_cast<double>(dispatch_k);
         const bool pocket = gh < kPocketOnsetCyc && nt >= C0 / 2;
@@ -310,7 +452,8 @@ struct wake_family_row {
             if (pocket) gap = std::max(gap, kPocketTierCyc);
             dh = dhat_cyc(fam, nt, gap);
         }
-        if (const double t = work + static_cast<double>(dispatch_k) * dh +
+        const double first_cyc = priced_bytes != 0 ? dhat_cyc(fam, nt, cold_gap) : dh;
+        if (const double t = work + static_cast<double>(dispatch_k - 1) * dh + first_cyc +
                              static_cast<double>(nt - 1) * spawn_cyc;
             t < best_t) {
             best_t = t;
@@ -324,10 +467,19 @@ inline constexpr std::uint32_t kSpinIters = 2048;
 
 class thread_pool {
 public:
-    // `pin` (options::pin_threads) pins each spawned worker to one physical core; the calling
-    // thread (chunk nt-1) is never moved.
+    // `pin` (options::pin_threads) pins each spawned worker to one physical core. Else a pool
+    // that fits in the cores of the L3 of the caller keeps its workers in that L3, where the data
+    // of the caller is, and else one that fits in the NUMA node of the caller keeps them in that
+    // node, where its memory is. The calling thread (chunk nt-1) keeps its cpu and its mask.
     explicit thread_pool(std::size_t nthreads, bool pin = false)
         : nthreads_(std::max(nthreads, std::size_t{1})) {
+        cpu_domain dom{};
+        if (!pin && nthreads_ >= 2) {
+            dom = caller_domain(&pool_topo_row::l3);
+            if (nthreads_ > dom.cores) dom = caller_domain(&pool_topo_row::node);
+        }
+        if (nthreads_ > dom.cores) dom.cores = 0;
+        const spawn_mask narrow(dom);
         try {
             for (std::size_t tid = 0; tid + 1 < nthreads_; ++tid)
                 workers_.emplace_back([this, tid, pin] {
@@ -437,6 +589,9 @@ private:
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t) noexcept { return 1; }
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t, std::size_t, std::size_t, double,
                                                   unsigned, std::size_t) noexcept { return 1; }
+[[nodiscard]] inline std::size_t per_call_pool_cap(std::size_t, std::size_t P) noexcept {
+    return P;
+}
 
 class thread_pool {
 public:

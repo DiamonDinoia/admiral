@@ -149,6 +149,7 @@ private:
               const dif_factor_plan* dif_override, measured_choice choice)
         : plan_impl(size, is_forward, routed_plan{choice, nthreads, dif_override}, false) {}
 
+public:
     static double large_work_cyc(std::size_t size) {
         const large_split sp = choose_large_split(size);
         const double cyc =
@@ -158,6 +159,7 @@ private:
         return cyc;
     }
 
+private:
     static routed_plan route_plan(std::size_t size, bool is_forward, std::size_t nthreads,
                                   const dif_factor_plan* dif_override, admiral::effort eff) {
 #ifdef ADM_PIN_PLAN_ESTIMATE
@@ -193,9 +195,10 @@ private:
         }
         // Unpriced width even under price_build: large_route_admits keeps a per-call pool off
         // L2-resident sizes. Above them, the cold streaming of a per-call plan, which the in-cache
-        // work model omits, falls with nt faster than the pool start grows.
-        const std::size_t nt =
-            resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0);
+        // work model omits, falls with nt faster than the pool start grows. The cap holds, on
+        // the two live buffers of each stage: in and ws, then ws and out.
+        std::size_t nt = resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0);
+        if (price_build) nt = per_call_pool_cap(2 * size * sizeof(std::complex<T>), nt);
         measured_choice ch = elect(nt);
         if (ch.route != route_kind::four_step_large)
             return {ch, 1, dif_override};

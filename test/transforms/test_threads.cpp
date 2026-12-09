@@ -16,8 +16,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if ADM_THREADS
@@ -261,7 +263,30 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     const std::size_t C0 = admiral::detail::cores_per_socket();
     REQUIRE(P >= 1);
     REQUIRE(C0 >= 1);
-    const wake_family_row& fam = wake_family_for(P, C0);
+    // The row names the host: its C0 counts every cpu of the package, not the allowed ones. Run
+    // on a mask of part of a socket of a host with a row, the law check below fails if the law
+    // takes the row of the masked C0.
+    const std::size_t host_C0 = admiral::detail::host_cores_per_socket();
+    INFO("C0 " << C0 << ", host C0 " << host_C0);
+    REQUIRE(host_C0 >= C0);
+    const wake_family_row& fam = wake_family_for(P, host_C0);
+    for (const auto& [list, n] : {std::pair<const char*, std::size_t>{"0-47,96-143\n", 96},
+                                  {"0\n", 1}, {"0,2,4-6", 5}, {"", 0}, {"7-3", 0}}) {
+        std::istringstream in(list);
+        INFO("cpu list '" << list << "'");
+        REQUIRE(admiral::detail::cpulist_count(in) == n);
+    }
+    // A mask of a host keeps its row (P of the row or less, same C0). Another host, or more
+    // threads than the row holds, takes the 128-thread row.
+    for (const std::size_t c0 : {std::size_t{32}, std::size_t{48}, std::size_t{64}}) {
+        const wake_family_row& host = wake_family_for(1, c0);
+        INFO("C0=" << c0);
+        REQUIRE(host.C0 == c0);
+        REQUIRE(&wake_family_for(8, c0) == &host);
+        REQUIRE(&wake_family_for(host.P, c0) == &host);
+        REQUIRE(wake_family_for(host.P + 1, c0).P == 128);
+    }
+    REQUIRE(wake_family_for(32, 16).P == 128);
 
     REQUIRE(resolve_nthreads(0, kAutoSerialElems - 1, 3, 1e9, 1, 0) == 1);
     REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 0, 1e9, 1, 0) == 1);
@@ -282,28 +307,41 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
                                              sat_elems(std::size_t{1} << lg, 16)) <= nt);
                 }
 
+    using admiral::detail::caller_domain;
+    using admiral::detail::pool_topo_row;
+    const std::size_t node_cores = caller_domain(&pool_topo_row::node).cores;
     for (const unsigned cls : {0u, 1u, 2u}) {
         const std::size_t knee = fam.knee[cls][1];
-        const std::size_t want = knee <= P ? knee : std::size_t{1}
-                                   << (admiral::detail::bit_width(P) - 1);
-        REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 1, 1e12, cls, 0) == want);
-        REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 1, 1e12, cls, std::size_t{1} << 34) ==
-                want);
+        for (const std::size_t pb : {std::size_t{0}, std::size_t{1} << 34}) {
+            // 2^34 bytes exceed the L3: the pool takes at most the cores of the NUMA node.
+            const std::size_t cap = pb != 0 && node_cores != 0 ? std::min(P, node_cores) : P;
+            const std::size_t want =
+                knee <= cap ? knee : std::size_t{1} << (admiral::detail::bit_width(cap) - 1);
+            INFO("priced_bytes=" << pb << " cap " << cap);
+            REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 1, 1e12, cls, pb) == want);
+        }
     }
 
     // priced_bytes: a per-call pool of half the L2 or less stays serial. Above it, each of the
     // nt - 1 workers costs one cold single-worker wake, the nt = 2 row at the longest gap of
-    // the table (27e6 cycles).
+    // the table (27e6 cycles), and the first of the K dispatches is cold: row nt at that gap.
+    // Less than the L3: at most the cores of the L3 of the caller, else of its NUMA node.
     const std::size_t half_l2 = admiral::detail::cpu_cache().l2 / 2;
+    const std::size_t l3 = admiral::detail::cpu_cache().l3;
+    const std::size_t l3_cores = caller_domain(&pool_topo_row::l3).cores;
+    INFO("L3 domain cores " << l3_cores << ", NUMA node cores " << node_cores << ", P " << P);
     const auto law_eval = [&](std::size_t total, std::size_t K, double w_ns, unsigned cls,
                               std::size_t priced_bytes) {
         if (priced_bytes != 0 && priced_bytes <= half_l2) return std::size_t{1};
+        const std::size_t dom_cores = priced_bytes < l3 ? l3_cores : node_cores;
+        const std::size_t Pmax =
+            priced_bytes != 0 && dom_cores != 0 ? std::min(P, dom_cores) : P;
         const bool deep = double(total) * 16.0 > double(fam.gateMB[cls]) * 1e6;
         const std::size_t knee = fam.knee[cls][deep];
         const double spawn = priced_bytes != 0 ? dhat_cyc(fam, 2, 27e6) : 0.0;
         std::size_t best = 1;
         double best_t = w_ns;
-        for (std::size_t nt = 2; nt <= P; nt <<= 1) {
+        for (std::size_t nt = 2; nt <= Pmax; nt <<= 1) {
             const double work = w_ns / double(std::min(nt, knee));
             const double gh = work / double(K);
             const bool pocket = gh < kPocketOnsetCyc && nt >= C0 / 2;
@@ -315,14 +353,17 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
                 if (pocket) gap = std::max(gap, kPocketTierCyc);
                 dh = dhat_cyc(fam, nt, gap);
             }
-            if (const double t = work + double(K) * dh + double(nt - 1) * spawn; t < best_t) {
+            const double first = priced_bytes != 0 ? dhat_cyc(fam, nt, 27e6) : dh;
+            if (const double t = work + double(K - 1) * dh + first + double(nt - 1) * spawn;
+                t < best_t) {
                 best_t = t;
                 best = nt;
             }
         }
         return best;
     };
-    for (const std::size_t pb : {std::size_t{0}, half_l2, half_l2 + 1, std::size_t{1} << 28})
+    for (const std::size_t pb : {std::size_t{0}, half_l2, half_l2 + 1, l3 - 1, l3,
+                                 std::size_t{1} << 28})
         for (const auto& c : {std::size_t{5}, std::size_t{1}, std::size_t{2}})
             for (const unsigned cls : {0u, 1u, 2u})
                 for (const double w : {1e5, 9e6, 3e9, 1e12}) {
@@ -340,6 +381,20 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
         INFO("least threaded work " << w << " cycles, cold wake " << dhat_cyc(fam, 2, 27e6));
         REQUIRE(w < 1e12);
         REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, 1, w, 1, std::size_t{1} << 28) == 1);
+        // At the least work a priced pool threads (K = 1), the work the nt threads save is more
+        // than the cold first dispatch (row nt at the longest gap) plus nt - 1 cold wakes.
+        double wp = w;
+        std::size_t ntp = 1;
+        while (wp < 1e12 && (ntp = resolve_nthreads(0, std::size_t{1} << 24, 1, wp, 1,
+                                                    std::size_t{1} << 28)) == 1)
+            wp *= 1.01;
+        REQUIRE(wp < 1e12);
+        const bool deep = double(std::size_t{1} << 24) * 16.0 > double(fam.gateMB[1]) * 1e6;
+        const double saved = wp - wp / double(std::min(ntp, fam.knee[1][deep]));
+        const double cold = dhat_cyc(fam, ntp, 27e6) + double(ntp - 1) * dhat_cyc(fam, 2, 27e6);
+        INFO("least priced work " << wp << " cycles, nt " << ntp << ", saved " << saved
+                                  << ", cold " << cold);
+        REQUIRE(saved > cold);
         // Half the L2 or less stays serial at any work; one byte more threads it.
         REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, 1, 1e12, 1, half_l2) == 1);
         REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, 1, 1e12, 1, half_l2 + 1) > 1);
@@ -380,6 +435,55 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     }
 }
 
+#if defined(__linux__)
+TEST_CASE("auto large-route width under effort::fast: the law, capped on two buffers",
+          "[threads][large]") {
+    // Each stage of the large route reads one buffer and writes another, so the cap takes the
+    // L3 domain of the caller only when two buffers fit in the L3, else its NUMA node. N holds
+    // one buffer in the L3 and two out of it: there a one-buffer cap takes the L3 domain.
+    using admiral::detail::caller_domain;
+    using admiral::detail::pool_topo_row;
+    using PI = admiral::detail::plan_impl<double>;
+    const std::size_t l3 = admiral::detail::cpu_cache().l3;
+    REQUIRE(l3 >= 64);
+    std::size_t N = 1;
+    while (N < l3 / 32) N <<= 1;
+    std::size_t large = 0;
+    for (const std::size_t n : {N / 2, N, 2 * N}) {
+        const std::size_t bytes = n * sizeof(std::complex<double>);
+        const std::size_t law =
+            admiral::detail::resolve_nthreads(0, n, PI::kLargeDispatches, PI::large_work_cyc(n),
+                                              0, 0);
+        const std::size_t dom =
+            caller_domain(2 * bytes < l3 ? &pool_topo_row::l3 : &pool_topo_row::node).cores;
+        const std::size_t one = caller_domain(bytes < l3 ? &pool_topo_row::l3
+                                                         : &pool_topo_row::node).cores;
+        // New tids only: a joined worker of the previous plan can still sit in /proc.
+        const auto before = live_tids();
+        const PI p(n, true, 0, nullptr, admiral::effort::fast);
+        const auto after = live_tids();
+        std::vector<int> fresh;
+        std::set_difference(after.begin(), after.end(), before.begin(), before.end(),
+                            std::back_inserter(fresh));
+        const std::size_t spawned = fresh.size();
+        if (p.route() != PI::route_kind::four_step_large) {
+            REQUIRE(spawned == 0);
+            continue;
+        }
+        ++large;
+        const std::size_t want = dom != 0 ? std::min(law, dom) : law;
+        const std::size_t one_buf = one != 0 ? std::min(law, one) : law;
+        INFO("n " << n << " law " << law << " two-buffer cap " << dom << " one-buffer cap "
+                  << one);
+        REQUIRE(spawned + 1 == want);
+        if (want != one_buf)
+            WARN("n " << n << ": the two-buffer width " << want << " differs from the "
+                      << "one-buffer width " << one_buf << ", so the check separates them");
+    }
+    REQUIRE(large != 0);  // at least one size ran the large route, so the check ran
+}
+#endif  // __linux__
+
 TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
           "[threads][poolpin]") {
     using admiral::detail::pool_topo_row;
@@ -397,6 +501,36 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
     CHECK(map({}).empty());                                         // empty mask
 
 #if defined(__linux__)
+    {
+        // Rows are (cpu, socket, core, l3, node): L3 0 holds cores 0-3, with cpus 16/17 the
+        // siblings of cores 0/1; L3 1 holds cores 4-5; node 0 holds both L3s, node 1 cores 6-7.
+        const R rows{{0, 0, 0, 0, 0}, {1, 0, 1, 0, 0}, {2, 0, 2, 0, 0}, {3, 0, 3, 0, 0},
+                     {4, 0, 4, 1, 0}, {5, 0, 5, 1, 0}, {6, 0, 6, 2, 1}, {7, 0, 7, 2, 1},
+                     {16, 0, 0, 0, 0}, {17, 0, 1, 0, 0}};
+        const auto dom_is = [](const admiral::detail::cpu_domain& d, std::size_t cores,
+                               std::initializer_list<int> cpus) {
+            cpu_set_t want;
+            CPU_ZERO(&want);
+            for (const int c : cpus)
+                CPU_SET(static_cast<std::size_t>(c), &want);
+            return d.cores == cores && CPU_EQUAL(&d.cpus, &want);
+        };
+        using admiral::detail::domain_of;
+        constexpr auto L3 = &pool_topo_row::l3;
+        constexpr auto node = &pool_topo_row::node;
+        CHECK(dom_is(domain_of(rows, 1, L3), 4, {0, 1, 2, 3}));   // one cpu per core
+        CHECK(dom_is(domain_of(rows, 17, L3), 4, {0, 17, 2, 3}));  // the caller keeps its sibling
+        CHECK(dom_is(domain_of(rows, 16, L3), 4, {16, 1, 2, 3}));
+        CHECK(dom_is(domain_of(rows, 5, L3), 2, {4, 5}));
+        CHECK(dom_is(domain_of(rows, 17, node), 6, {0, 17, 2, 3, 4, 5}));
+        CHECK(dom_is(domain_of(rows, 7, node), 2, {6, 7}));
+        CHECK(domain_of(rows, 9, L3).cores == 0);  // caller cpu not in the rows
+        CHECK(domain_of(R{{0, 0, 0, 0}, {1, 0, 1, 0}}, 1, L3).cores == 0);  // one L3 holds all
+        CHECK(domain_of(R{{0, 0, 0, -1}, {1, 0, 1, 0}}, 0, L3).cores == 0);  // unknown L3
+        CHECK(domain_of(R{{0, 0, 0, 0, -1}, {1, 0, 1, 0, 1}}, 0, node).cores == 0);  // unknown
+        // A node over two sockets (core_id 0 on each) confines nothing.
+        CHECK(domain_of(R{{0, 0, 0, 0, 0}, {1, 1, 0, 1, 0}, {2, 1, 1, 1, 1}}, 0, node).cores == 0);
+    }
     using admiral::detail::pool_pin_cpus;
     using admiral::detail::thread_pool;
     cpu_set_t ambient;
@@ -411,8 +545,8 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         // Unreadable topology or no pinnable core in the affinity mask: nothing to pin the
         // one spawned worker below to (pool(2,...) spawns nthreads-1 == 1 worker), so the
         // exact-affinity check cannot run on this host.
-        WARN("pool pinning unavailable here (pool_pin_cpus() reports " << pins.size()
-                                                                       << " cores); skipped the pinned-mask check");
+        WARN("pool pinning unavailable here (pool_pin_cpus() reports "
+             << pins.size() << " cores); skipped the pinned-mask check");
     } else {
         thread_pool pool(2, true);
         pool.parallel_for(2, record);
@@ -424,11 +558,60 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         WARN("pinned-mask check ran: worker 0 landed on pool_pin_cpus()[0], caller mask unmoved");
     }
     {
+        // Unpinned pool: a worker gets the L3 mask of the caller when that L3 holds the pool and
+        // not every allowed cpu, else the ambient mask. The caller gets its mask back.
+        const admiral::detail::cpu_domain dom = admiral::detail::caller_domain(&pool_topo_row::l3);
         thread_pool pool(2, false);
         pool.parallel_for(2, record);
-        // Unpinned pool: workers keep the ambient mask.
-        REQUIRE(CPU_EQUAL_S(sizeof rec[0], &rec[0], &ambient));
+        const bool confined = dom.cores >= 2;
+        REQUIRE(CPU_EQUAL_S(sizeof rec[0], &rec[0], confined ? &dom.cpus : &ambient));
         REQUIRE(CPU_EQUAL_S(sizeof rec[1], &rec[1], &ambient));
+        if (confined) {
+            REQUIRE(CPU_COUNT(&dom.cpus) < CPU_COUNT(&ambient));
+            // Every cpu of the domain reports the L3 id of the caller.
+            const auto l3_of = [](int cpu) {
+                long long id = -1;
+                std::ifstream("/sys/devices/system/cpu/cpu" + std::to_string(cpu) +
+                              "/cache/index3/id") >> id;
+                return id;
+            };
+            const long long mine = l3_of(sched_getcpu());
+            REQUIRE(mine >= 0);
+            for (int c = 0; c < CPU_SETSIZE; ++c)
+                if (CPU_ISSET(static_cast<std::size_t>(c), &dom.cpus))
+                    REQUIRE(l3_of(c) == mine);
+            WARN("confined-mask check ran: worker 0 took the " << CPU_COUNT(&dom.cpus)
+                                                               << "-cpu L3 domain of the caller");
+        } else {
+            WARN("one L3 holds the allowed cpus here: the confined-mask check did not run");
+        }
+    }
+    {
+        // A pool wider than the L3 of the caller gets the mask of its NUMA node when that node
+        // holds the pool and not every allowed cpu, else the ambient mask.
+        const admiral::detail::cpu_domain l3 = admiral::detail::caller_domain(&pool_topo_row::l3);
+        const admiral::detail::cpu_domain node =
+            admiral::detail::caller_domain(&pool_topo_row::node);
+        const std::size_t nt = std::max<std::size_t>(l3.cores + 1, 2);
+        const bool confined = node.cores >= nt;
+        int rcn = 0;
+        cpu_set_t w0;
+        thread_pool pool(nt, false);
+        pool.parallel_for(nt, [&](std::size_t, std::size_t, std::size_t tid) {
+            if (tid == 0) rcn = sched_getaffinity(0, sizeof w0, &w0);
+        });
+        REQUIRE(rcn == 0);
+        REQUIRE(CPU_EQUAL_S(sizeof w0, &w0, confined ? &node.cpus : &ambient));
+        if (confined) {
+            REQUIRE(CPU_COUNT(&node.cpus) < CPU_COUNT(&ambient));
+            WARN("node-mask check ran: a pool of " << nt << " took the " << CPU_COUNT(&node.cpus)
+                                                  << "-cpu NUMA node of the caller");
+        } else {
+            WARN("the node of the caller holds the allowed cpus or not " << nt
+                                                                         << " cores here: the "
+                                                                            "node-mask check did "
+                                                                            "not run");
+        }
     }
     REQUIRE((rc[0] | rc[1]) == 0);  // every sched_getaffinity above succeeded
 #endif  // __linux__

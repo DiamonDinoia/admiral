@@ -469,6 +469,77 @@ TEST_CASE("a one-direction build carries only that direction's tape", "[iterativ
     }
 }
 
+// The reference walks every index: digits k_i of lg (digit 0 fastest), then the fold of ph.
+template<typename T>
+std::vector<std::uint32_t> rowperm_by_digits(const dif_twiddle_set<T>& s) {
+    const std::size_t K = s.radices.size() - 1;
+    std::size_t n = 1;
+    for (std::size_t i = 0; i < K; ++i) n *= s.radices[i];
+    std::vector<std::uint32_t> out(n);
+    for (std::size_t lg = 0; lg < n; ++lg) {
+        std::size_t rest = lg, ph = 0, w = 1;
+        for (std::size_t i = 0; i < K; ++i) {
+            const std::size_t r = s.radices[i], k = rest % r;
+            rest /= r;
+            if (s.ip_mask >> i & 1u)
+                ph = r * ph + (butterfly_wants_reload(r, poet::vector_register_count())
+                                   ? (k & 1u) * (r / 2u) + k / 2u
+                                   : k);
+            else
+                ph += w * k;
+            w *= r;
+        }
+        out[lg] = static_cast<std::uint32_t>(ph);
+    }
+    return out;
+}
+
+TEST_CASE("the row permutation is the digit fold of each row index", "[iterative_dif][rowperm]") {
+    // The elected chain of every baked size and of sizes past the table, then the forced chain
+    // of the np-2 column test, whose middle radix vregs / 2 is a reload radix in place.
+    std::vector<std::size_t> sizes;
+    for (std::size_t n = 2; n <= kDifElectedMaxN; ++n)
+        if (dif_elected_size(n)) sizes.push_back(n);
+    for (const std::size_t n : {std::size_t{8192}, std::size_t{16384}, std::size_t{46875},
+                                std::size_t{65536}, std::size_t{100000}})
+        sizes.push_back(n);
+    constexpr std::size_t R = poet::vector_register_count() / 2;
+    const std::size_t last = dif_wide_radices ? 25 : 11;
+    const dif_factor_plan forced{5, R, last};
+    std::size_t perms = 0, reload = 0, plain = 0, added = 0;
+    const auto check = [&](const auto& s, std::size_t N) {
+        CAPTURE(N, s.ip_mask);
+        if (s.ip_mask == 0) {
+            REQUIRE(s.rowperm.empty());
+            return;
+        }
+        ++perms;
+        const auto ref = rowperm_by_digits(s);
+        REQUIRE(std::vector<std::uint32_t>(s.rowperm.begin(), s.rowperm.end()) == ref);
+        for (std::size_t i = 1; i + 1 < s.radices.size(); ++i) {
+            const bool in_place = (s.ip_mask >> i & 1u) != 0;
+            const bool rl = butterfly_wants_reload(s.radices[i], poet::vector_register_count());
+            reload += in_place && rl;
+            plain += in_place && !rl;
+            added += !in_place;
+        }
+    };
+    for (const std::size_t N : sizes) {
+        check(build_dif_twiddle_set<float>(N), N);
+        check(build_dif_twiddle_set<double>(N), N);
+    }
+    check(build_dif_twiddle_set<float>(5 * R * last, &forced), 5 * R * last);
+    check(build_dif_twiddle_set<double>(5 * R * last, &forced), 5 * R * last);
+    // Each fold branch past digit 0 runs: an in-place reload digit, an in-place plain digit,
+    // and a digit that adds w_i k_i at w_i > 1.
+    INFO("tables " << perms << ", reload digits " << reload << ", plain " << plain
+                   << ", added " << added);
+    CHECK(perms > 0);
+    CHECK(reload > 0);
+    CHECK(plain > 0);
+    CHECK(added > 0);
+}
+
 namespace {
 
 // Every element must be written (NaN prefill) and match `ref` bit for bit.

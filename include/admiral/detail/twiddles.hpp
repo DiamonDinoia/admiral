@@ -1275,26 +1275,29 @@ template<typename T>
             lp *= ip1;
         }
     }
+    // rowperm[lg] = ph for lg = sum_i w_i k_i over the digits of the first np - 1 passes
+    // (w_i = r_0 ... r_(i-1)). ph folds the digits in order: an in-place digit sets
+    // ph = r_i ph + its butterfly row of k_i, any other adds w_i k_i. Each step is affine in
+    // ph, so the table grows in place one digit at a time: entries [0, w_i) give
+    // [w_i k, w_i (k + 1)) for every k, the in-place k = 0 last.
     if (ip_mask != 0) {
-        const std::size_t K = np - 1;
-        std::size_t k[dif_factor_plan::max_passes]{};
-        for (std::size_t n = 0; n < rowperm_n; ++n) {
-            std::size_t lg = 0, ph = 0, w = 1;
-            for (std::size_t i = 0; i < K; ++i) {
-                const std::size_t r = s.radices[i];
-                lg += w * k[i];
-                if (ip_mask >> i & 1u)
-                    ph = r * ph + (butterfly_wants_reload(r, poet::vector_register_count())
-                                       ? (k[i] & 1u) * (r / 2u) + k[i] / 2u
-                                       : k[i]);
-                else
-                    ph += w * k[i];
-                w *= r;
+        std::uint32_t* const rp = s.rowperm.data();
+        rp[0] = 0;
+        std::size_t w = 1;
+        for (std::size_t i = 0; i + 1 < np; ++i) {
+            const std::size_t r = s.radices[i];
+            const bool in_place = (ip_mask >> i & 1u) != 0;
+            const bool reload =
+                in_place && butterfly_wants_reload(r, poet::vector_register_count());
+            const std::size_t a = in_place ? r : 1;
+            for (std::size_t k = r; k-- > 0;) {
+                const std::size_t c = !in_place ? w * k
+                                      : reload  ? (k & 1u) * (r / 2u) + k / 2u
+                                                : k;
+                for (std::size_t m = 0; m < w; ++m)
+                    rp[w * k + m] = static_cast<std::uint32_t>(a * rp[m] + c);
             }
-            s.rowperm[lg] = static_cast<std::uint32_t>(ph);
-            for (std::size_t i = 0; i < K; ++i)
-                if (++k[i] < s.radices[i]) break;
-                else k[i] = 0;
+            w *= r;
         }
     }
 

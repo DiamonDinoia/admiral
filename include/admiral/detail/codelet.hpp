@@ -471,9 +471,13 @@ inline constexpr unsigned kNoinlineMinSize = 16;
 static_assert(kNoinlineMinSize >= xsimd::batch<float>::size && kNoinlineMinSize <= CODELET_CATALOG_MAX,
               "kNoinlineMinSize must sit between the SIMD width and the catalog max");
 
+// A radix-r butterfly keeps 2 * r + 10 vectors live: past the register file it spills.
+[[nodiscard]] ADM_CONSTEVAL bool radix_spills(std::size_t r) {
+    return 2 * r + 10 > poet::vector_register_count();
+}
+
 [[nodiscard]] ADM_CONSTEVAL bool kernel_should_noinline(std::size_t M) {
-    return M >= kNoinlineMinSize
-        && 2 * codelet_radix(M) + 10 > poet::vector_register_count();
+    return M >= kNoinlineMinSize && radix_spills(codelet_radix(M));
 }
 
 inline constexpr std::size_t kMaskedLoad256MinWork = 27;
@@ -505,6 +509,8 @@ template<typename T>
         return 8;
     if (N % 4 == 0 && (N / 4) % 2 == 1 && 4 <= W && cofactor_simd_profitable<T, 4u>(N / 4))
         return 4;
+    // Where a radix-8 butterfly spills, the peel takes radix 4.
+    if (codelet_radix_for<T>(N) == 8 && radix_spills(8)) return 4;
     return codelet_radix_for<T>(N);
 }
 

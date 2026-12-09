@@ -240,6 +240,27 @@ TEST_CASE("threaded four_step_large admission matches the measured crossovers",
     pin(float{}, below * 2, 2, cap);
 }
 
+TEMPLATE_TEST_CASE("effort::fast threads four_step_large only above half the L2",
+                   "[route][four_step_large][threads][oneshot]", float, double) {
+    using namespace admiral::detail;
+    using P = admiral::detail::plan_impl<TestType>;
+    constexpr std::size_t elem = sizeof(std::complex<TestType>);
+    const std::size_t cap = large_route_thread_cap_bytes();
+    std::size_t below = 1024;
+    while (below * 2 * elem <= cap) below *= 2;
+    const auto large = [](std::size_t n, std::size_t nt, admiral::effort eff) {
+        return std::string_view(P(n, true, nt, nullptr, eff).route_name()) == "four_step_large";
+    };
+    for (const std::size_t nt : {std::size_t{2}, std::size_t{4}, std::size_t{8}}) {
+        CAPTURE(nt, cap, below);
+        REQUIRE_FALSE(large(below, nt, admiral::effort::fast));
+        REQUIRE(large(below * 2, nt, admiral::effort::fast));
+        // The reused-pool line sits under the cap: the same size threads at effort::estimate.
+        if (below * elem > large_route_threaded_bytes(elem, nt, resolve_nthreads(0)))
+            REQUIRE(large(below, nt, admiral::effort::estimate));
+    }
+}
+
 TEST_CASE("the threaded large-route law's shape: floor, knees, rise to the shared cap",
           "[route][four_step_large][gate]") {
     using namespace admiral::detail;

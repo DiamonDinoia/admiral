@@ -485,7 +485,7 @@ private:
 
 template<typename T>
 [[nodiscard]] inline std::size_t scalar_resolve(span<const std::size_t> shape,
-                                                std::size_t nthreads) {
+                                                std::size_t nthreads, bool price_build) {
     if (nthreads != 0) return nthreads;
     std::size_t total = 1, dispatches = 0;
     double work_cyc = 0.0;
@@ -497,8 +497,8 @@ template<typename T>
             work_cyc += double(total / d) * line_work_cyc<T>(d);
         }
     }
-    return resolve_nthreads(0, total, dispatches, work_cyc,
-                            shape.size() >= 3 ? 2 : 1);
+    return resolve_nthreads(0, total, dispatches, work_cyc, shape.size() >= 3 ? 2 : 1,
+                            price_build ? sat_elems(total, sizeof(std::complex<T>)) : 0);
 }
 
 template<typename T, typename Eng = scalar_c2c<T>>
@@ -506,8 +506,8 @@ struct scalar_plan_state {
     // price_build: the engines add the plan build to their route choice (effort::fast).
     scalar_plan_state(span<const std::size_t> shape, std::size_t nthreads, bool pin = false,
                       bool price_build = false)
-        : scalar_plan_state(shape, scalar_resolve<T>(shape, nthreads), resolved_tag{}, pin,
-                            price_build) {}
+        : scalar_plan_state(shape, scalar_resolve<T>(shape, nthreads, price_build), resolved_tag{},
+                            pin, price_build) {}
 
 private:
     struct resolved_tag {};
@@ -535,7 +535,7 @@ private:
 
 template<typename T>
 [[nodiscard]] inline std::size_t scalar_real_resolve(span<const std::size_t> shape,
-                                                     std::size_t nthreads) {
+                                                     std::size_t nthreads, bool price_build) {
     if (nthreads != 0) return nthreads;
     if (shape.empty() || shape.back() == 0) return 1;
     std::size_t rows = 1;
@@ -552,8 +552,9 @@ template<typename T>
     }
     const std::size_t nh = shape.back() / 2 + 1;
     work_cyc += double(rows) * line_work_cyc<T>(nh);
-    return resolve_nthreads(0, sat_elems(rows, shape.back()), dispatches,
-                            work_cyc, shape.size() >= 3 ? 2 : 1);
+    return resolve_nthreads(
+        0, sat_elems(rows, shape.back()), dispatches, work_cyc, shape.size() >= 3 ? 2 : 1,
+        price_build ? sat_elems(sat_elems(rows, nh), sizeof(std::complex<T>)) : 0);
 }
 
 template<typename T, typename Eng = scalar_c2c<T>, typename R2c = scalar_r2c_1d<T, Eng>>
@@ -561,8 +562,8 @@ struct scalar_real_state {
     // price_build: the engines add the plan build to their route choice (effort::fast).
     scalar_real_state(span<const std::size_t> shape, std::size_t nthreads, bool pin = false,
                       bool price_build = false)
-        : scalar_real_state(shape, scalar_real_resolve<T>(shape, nthreads), resolved_tag{},
-                            pin, price_build) {}
+        : scalar_real_state(shape, scalar_real_resolve<T>(shape, nthreads, price_build),
+                            resolved_tag{}, pin, price_build) {}
 
 private:
     struct resolved_tag {};

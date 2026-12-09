@@ -624,8 +624,9 @@ nd_real_plan<T>::nd_real_plan(span<const std::size_t> shape, std::size_t nthread
                 ++dispatches;
                 work_cyc += double(m.total_c / m.shape[d]) * line_work_cyc<T>(m.shape[d]);
             }
-            nthreads = resolve_nthreads(0, m.total_c, dispatches, work_cyc,
-                                        n >= 3 ? 2 : 1);
+            nthreads = resolve_nthreads(
+                0, m.total_c, dispatches, work_cyc, n >= 3 ? 2 : 1,
+                eff == admiral::effort::fast ? sat_elems(m.total_c, sizeof(std::complex<T>)) : 0);
         } else {
             nthreads = 1;
         }

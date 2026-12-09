@@ -50,6 +50,12 @@ inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
                : a * b;
 }
 
+// effort::fast builds the plan, and so its pool, for each transform. A transform whose bytes are
+// l2_resident keeps in and out in the caller's L2 when serial, so a per-call pool, which starts
+// its workers and moves the data to cold cores, does not pay (8-core lane: 1-D c2c f64 32768
+// and 44100, f32 32768 and 65536; 2-D 256x256 f64 and f32, 256x512 f32).
+[[nodiscard]] inline bool per_call_pool_pays(std::size_t bytes) { return !l2_resident(bytes); }
+
 #if ADM_THREADS
 
 inline constexpr std::size_t kAutoSerialElems = std::size_t{1} << 15;
@@ -270,14 +276,22 @@ struct wake_family_row {
     return std::max(row[5], 0.0);
 }
 
+// priced_bytes: 0 for a reused pool, else the bytes of a transform under effort::fast. Its pool
+// threads only when per_call_pool_pays, and starts its nt - 1 workers one after another, each on
+// an idle core: each start costs one cold wake of one worker, the nt = 2 row of the wake table
+// at its longest gap.
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t n, std::size_t total,
                                                   std::size_t dispatch_k, double work_cyc,
-                                                  unsigned cls) {
+                                                  unsigned cls, std::size_t priced_bytes) {
     if (n != 0) return n;
     if (total < kAutoSerialElems || dispatch_k == 0) return 1;
+    if (priced_bytes != 0 && !per_call_pool_pays(priced_bytes)) return 1;
     static const std::size_t P = resolve_nthreads(0);
     static const std::size_t C0 = cores_per_socket();
     static const wake_family_row& fam = wake_family_for(P, C0);
+    // dhat_cyc clamps the infinite gap to the longest gap of the table.
+    const double spawn_cyc =
+        priced_bytes != 0 ? dhat_cyc(fam, 2, std::numeric_limits<double>::infinity()) : 0.0;
     const std::size_t cls_i = std::min(cls, 2u);
     const bool deep = static_cast<double>(total) * 16.0 >
                       static_cast<double>(fam.gateMB[cls_i]) * 1e6;
@@ -296,7 +310,9 @@ struct wake_family_row {
             if (pocket) gap = std::max(gap, kPocketTierCyc);
             dh = dhat_cyc(fam, nt, gap);
         }
-        if (const double t = work + static_cast<double>(dispatch_k) * dh; t < best_t) {
+        if (const double t = work + static_cast<double>(dispatch_k) * dh +
+                             static_cast<double>(nt - 1) * spawn_cyc;
+            t < best_t) {
             best_t = t;
             best = nt;
         }
@@ -420,7 +436,7 @@ private:
 
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t) noexcept { return 1; }
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t, std::size_t, std::size_t, double,
-                                                  unsigned) noexcept { return 1; }
+                                                  unsigned, std::size_t) noexcept { return 1; }
 
 class thread_pool {
 public:

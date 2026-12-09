@@ -191,7 +191,11 @@ private:
             }
             return {elect(1), 1, dif_override};
         }
-        const std::size_t nt = resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0);
+        // Unpriced width even under price_build: large_route_admits keeps a per-call pool off
+        // L2-resident sizes. Above them, the cold streaming of a per-call plan, which the in-cache
+        // work model omits, falls with nt faster than the pool start grows.
+        const std::size_t nt =
+            resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0);
         measured_choice ch = elect(nt);
         if (ch.route != route_kind::four_step_large)
             return {ch, 1, dif_override};
@@ -375,7 +379,8 @@ private:
         return large_route_serial_bytes();
     }
 
-    static bool large_route_admits(std::size_t size, std::size_t nthreads) {
+    static bool large_route_admits(std::size_t size, std::size_t nthreads,
+                                   bool price_build = false) {
         constexpr std::size_t elem = sizeof(std::complex<T>);
         // Below the probe floor no line value admits, so never consult the probe there:
         // the digest (largest case 192 KiB, >= 3 octaves under the floor) and every small
@@ -387,6 +392,7 @@ private:
         if (!four_step_large_supported(size, elem, large_route_bytes(nthreads)))
             return false;
         if (nthreads > 1) {
+            if (price_build && !per_call_pool_pays(size * elem)) return false;
             const large_split sp = choose_large_split(size);
             return sp.n2 % sp.n1 == 0;
         }
@@ -463,7 +469,7 @@ private:
         }
         if (is_codelet_catalog(size)) return route_kind::codelet;
         if (four_step_batched_supported<T>(size)) return route_kind::four_step_batched;
-        if (large_route_admits(size, nthreads)) return route_kind::four_step_large;
+        if (large_route_admits(size, nthreads, price_build)) return route_kind::four_step_large;
         const bool smooth = detail::has_single_bit(size) || is_codelet_supported(size);
         // The ranking's skip: no dif_radix_set divisor, no strict chain.
         if (smooth || divides_any(dif_radix_set{}, size)) {

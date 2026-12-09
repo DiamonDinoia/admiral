@@ -245,13 +245,15 @@ TEST_CASE("threaded out-of-place four_step_large matches serial (double)",
     require_close(o4, o1, forecast_tol<double>(N));
 }
 
-TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap", "[threads]") {
+TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, pool price",
+          "[threads]") {
     using admiral::detail::dhat_cyc;
     using admiral::detail::has_single_bit;
     using admiral::detail::kAutoSerialElems;
     using admiral::detail::kPocketOnsetCyc;
     using admiral::detail::kPocketTierCyc;
     using admiral::detail::resolve_nthreads;
+    using admiral::detail::sat_elems;
     using admiral::detail::wake_family_for;
     using admiral::detail::wake_family_row;
 
@@ -261,32 +263,44 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap", "[
     REQUIRE(C0 >= 1);
     const wake_family_row& fam = wake_family_for(P, C0);
 
-    REQUIRE(resolve_nthreads(0, kAutoSerialElems - 1, 3, 1e9, 1) == 1);
-    REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 0, 1e9, 1) == 1);
+    REQUIRE(resolve_nthreads(0, kAutoSerialElems - 1, 3, 1e9, 1, 0) == 1);
+    REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 0, 1e9, 1, 0) == 1);
 
     REQUIRE(resolve_nthreads(3) == 3);
-    REQUIRE(resolve_nthreads(3, kAutoSerialElems - 1, 0, 0, 0) == 3);
+    REQUIRE(resolve_nthreads(3, kAutoSerialElems - 1, 0, 0, 0, 1) == 3);
 
     for (std::size_t lg = 15; lg < 34; ++lg)
         for (const std::size_t K : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{5}})
             for (const unsigned cls : {0u, 1u, 2u})
                 for (const double w : {1e4, 1e7, 1e12}) {
                     const std::size_t nt =
-                        resolve_nthreads(0, std::size_t{1} << lg, K, w, cls);
+                        resolve_nthreads(0, std::size_t{1} << lg, K, w, cls, 0);
                     REQUIRE(nt <= P);
                     REQUIRE((nt == 1 || has_single_bit(nt)));
+                    // The pool price grows with nt, so it never widens the pick.
+                    REQUIRE(resolve_nthreads(0, std::size_t{1} << lg, K, w, cls,
+                                             sat_elems(std::size_t{1} << lg, 16)) <= nt);
                 }
 
     for (const unsigned cls : {0u, 1u, 2u}) {
         const std::size_t knee = fam.knee[cls][1];
         const std::size_t want = knee <= P ? knee : std::size_t{1}
                                    << (admiral::detail::bit_width(P) - 1);
-        REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 1, 1e12, cls) == want);
+        REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 1, 1e12, cls, 0) == want);
+        REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 1, 1e12, cls, std::size_t{1} << 34) ==
+                want);
     }
 
-    const auto law_eval = [&](std::size_t total, std::size_t K, double w_ns, unsigned cls) {
+    // priced_bytes: a per-call pool of half the L2 or less stays serial. Above it, each of the
+    // nt - 1 workers costs one cold single-worker wake, the nt = 2 row at the longest gap of
+    // the table (27e6 cycles).
+    const std::size_t half_l2 = admiral::detail::cpu_cache().l2 / 2;
+    const auto law_eval = [&](std::size_t total, std::size_t K, double w_ns, unsigned cls,
+                              std::size_t priced_bytes) {
+        if (priced_bytes != 0 && priced_bytes <= half_l2) return std::size_t{1};
         const bool deep = double(total) * 16.0 > double(fam.gateMB[cls]) * 1e6;
         const std::size_t knee = fam.knee[cls][deep];
+        const double spawn = priced_bytes != 0 ? dhat_cyc(fam, 2, 27e6) : 0.0;
         std::size_t best = 1;
         double best_t = w_ns;
         for (std::size_t nt = 2; nt <= P; nt <<= 1) {
@@ -301,17 +315,35 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap", "[
                 if (pocket) gap = std::max(gap, kPocketTierCyc);
                 dh = dhat_cyc(fam, nt, gap);
             }
-            if (const double t = work + double(K) * dh; t < best_t) { best_t = t; best = nt; }
+            if (const double t = work + double(K) * dh + double(nt - 1) * spawn; t < best_t) {
+                best_t = t;
+                best = nt;
+            }
         }
         return best;
     };
-    for (const auto& c : {std::size_t{5}, std::size_t{1}, std::size_t{2}})
-        for (const unsigned cls : {0u, 1u, 2u})
-            for (const double w : {1e5, 9e6, 3e9}) {
-                INFO("K=" << c << " cls=" << cls << " w=" << w);
-                REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, c, w, cls) ==
-                        law_eval(std::size_t{1} << 24, c, w, cls));
-            }
+    for (const std::size_t pb : {std::size_t{0}, half_l2, half_l2 + 1, std::size_t{1} << 28})
+        for (const auto& c : {std::size_t{5}, std::size_t{1}, std::size_t{2}})
+            for (const unsigned cls : {0u, 1u, 2u})
+                for (const double w : {1e5, 9e6, 3e9, 1e12}) {
+                    INFO("priced_bytes=" << pb << " K=" << c << " cls=" << cls << " w=" << w);
+                    REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, c, w, cls, pb) ==
+                            law_eval(std::size_t{1} << 24, c, w, cls, pb));
+                }
+
+    // The least work that a free pool threads gains less than one cold wake: a priced pool
+    // keeps it serial.
+    if (P >= 2) {
+        double w = 1e3;
+        while (w < 1e12 && resolve_nthreads(0, std::size_t{1} << 24, 1, w, 1, 0) == 1)
+            w *= 1.01;
+        INFO("least threaded work " << w << " cycles, cold wake " << dhat_cyc(fam, 2, 27e6));
+        REQUIRE(w < 1e12);
+        REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, 1, w, 1, std::size_t{1} << 28) == 1);
+        // Half the L2 or less stays serial at any work; one byte more threads it.
+        REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, 1, 1e12, 1, half_l2) == 1);
+        REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, 1, 1e12, 1, half_l2 + 1) > 1);
+    }
 
     const auto fsl_pick = [&](std::size_t lg) {
         const std::size_t n = std::size_t{1} << lg;
@@ -321,12 +353,12 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap", "[
                              (double(sp.n1) * admiral::detail::line_work_cyc<double>(sp.n2) +
                               double(sp.n2) * admiral::detail::line_work_cyc<double>(sp.n1))
                        : admiral::detail::line_work_cyc<double>(n);
-        return resolve_nthreads(0, n, 5, cyc, 0);
+        return resolve_nthreads(0, n, 5, cyc, 0, 0);
     };
     const auto sq2_pick = [&](std::size_t e) {
         const std::size_t n = std::size_t{1} << e;
         const double cyc = 2.0 * double(n) * admiral::detail::line_work_cyc<double>(n);
-        return resolve_nthreads(0, n * n, 2, cyc, 1);
+        return resolve_nthreads(0, n * n, 2, cyc, 1, 0);
     };
     if (P == 128 && C0 == 64) {
         REQUIRE(fsl_pick(21) == 16);

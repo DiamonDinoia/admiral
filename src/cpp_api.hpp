@@ -43,11 +43,12 @@ template<typename T>
 template<typename T>
 inline std::size_t split_batch_threads(std::size_t requested, std::size_t total,
                                        std::size_t lines, std::size_t len,
-                                       std::unique_ptr<thread_pool>& pool, bool pin) {
+                                       std::unique_ptr<thread_pool>& pool, bool pin,
+                                       bool price_build) {
     if (lines >= 2 && total >= kThreadMinElems) {
         const std::size_t nthreads =
-            resolve_nthreads(requested, total, 1,
-                             double(lines) * line_work_cyc<T>(len), 1);
+            resolve_nthreads(requested, total, 1, double(lines) * line_work_cyc<T>(len), 1,
+                             price_build ? sat_elems(total, sizeof(std::complex<T>)) : 0);
         if (nthreads > 1) pool = std::make_unique<thread_pool>(nthreads, pin);
         return 1;
     }
@@ -187,7 +188,8 @@ struct axis_state_impl final : axis_state<T> {
         st = make_nd_axis_state<T>(shape[axis], stride[axis], forward, innermost,
                                    split_batch_threads<T>(opts.nthreads, *total,
                                                           *total / shape[axis], shape[axis],
-                                                          pool, opts.pin_threads),
+                                                          pool, opts.pin_threads,
+                                                          opts.eff == admiral::effort::fast),
                                    opts.eff, opts.pin_threads);
     }
 
@@ -230,7 +232,8 @@ struct strides_state_impl final : strides_state<T> {
             throw size_error("strides_plan: len and nbatch must be > 0 and their"
                              " product must fit");
         axis_threads =
-            split_batch_threads<T>(opts.nthreads, *total, n, len_, pool, opts.pin_threads);
+            split_batch_threads<T>(opts.nthreads, *total, n, len_, pool, opts.pin_threads,
+                                   opts.eff == admiral::effort::fast);
         // The pool is immutable after this constructor (run() reads it unsynchronised), so
         // the slab width is decided here. Route election is direction-independent
         // (choose_line_route reads dif alone), so the check probes the dif flag the lazy
@@ -241,8 +244,10 @@ struct strides_state_impl final : strides_state<T> {
                                 slab_route(probe));
         if (need_slab && pool && opts.nthreads == 0) {
             const std::size_t n1 =
-                resolve_nthreads(0, *total, 2,
-                                 double(n) * line_work_cyc<T>(len_), 1);
+                resolve_nthreads(0, *total, 2, double(n) * line_work_cyc<T>(len_), 1,
+                                 opts.eff == admiral::effort::fast
+                                     ? sat_elems(*total, sizeof(std::complex<T>))
+                                     : 0);
             if (n1 > 1 && n1 != pool->size())
                 pool = std::make_unique<thread_pool>(n1, opts.pin_threads);
         }
@@ -367,7 +372,10 @@ struct r2r_state_impl final : r2r_state<T> {
     r2r_state_impl(std::size_t N, r2r_kind kind, std::size_t rows, const admiral::options& opts)
         : plan{N, kind, rows, opts.eff,
                resolve_nthreads(opts.nthreads, sat_elems(N, rows), 1,
-                                double(rows) * line_work_cyc<T>(N), 1),
+                                double(rows) * line_work_cyc<T>(N), 1,
+                                opts.eff == admiral::effort::fast
+                                    ? sat_elems(sat_elems(N, rows), sizeof(T))
+                                    : 0),
                opts.pin_threads} {}
 
     [[nodiscard]] std::size_t size() const noexcept override { return plan.size(); }
@@ -468,7 +476,8 @@ struct axis_state {
         st = make_nd_axis_state<T>(shape[axis], stride[axis], forward, innermost,
                                    split_batch_threads<T>(opts.nthreads, *total,
                                                           *total / shape[axis], shape[axis],
-                                                          pool, opts.pin_threads),
+                                                          pool, opts.pin_threads,
+                                                          opts.eff == admiral::effort::fast),
                                    opts.eff, opts.pin_threads);
     }
 };
@@ -507,7 +516,8 @@ struct strides_state {
             throw size_error("strides_plan: len and nbatch must be > 0 and their"
                              " product must fit");
         axis_threads =
-            split_batch_threads<T>(opts.nthreads, *total, n, len_, pool, opts.pin_threads);
+            split_batch_threads<T>(opts.nthreads, *total, n, len_, pool, opts.pin_threads,
+                                   opts.eff == admiral::effort::fast);
         // The pool is immutable after this constructor (run() reads it unsynchronised), so
         // the slab width is decided here. Route election is direction-independent
         // (choose_line_route reads dif alone), so the check probes the dif flag the lazy
@@ -518,8 +528,10 @@ struct strides_state {
                                 slab_route(probe));
         if (need_slab && pool && opts.nthreads == 0) {
             const std::size_t n1 =
-                resolve_nthreads(0, *total, 2,
-                                 double(n) * line_work_cyc<T>(len_), 1);
+                resolve_nthreads(0, *total, 2, double(n) * line_work_cyc<T>(len_), 1,
+                                 opts.eff == admiral::effort::fast
+                                     ? sat_elems(*total, sizeof(std::complex<T>))
+                                     : 0);
             if (n1 > 1 && n1 != pool->size())
                 pool = std::make_unique<thread_pool>(n1, opts.pin_threads);
         }
@@ -636,7 +648,10 @@ struct r2r_state {
     r2r_state(std::size_t N, r2r_kind kind, std::size_t rows, const admiral::options& opts)
         : plan{N, kind, rows, opts.eff,
                resolve_nthreads(opts.nthreads, sat_elems(N, rows), 1,
-                                double(rows) * line_work_cyc<T>(N), 1),
+                                double(rows) * line_work_cyc<T>(N), 1,
+                                opts.eff == admiral::effort::fast
+                                    ? sat_elems(sat_elems(N, rows), sizeof(T))
+                                    : 0),
                opts.pin_threads} {}
 };
 

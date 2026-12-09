@@ -120,5 +120,9 @@ struct cache_bytes { std::size_t l2, l3, l3_cores, l3_phys_cores, l1d; };
     return c;
 }
 
+// Bytes a serial transform keeps in the caller's L2: half of it, the other half holds the
+// transform's scratch and twiddles and the caller's other operands.
+[[nodiscard]] inline bool l2_resident(std::size_t bytes) { return bytes <= cpu_cache().l2 / 2; }
+
 }
 }

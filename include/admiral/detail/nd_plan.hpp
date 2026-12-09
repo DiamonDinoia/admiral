@@ -818,7 +818,9 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
             work_cyc += double(m.total / d) * line_work_cyc<T>(d);
         }
         const unsigned cls = m.shape.size() >= 3 ? 2 : 1;
-        nthreads = resolve_nthreads(0, m.total, dispatches, work_cyc, cls);
+        nthreads = resolve_nthreads(
+            0, m.total, dispatches, work_cyc, cls,
+            eff == admiral::effort::fast ? sat_elems(m.total, sizeof(std::complex<T>)) : 0);
     }
     if (nthreads > 1 && batch_threadable)
         m.pool = std::make_unique<thread_pool>(nthreads, pin);

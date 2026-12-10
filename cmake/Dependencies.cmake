@@ -40,10 +40,9 @@ if(ducc0_ADDED)
 
     if(TARGET admiral_optimization_flags)
         target_link_libraries(ducc0 PRIVATE admiral_optimization_flags)
-        if(TARGET admiral_fast_math_flags)
-            target_link_libraries(ducc0 PRIVATE admiral_fast_math_flags)
-        endif()
-    else()
+    endif()
+    # The reference keeps plain fast math: admiral_fast_math_flags also turns off reassociation.
+    if(ADM_USE_FAST_MATH OR NOT TARGET admiral_optimization_flags)
         if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
             target_compile_options(ducc0 PRIVATE -ffast-math)
         elseif(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")

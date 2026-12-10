@@ -60,7 +60,7 @@ else()
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set(_adm_col_numerics -ffp-contract=on -fno-associative-math)
+    set(_adm_col_numerics -ffp-contract=on)
     # Overriding -ffast-math here is the whole point of the pin, and newer clangs report it
     # (AppleClang included: its ID is "AppleClang", not "Clang"). Probe for the suppression
     # rather than version-gating so older compilers that do not know it do not choke on it.

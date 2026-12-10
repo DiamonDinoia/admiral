@@ -19,6 +19,10 @@ if(ADM_USE_FAST_MATH)
             -ffast-math
             -fno-math-errno
             -ffinite-math-only
+            # No reassociation: the codelets run faster without it at 16 vector registers, and
+            # the template copies that the linker merges across TUs get one flag set.
+            # Contraction stays on: xsimd's 128-bit AVX2 fma is a product and a sum.
+            -fno-associative-math
         )
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
         target_compile_options(admiral_fast_math_flags INTERFACE /fp:fast)

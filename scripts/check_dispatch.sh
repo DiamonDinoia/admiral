@@ -23,8 +23,9 @@
 #      xgetbv; a decode error; an empty class (scripts/check_xed.py)
 #  (f) the undefined names of a surface .so or admiral_internal name an admiral symbol, a
 #      tier_entry or a tier prefix (ELF)
-#  (g) floor TU carries a tier flag, tier TU lacks its tier flag, or a col or inst_api_ld TU of
-#      any tier lacks its numerics pin, in compile_commands.json
+#  (g) floor TU carries a tier flag, tier TU lacks its tier flag, a col or inst_api_ld TU of
+#      any tier lacks its numerics pin, or a fast-math TU lacks -fno-associative-math after
+#      it, in compile_commands.json
 #  (h) a tier object holds an init section, or a test object other than tier_select.cpp.o has
 #      init code that names an admiral symbol
 #  (i) a renamed COFF object changes the value or the storage class of @feat.00
@@ -314,11 +315,12 @@ ctl_f() {
 ##### (g) compile_commands.json flags audit
 g_py() { python3 - "$@" <<'EOF'
 import json, sys, re
-build, ccj, colre, ldre = sys.argv[1], json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4]
+build, ccj = sys.argv[1], json.load(open(sys.argv[2]))
+colre, ldre, noa = sys.argv[3:6]
 tierflag = {"floor": re.compile(r"-march=x86-64-v[34]\b|/arch:AVX(2|512)\b", re.I),
             "v3": re.compile(r"(-march=x86-64-v3\b|/arch:AVX2\b)", re.I),
             "v4": re.compile(r"(-march=x86-64-v4\b|/arch:AVX512\b)", re.I)}
-bad = mid = 0
+bad = mid = nfm = 0
 for e in ccj:
     out, cmd = e.get("output", ""), e["command"]
     cls = None
@@ -330,6 +332,12 @@ for e in ccj:
     if cls is None:
         continue
     base = out.rsplit("/", 1)[-1]
+    fm = cmd.rfind("-ffast-math")
+    if noa != "skip" and fm >= 0:
+        nfm += 1
+        last = re.findall(r"-f(no-)?associative-math\b", cmd[fm:])
+        if not last or not last[-1]:
+            print(f"FAIL: {cls} TU {base} lacks {noa} after -ffast-math"); bad += 1
     if cls == "floor":
         if tierflag["floor"].search(cmd):
             print(f"FAIL: floor TU carries a tier flag: {base}"); bad += 1
@@ -342,36 +350,67 @@ for e in ccj:
         if ldre != "skip" and not (re.search(ldre, cmd) and re.search(r"-ffp-contract=off", cmd)):
             print(f"FAIL: {cls} inst_api_ld lacks the strict-FP set"); bad += 1
     mid += 1
-print(f"flag audit: {mid} engine/codelet TUs checked")
+if noa == "skip":
+    print("fast-math override: skipped (MSVC, or ADM_USE_FAST_MATH is off)")
+elif nfm == 0:
+    print("FAIL: no engine or codelet TU carries -ffast-math"); bad += 1
+print(f"flag audit: {mid} engine/codelet TUs checked, {nfm} with fast math")
 sys.exit(1 if bad or mid == 0 else 0)
 EOF
 }
+# The (g) patterns: the col pin, the inst_api_ld strict-FP set, the fast-math override.
+g_pats() {
+  local noa=-fno-associative-math
+  grep -qiE '^ADM_USE_FAST_MATH:BOOL=(ON|1|TRUE|YES|Y)$' "$BUILD/CMakeCache.txt" || noa=skip
+  if [ "$os" = Linux -o "$os" = Darwin ]; then echo "-ffp-contract=on -fno-fast-math $noa"
+  else echo "/fp:precise skip skip"; fi  # msvc: col pin is /fp:precise; no strict-FP flags
+}
 chk_g() {
   echo "== (g) flags per class from compile_commands.json"
-  local colre ldre
-  if [ "$os" = Linux -o "$os" = Darwin ]; then colre='-ffp-contract=on'; ldre='-fno-fast-math'
-  else colre='/fp:precise'; ldre='skip'; fi  # msvc: col pin is /fp:precise; no strict-FP flags
-  g_py "$BUILD" "$BUILD/compile_commands.json" "$colre" "$ldre" || bad "(g) flag audit failed"
+  g_py "$BUILD" "$BUILD/compile_commands.json" $(g_pats) || bad "(g) flag audit failed"
 }
 ctl_g() {
-  echo "== controls (g): a doctored compile_commands.json (floor TU given a tier flag) must fail"
-  python3 - "$BUILD/compile_commands.json" "$T/ccj_doctored.json" <<'EOF'
+  echo "== controls (g): a doctored compile_commands.json must fail on each planted defect"
+  local noa base; noa=$(g_pats | cut -d' ' -f3)
+  # Planted: a floor TU with a tier flag; three v3 TUs: the override dropped, a later
+  # -ffast-math, a later -fassociative-math. A second json drops -ffast-math everywhere.
+  python3 - "$BUILD/compile_commands.json" "$T" "$noa" > $T/ctl_g.plants <<'EOF' \
+    || { bad "control: (g) could not plant its defects"; return; }
 import json, sys
-ccj = json.load(open(sys.argv[1]))
-hit = 0
+src, t, noa = sys.argv[1:4]
+ccj = json.load(open(src))
+edits = [lambda c: c.replace(" " + noa, ""), lambda c: c + " -ffast-math",
+         lambda c: c + " -fassociative-math"]
+floor = 0
 for e in ccj:
-    if "/admiral_engine.dir/" in e.get("output", ""):
-        e["command"] += " -march=x86-64-v3"; hit += 1; break
-json.dump(ccj, open(sys.argv[2], "w"))
-assert hit
+    out = e.get("output", "")
+    if not floor and "/admiral_engine.dir/" in out:
+        e["command"] += " -march=x86-64-v3"; floor = 1
+    elif noa != "skip" and edits and "/admiral_engine_v3.dir/" in out and noa in e["command"]:
+        e["command"] = edits.pop(0)(e["command"]); print(out.rsplit("/", 1)[-1])
+json.dump(ccj, open(t + "/ccj_doctored.json", "w"))
+nofm = json.load(open(src))
+for e in nofm:
+    e["command"] = e["command"].replace("-ffast-math", "")
+json.dump(nofm, open(t + "/ccj_nofm.json", "w"))
+assert floor and (not edits or noa == "skip"), (floor, len(edits))
 EOF
-  local colre='-ffp-contract=on' ldre='-fno-fast-math'
-  [ "$os" = Linux -o "$os" = Darwin ] || { colre='/fp:precise'; ldre='skip'; }
-  if g_py "$BUILD" "$T/ccj_doctored.json" "$colre" "$ldre" > $T/ctl_g.out 2>&1; then
-    cat $T/ctl_g.out; bad "control: (g) accepted a floor TU with a tier flag"
-  else
-    say "doctored json rejected: $(grep -c '^FAIL' $T/ctl_g.out) failures"
+  if g_py "$BUILD" "$T/ccj_doctored.json" $(g_pats) > $T/ctl_g.out 2>&1; then
+    cat $T/ctl_g.out; bad "control: (g) accepted the doctored json"; return
   fi
+  grep -q "floor TU carries a tier flag" $T/ctl_g.out \
+    || { cat $T/ctl_g.out; bad "control: (g) missed the floor TU with a tier flag"; }
+  for base in $(cat $T/ctl_g.plants); do
+    grep -qF "TU $base lacks $noa after -ffast-math" $T/ctl_g.out \
+      || { cat $T/ctl_g.out; bad "control: (g) missed the planted override defect in $base"; }
+  done
+  say "doctored json rejected: $(grep -c '^FAIL' $T/ctl_g.out) failures (floor tier flag," \
+      "$(wc -w < $T/ctl_g.plants) override defects)"
+  if [ "$noa" = skip ]; then say "no-fast-math control skipped: the override clause is off"
+  elif g_py "$BUILD" "$T/ccj_nofm.json" $(g_pats) > $T/ctl_g_nofm.out 2>&1 \
+      || ! grep -q "no engine or codelet TU carries -ffast-math" $T/ctl_g_nofm.out; then
+    cat $T/ctl_g_nofm.out; bad "control: (g) accepted a build with no fast-math TU"
+  else say "json without -ffast-math rejected: the empty candidate set fails"; fi
 }
 
 ##### (h) no init sections in tier objects; init code naming admiral only in tier_select.cpp.o

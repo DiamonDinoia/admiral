@@ -117,24 +117,29 @@ ADM_ALWAYS_INLINE V granule_swp(V a) {
                                  fr_swap_pair, typename V::arch_type>());
 }
 
+// The top bit at each lane of parity Parity: the sign mask of granule_flip.
+template<typename U, std::size_t Parity>
+struct top_bit_at {
+    static constexpr U get(std::size_t i, std::size_t) {
+        return i % 2 == Parity ? U(U(1) << (sizeof(U) * 8 - 1)) : U(0);
+    }
+};
+
 // Sign flips go through top-bit INTEGER masks: an FP pool of -0.0 entries is a constant
 // the FP folder may rewrite under -ffast-math (gcc 13.3 at -O3 -ffast-math carries
 // granule_rot_pos_i's function-scope {-0.0,+0.0,...} pool to {+0.0,-0.0,...} and inverts
 // every odd output of the 12-point col body at v3). The integer mask folds identically
-// on every compiler, and the integer xor lowers to the same vxorps-class op.
+// on every compiler, and the integer xor lowers to the same vxorps-class op. The mask is a
+// batch constant: gcc keeps it in a register over a loop. The lddqu of a static array that
+// load_unaligned emits stays at each use (3 in each recombine loop, 33 in inst_nd_f at v4).
 template<std::size_t Parity, typename V>
 ADM_ALWAYS_INLINE V granule_flip(V u) {
     using T = typename V::value_type;
     using U = xsimd::as_unsigned_integer_t<T>;
-    using B = xsimd::batch<U, typename V::arch_type>;
-    constexpr unsigned top = sizeof(U) * 8 - 1;
-    static constexpr auto mask = [] {
-        std::array<U, V::size> m{};
-        for (std::size_t i = Parity; i < V::size; i += 2) m[i] = U(1) << top;
-        return m;
-    }();
+    constexpr auto mask =
+        xsimd::make_batch_constant<U, top_bit_at<U, Parity>, typename V::arch_type>();
     return xsimd::bitwise_cast<T>(
-        xsimd::bitwise_xor(xsimd::bitwise_cast<U>(u), B::load_unaligned(mask.data())));
+        xsimd::bitwise_xor(xsimd::bitwise_cast<U>(u), mask.as_batch()));
 }
 
 // [gr,gi] -> [gi,-gr]  (multiply by -i): swap, then flip the new imaginary lane.

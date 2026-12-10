@@ -448,6 +448,9 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped on two buf
     REQUIRE(l3 >= 64);
     std::size_t N = 1;
     while (N < l3 / 32) N <<= 1;
+    // A sanitizer runtime can start a helper thread at the first thread creation of the
+    // process (TSan does). One thread first keeps that helper out of the counts below.
+    std::thread([] {}).join();
     std::size_t large = 0;
     for (const std::size_t n : {N / 2, N, 2 * N}) {
         const std::size_t bytes = n * sizeof(std::complex<double>);

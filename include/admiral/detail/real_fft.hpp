@@ -754,8 +754,9 @@ void nd_real_plan<T>::forward_many(const T* in, std::size_t idist, std::complex<
                                    bool batch) const {
     if (m.fast_run && !(fct && *fct != T(1))) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-        if (batch) m.rp->r2c_batch(in, idist, out, odist, howmany);
-        else       m.rp->r2c_many(in, idist, out, odist, howmany);
+        const real_adm_plan<T>& rp = *m.rp;
+        if (batch) rp.r2c_batch(in, idist, out, odist, howmany);
+        else       rp.r2c_many(in, idist, out, odist, howmany);
         return;
     }
     for (std::size_t t = 0; t < howmany; ++t) forward(in + t * idist, out + t * odist, fct);
@@ -767,8 +768,9 @@ void nd_real_plan<T>::inverse_many(std::complex<T>* spec, std::size_t idist, T* 
                                    bool batch) const {
     if (m.fast_run && !(fct && *fct != inv_extent<T>(real_size()))) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-        if (batch) m.rp->c2r_batch(spec, idist, out, odist, howmany);
-        else       m.rp->c2r_many(spec, idist, out, odist, howmany);
+        const real_adm_plan<T>& rp = *m.rp;
+        if (batch) rp.c2r_batch(spec, idist, out, odist, howmany);
+        else       rp.c2r_many(spec, idist, out, odist, howmany);
         return;
     }
     for (std::size_t t = 0; t < howmany; ++t) inverse(spec + t * idist, out + t * odist, fct);

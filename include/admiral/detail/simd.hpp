@@ -4,6 +4,13 @@
 
 #include <xsimd/config/xsimd_config.hpp>
 
+#if XSIMD_WITH_WASM && !defined(__wasm_simd128__)
+// xsimd sets XSIMD_WITH_WASM for each Emscripten build, but its kernels need -msimd128.
+#undef XSIMD_WITH_WASM
+#define XSIMD_WITH_WASM 0
+#define XSIMD_NO_SUPPORTED_ARCHITECTURE
+#endif
+
 #ifdef XSIMD_NO_SUPPORTED_ARCHITECTURE
 // No SIMD arch at these flags: run on xsimd's emulated 128-bit batch, the state xsimd's config
 // sets when XSIMD_WITH_EMULATED is on. So <xsimd/xsimd.hpp> must not precede this header.

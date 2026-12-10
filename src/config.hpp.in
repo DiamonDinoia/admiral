@@ -6,5 +6,10 @@
 #pragma once
 
 // 1: multi-threaded plan execution (std::jthread worker pool, links Threads).
-// 0: serial no-op pool, with no <thread> and no Threads dependency.
-#define ADM_THREADS @ADM_THREADS_01@
+// 0: serial no-op pool, with no <thread> and no Threads dependency. Emscripten without -pthread
+// takes 0: it links thread stubs, and each std::thread constructor throws.
+#if @ADM_THREADS_01@ && !(defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
+#define ADM_THREADS 1
+#else
+#define ADM_THREADS 0
+#endif

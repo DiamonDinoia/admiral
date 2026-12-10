@@ -45,6 +45,7 @@ Default: `20`. C++ standard of the library and its public headers. The builds ar
 ### `ADM_ENABLE_THREADS`
 
 Default: `ON`. `OFF` makes every plan serial and drops the threads library from the link.
+Emscripten without `-pthread` cannot start a thread, so there `ON` also makes every plan serial.
 
 ```{literalinclude} ../scripts/options.sh
 :start-after: [doc:opt-ADM_ENABLE_THREADS]

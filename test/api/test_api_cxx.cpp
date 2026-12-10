@@ -452,7 +452,7 @@ TEMPLATE_TEST_CASE("plan_r2c forward_many and inverse_many give the bits of one 
         const C one(T(1), T(0));
         std::array<C, 3> a{one, one, one}, b = a, z = a;
         volatile T step = std::nextafter(T(1), T(2));
-        b[1] = C(step, T(0));
+        b[1] = C(T(step), T(0));
         z[2] = C(T(1), -T(0));
         if (b[1] != a[1])
             REQUIRE(words_differ(a.data(), b.data(), a.size()) == 1);

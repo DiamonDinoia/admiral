@@ -570,19 +570,17 @@ template<typename T>
 }
 
 // The exact word x word -> high-word product the turns reduce and powmod_table need, which
-// ISO C++ does not name at 64 bits: MSVC gets _umul128, the GNU compilers their 128-bit
-// type (cxx_compat.hpp's shape), and 32-bit words the long long product ISO C++ names.
+// ISO C++ does not name at 64 bits: 64-bit MSVC gets __umulh (x64 and ARM64), the GNU compilers
+// their 128-bit type (cxx_compat.hpp's shape), and 32-bit words the long long product ISO C++
+// names.
 [[nodiscard]] inline std::size_t mul_hi(std::size_t a, std::size_t b) {
-#if defined(_MSC_VER) && !defined(__clang__)
-    static_assert(sizeof(std::size_t) == 8, "_umul128 needs 64-bit words");
-    unsigned long long hi = 0;
-    [[maybe_unused]] const unsigned long long lo = _umul128(a, b, &hi);
-    return static_cast<std::size_t>(hi);
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_ARM64))
+    return static_cast<std::size_t>(__umulh(a, b));
 #elif defined(__SIZEOF_INT128__)
     __extension__ typedef unsigned __int128 u128;
     return static_cast<std::size_t>((static_cast<u128>(a) * b) >> (sizeof(std::size_t) * 8));
 #else
-    static_assert(sizeof(std::size_t) <= 4, "64-bit words need __int128 or _umul128");
+    static_assert(sizeof(std::size_t) <= 4, "64-bit words need __int128 or __umulh");
     return static_cast<std::size_t>(
         (static_cast<unsigned long long>(a) * b) >> (sizeof(std::size_t) * 8));
 #endif

@@ -79,6 +79,20 @@ public:
         }
     }
 
+    // The rows of a batch plan (plan_r2c with howmany): whole W-row tiles where
+    // tiles_fill_lanes(), the route of r2c_many for the rest. The plan fixes the row count,
+    // so the bits of a row depend only on the plan and the row index.
+    void r2c_batch(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                   std::size_t rows) const {
+        const std::size_t done = even_ ? r2c_tiles(in, idist, out, odist, rows, nullptr) : 0;
+        r2c_many(in + done * idist, idist, out + done * odist, odist, rows - done);
+    }
+    void c2r_batch(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
+                   std::size_t rows) const {
+        const std::size_t done = even_ ? c2r_tiles(in, idist, out, odist, rows, nullptr) : 0;
+        c2r_many(in + done * idist, idist, out + done * odist, odist, rows - done);
+    }
+
 private:
     using V = xsimd::batch<T>;
     static constexpr std::size_t W = V::size;
@@ -584,11 +598,14 @@ public:
     void inverse(std::complex<T>* spec, T* out, scale_arg fct = std::nullopt) const;
 
     // howmany transforms at distances idist and odist, each with the bits of forward or
-    // inverse. Rank 1 without a pool or a scale runs one row loop in the engine.
+    // inverse. Rank 1 without a pool or a scale runs one row loop in the engine. A batch plan
+    // (batch true) runs that loop as real_adm_plan::r2c_batch and c2r_batch.
     void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, scale_arg fct = std::nullopt) const;
+                      std::size_t howmany, scale_arg fct = std::nullopt,
+                      bool batch = false) const;
     void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, scale_arg fct = std::nullopt) const;
+                      std::size_t howmany, scale_arg fct = std::nullopt,
+                      bool batch = false) const;
 
 private:
     // The rank >= 2 or threaded paths, out of line so that the rank-1 path keeps a small frame.
@@ -733,10 +750,12 @@ void nd_real_plan<T>::inverse(std::complex<T>* spec, T* out, scale_arg fct) cons
 
 template<typename T>
 void nd_real_plan<T>::forward_many(const T* in, std::size_t idist, std::complex<T>* out,
-                                   std::size_t odist, std::size_t howmany, scale_arg fct) const {
+                                   std::size_t odist, std::size_t howmany, scale_arg fct,
+                                   bool batch) const {
     if (m.fast_run && !(fct && *fct != T(1))) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-        m.rp->r2c_many(in, idist, out, odist, howmany);
+        if (batch) m.rp->r2c_batch(in, idist, out, odist, howmany);
+        else       m.rp->r2c_many(in, idist, out, odist, howmany);
         return;
     }
     for (std::size_t t = 0; t < howmany; ++t) forward(in + t * idist, out + t * odist, fct);
@@ -744,10 +763,12 @@ void nd_real_plan<T>::forward_many(const T* in, std::size_t idist, std::complex<
 
 template<typename T>
 void nd_real_plan<T>::inverse_many(std::complex<T>* spec, std::size_t idist, T* out,
-                                   std::size_t odist, std::size_t howmany, scale_arg fct) const {
+                                   std::size_t odist, std::size_t howmany, scale_arg fct,
+                                   bool batch) const {
     if (m.fast_run && !(fct && *fct != inv_extent<T>(real_size()))) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-        m.rp->c2r_many(spec, idist, out, odist, howmany);
+        if (batch) m.rp->c2r_batch(spec, idist, out, odist, howmany);
+        else       m.rp->c2r_many(spec, idist, out, odist, howmany);
         return;
     }
     for (std::size_t t = 0; t < howmany; ++t) inverse(spec + t * idist, out + t * odist, fct);

@@ -621,12 +621,13 @@ public:
         inverse_general(spec, out, fct ? v * static_cast<T>(real_size()) : T(1));
     }
 
+    // No tile route: a batch plan (batch true) runs one transform at a time too.
     void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct) const {
+                      std::size_t howmany, std::optional<T> fct, bool /*batch*/) const {
         for (std::size_t t = 0; t < howmany; ++t) forward(in + t * idist, out + t * odist, fct);
     }
     void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct) const {
+                      std::size_t howmany, std::optional<T> fct, bool /*batch*/) const {
         for (std::size_t t = 0; t < howmany; ++t)
             inverse(spec + t * idist, out + t * odist, fct);
     }

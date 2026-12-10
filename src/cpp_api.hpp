@@ -368,12 +368,12 @@ struct real_state_impl final : real_state<T> {
         plan.inverse(spec, out, fct);
     }
     void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct) const override {
-        plan.forward_many(in, idist, out, odist, howmany, fct);
+                      std::size_t howmany, std::optional<T> fct, bool batch) const override {
+        plan.forward_many(in, idist, out, odist, howmany, fct, batch);
     }
     void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct) const override {
-        plan.inverse_many(spec, idist, out, odist, howmany, fct);
+                      std::size_t howmany, std::optional<T> fct, bool batch) const override {
+        plan.inverse_many(spec, idist, out, odist, howmany, fct, batch);
     }
     [[nodiscard]] std::size_t real_size() const noexcept override { return plan.real_size(); }
     [[nodiscard]] std::size_t cplx_size() const noexcept override { return plan.cplx_size(); }
@@ -677,12 +677,12 @@ struct real_state {
         plan.inverse(spec, out, fct);
     }
     void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct) const {
-        plan.forward_many(in, idist, out, odist, howmany, fct);
+                      std::size_t howmany, std::optional<T> fct, bool batch) const {
+        plan.forward_many(in, idist, out, odist, howmany, fct, batch);
     }
     void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct) const {
-        plan.inverse_many(spec, idist, out, odist, howmany, fct);
+                      std::size_t howmany, std::optional<T> fct, bool batch) const {
+        plan.inverse_many(spec, idist, out, odist, howmany, fct, batch);
     }
     [[nodiscard]] std::size_t real_size() const noexcept { return plan.real_size(); }
     [[nodiscard]] std::size_t cplx_size() const noexcept { return plan.cplx_size(); }
@@ -1186,13 +1186,26 @@ template<typename T>
 plan_r2c<T>& plan_r2c<T>::operator=(plan_r2c&&) noexcept = default;
 
 template<typename T>
+plan_r2c<T>::plan_r2c(span<const std::size_t> shape, std::size_t howmany, std::size_t real_dist,
+                      std::size_t cplx_dist, const options& opts)
+    : plan_r2c(shape, opts) {
+    check_dist(real_dist, real_size(), howmany);
+    check_dist(cplx_dist, cplx_size(), howmany);
+    howmany_ = howmany;
+    rdist_ = real_dist;
+    cdist_ = cplx_dist;
+}
+
+template<typename T>
 void plan_r2c<T>::forward(const T* in, std::complex<T>* out, std::optional<T> fct) const {
-    m->forward(in, out, fct);
+    if (howmany_ == 1) m->forward(in, out, fct);
+    else m->forward_many(in, rdist_, out, cdist_, howmany_, fct, true);
 }
 
 template<typename T>
 void plan_r2c<T>::inverse(std::complex<T>* spec, T* out, std::optional<T> fct) const {
-    m->inverse(spec, out, fct);
+    if (howmany_ == 1) m->inverse(spec, out, fct);
+    else m->inverse_many(spec, cdist_, out, rdist_, howmany_, fct, true);
 }
 
 template<typename T>
@@ -1200,7 +1213,7 @@ void plan_r2c<T>::forward_many(const T* in, std::size_t idist, std::complex<T>* 
                                std::size_t odist, std::size_t howmany,
                                std::optional<T> fct) const {
     check_dist(odist, cplx_size(), howmany);
-    m->forward_many(in, idist, out, odist, howmany, fct);
+    m->forward_many(in, idist, out, odist, howmany, fct, false);
 }
 
 template<typename T>
@@ -1209,7 +1222,7 @@ void plan_r2c<T>::inverse_many(std::complex<T>* spec, std::size_t idist, T* out,
                                std::optional<T> fct) const {
     check_dist(idist, cplx_size(), howmany);
     check_dist(odist, real_size(), howmany);
-    m->inverse_many(spec, idist, out, odist, howmany, fct);
+    m->inverse_many(spec, idist, out, odist, howmany, fct, false);
 }
 
 template<typename T>

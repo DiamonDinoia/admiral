@@ -353,6 +353,90 @@ void check_many(const admiral::plan_r2c<T>& p, std::size_t howmany, std::optiona
     REQUIRE(words_differ(rgot.data(), rwant.data(), rgot.size()) == 0);
 }
 
+// Rows of a batch against rows of a one-transform route: the number of rows whose words differ.
+template<typename E>
+std::size_t rows_differ(const E* a, std::size_t adist, const E* b, std::size_t bdist,
+                        std::size_t len, std::size_t rows) {
+    std::size_t d = 0;
+    for (std::size_t t = 0; t < rows; ++t)
+        d += words_differ(a + t * adist, b + t * bdist, len) != 0;
+    return d;
+}
+
+// The outputs of one batch plan, forward and inverse, with the inputs it read.
+template<typename T>
+struct batch_run {
+    std::vector<T> in;
+    std::vector<std::complex<T>> spec;
+    std::vector<T> back;
+};
+
+// A batch plan at distances rdist and cdist. The inverse reads a copy of the forward output.
+template<typename T>
+batch_run<T> run_batch(admiral::span<const std::size_t> shape, std::size_t howmany,
+                       std::size_t rdist, std::size_t cdist, std::optional<T> fct,
+                       std::optional<T> ifct, const std::vector<T>& packed_in) {
+    using C = std::complex<T>;
+    const T sentinel = T(-7.25);
+    const admiral::plan_r2c<T> p(shape, howmany, rdist, cdist);
+    const std::size_t rows = std::max<std::size_t>(howmany, 1);
+    const std::size_t nr = p.real_size();
+    batch_run<T> r{std::vector<T>(rows * rdist, sentinel),
+                   std::vector<C>(rows * cdist, C(sentinel, sentinel)),
+                   std::vector<T>(rows * rdist, sentinel)};
+    for (std::size_t t = 0; t < rows; ++t)
+        std::copy_n(packed_in.data() + t * nr, nr, r.in.data() + t * rdist);
+    p.forward(r.in.data(), r.spec.data(), fct);
+    std::vector<C> spec = r.spec;
+    p.inverse(spec.data(), r.back.data(), ifct);
+    return r;
+}
+
+// A batch plan with gaps between transforms against the same batch packed: the bits depend on
+// the plan and the transform index, not on the layout. Each transform against forward of a
+// one-transform plan, and each inverse against inverse of that plan on the same spectrum,
+// within fft_tol; the gaps keep their sentinel. Returns the number of transforms whose words
+// differ from those of the one-transform plan: forward, then inverse.
+template<typename T>
+std::array<std::size_t, 2> check_batch(admiral::span<const std::size_t> shape,
+                                       std::size_t howmany, std::optional<T> fct,
+                                       std::optional<T> ifct) {
+    using C = std::complex<T>;
+    const admiral::plan_r2c<T> one(shape);
+    const std::size_t nr = one.real_size(), nc = one.cplx_size();
+    const std::size_t rdist = nr + 3, cdist = nc + 2, rows = std::max<std::size_t>(howmany, 1);
+    const auto x = make_real_input<T>(rows * nr, 0xBA7D);
+    const auto gap = run_batch<T>(shape, howmany, rdist, cdist, fct, ifct, x);
+    const auto packed = run_batch<T>(shape, howmany, nr, nc, fct, ifct, x);
+    REQUIRE(rows_differ(gap.spec.data(), cdist, packed.spec.data(), nc, nc, howmany) == 0);
+    REQUIRE(rows_differ(gap.back.data(), rdist, packed.back.data(), nr, nr, howmany) == 0);
+
+    const T sentinel = T(-7.25);
+    std::vector<C> want(rows * nc), sgot(rows * nc);
+    std::vector<T> rwant(rows * nr), rgot(rows * nr);
+    for (std::size_t t = 0; t < rows; ++t) {
+        for (std::size_t i = nc; i < cdist; ++i)
+            REQUIRE(gap.spec[t * cdist + i] == C(sentinel, sentinel));
+        for (std::size_t i = nr; i < rdist; ++i) REQUIRE(gap.back[t * rdist + i] == sentinel);
+    }
+    if (howmany == 0) {
+        REQUIRE(gap.spec[0] == C(sentinel, sentinel));
+        REQUIRE(gap.back[0] == sentinel);
+        return {0, 0};
+    }
+    for (std::size_t t = 0; t < howmany; ++t) {
+        one.forward(x.data() + t * nr, want.data() + t * nc, fct);
+        std::vector<C> s(packed.spec.data() + t * nc, packed.spec.data() + (t + 1) * nc);
+        one.inverse(s.data(), rwant.data() + t * nr, ifct);
+    }
+    std::copy_n(packed.spec.data(), rows * nc, sgot.data());
+    std::copy_n(packed.back.data(), rows * nr, rgot.data());
+    require_close(sgot, want, fft_tol<T>());
+    require_close(rgot, rwant, fft_tol<T>());
+    return {rows_differ(packed.spec.data(), nc, want.data(), nc, nc, howmany),
+            rows_differ(packed.back.data(), nr, rwant.data(), nr, nr, howmany)};
+}
+
 }
 
 TEMPLATE_TEST_CASE("plan_r2c forward_many and inverse_many give the bits of one transform",
@@ -408,5 +492,71 @@ TEMPLATE_TEST_CASE("plan_r2c forward_many and inverse_many give the bits of one 
         // One transform reads no distance; overlapping inputs of a forward are allowed.
         REQUIRE_NOTHROW(p.forward_many(x.data(), 0, s.data(), 0, 1));
         REQUIRE_NOTHROW(p.forward_many(x.data(), 1, s.data(), 9, 3));
+    }
+}
+
+TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many]",
+                   float, double, long double) {
+    using T = TestType;
+    using C = std::complex<T>;
+    using opt = std::optional<T>;
+    SECTION("rank 1") {
+        for (const std::size_t n : {1u, 2u, 3u, 4u, 5u, 8u, 15u, 16u, 17u, 18u, 31u, 64u, 100u,
+                                    256u, 1000u}) {
+            const std::size_t shape[] = {n};
+            const T inv = admiral::detail::inv_extent<T>(n);
+            for (const std::size_t howmany : {0u, 1u, 3u, 9u, 33u}) {
+                CAPTURE(n, howmany);
+                check_batch<T>(shape, howmany, opt{}, opt{});
+                check_batch<T>(shape, howmany, opt{T(0.5)}, opt{T(2) * inv});
+            }
+        }
+    }
+    SECTION("the route") {
+        // 33 rows: whole tiles of W rows for every W from 2 to 16, then one row left over.
+        // An odd M tiles at every W: n = 30 (M = 15) through the codelets, n = 150 (M = 75,
+        // past the codelet cap) through the multipass tables. n = 64 (M = 32) tiles at no W up
+        // to 16. long double has no tile route. A tile row has its own bits; the row left
+        // over and every row without tiles keep the bits of forward and inverse.
+        for (const std::size_t n : {30u, 150u}) {
+            const std::size_t tiled[] = {n};
+            for (const std::size_t d : check_batch<T>(tiled, 33, opt{}, opt{})) {
+                CAPTURE(n, d);
+                REQUIRE((std::is_same_v<T, long double> ? d == 0 : (d > 0 && d <= 32)));
+            }
+        }
+        const std::size_t untiled[] = {64};
+        for (const std::size_t d : check_batch<T>(untiled, 33, opt{}, opt{})) REQUIRE(d == 0);
+        const admiral::plan_r2c<T> one(30), p(30, 33, 30, 16);
+        const auto x = make_real_input<T>(33 * 30, 0xBA7E);
+        std::vector<C> got(33 * 16), last(16);
+        p.forward(x.data(), got.data());
+        one.forward(x.data() + 32 * 30, last.data());
+        REQUIRE(words_differ(got.data() + 32 * 16, last.data(), 16) == 0);
+    }
+    SECTION("rank 2") {
+        const std::size_t shape[] = {3, 8};
+        for (const std::size_t howmany : {1u, 3u})
+            for (const std::size_t d : check_batch<T>(shape, howmany, opt{}, opt{}))
+                REQUIRE(d == 0);
+    }
+    SECTION("sizes and distances") {
+        // real_size and cplx_size stay those of one transform; a span holds the whole batch.
+        const admiral::plan_r2c<T> p(16, 3, 16, 9);
+        REQUIRE(p.real_size() == 16);
+        REQUIRE(p.cplx_size() == 9);
+        std::vector<T> x(2 * 16 + 16);
+        std::vector<C> s(2 * 9 + 9);
+        REQUIRE_NOTHROW(p.forward(admiral::span<const T>(x), admiral::span<C>(s)));
+        REQUIRE_NOTHROW(p.inverse(admiral::span<C>(s), admiral::span<T>(x)));
+        REQUIRE_THROWS_AS(p.forward(admiral::span<const T>(x.data(), 16), admiral::span<C>(s)),
+                          admiral::size_error);
+        REQUIRE_THROWS_AS(admiral::plan_r2c<T>(16, 2, 15, 9), admiral::size_error);
+        REQUIRE_THROWS_AS(admiral::plan_r2c<T>(16, 2, 16, 8), admiral::size_error);
+        // One transform reads no distance; no transform moves nothing.
+        const admiral::plan_r2c<T> single(16, 1, 0, 0), none(16, 0, 0, 0);
+        REQUIRE_NOTHROW(single.forward(admiral::span<const T>(x.data(), 16),
+                                       admiral::span<C>(s.data(), 9)));
+        REQUIRE_NOTHROW(none.forward(admiral::span<const T>(), admiral::span<C>()));
     }
 }

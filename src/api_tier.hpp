@@ -42,15 +42,16 @@ struct real_state {
     [[nodiscard]] virtual std::size_t cplx_size() const noexcept = 0;
     virtual void forward(const T* in, std::complex<T>* out, std::optional<T> fct) const = 0;
     virtual void inverse(std::complex<T>* spec, T* out, std::optional<T> fct) const = 0;
-    // One transform at a time. float and double override with the engine row loop.
+    // One transform at a time. float and double override with the engine row loop, and a
+    // batch plan (batch true) with the tile route of nd_real_plan.
     virtual void forward_many(const T* in, std::size_t idist, std::complex<T>* out,
-                              std::size_t odist, std::size_t howmany,
-                              std::optional<T> fct) const {
+                              std::size_t odist, std::size_t howmany, std::optional<T> fct,
+                              bool /*batch*/) const {
         for (std::size_t t = 0; t < howmany; ++t) forward(in + t * idist, out + t * odist, fct);
     }
     virtual void inverse_many(std::complex<T>* spec, std::size_t idist, T* out,
-                              std::size_t odist, std::size_t howmany,
-                              std::optional<T> fct) const {
+                              std::size_t odist, std::size_t howmany, std::optional<T> fct,
+                              bool /*batch*/) const {
         for (std::size_t t = 0; t < howmany; ++t)
             inverse(spec + t * idist, out + t * odist, fct);
     }

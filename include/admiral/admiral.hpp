@@ -261,6 +261,20 @@ public:
     [[nodiscard]] plan_r2c(std::initializer_list<std::size_t> shape, const options& opts = {})
         : plan_r2c(span<const std::size_t>(shape.begin(), shape.size()), opts) {}
 
+    // A batch: `forward` and `inverse` run `howmany` transforms of this shape, with FFTW's
+    // plan_many layout at unit stride. Transform t is at `t * real_dist` in the real buffer
+    // and at `t * cplx_dist` in the complex buffer. A rank-1 batch of even size can run
+    // groups of transforms in the lanes of one vector, so the bits of transform t depend on
+    // the plan and on t, never on the buffer address. With `howmany > 1`, a `real_dist`
+    // below `real_size()` or a `cplx_dist` below `cplx_size()` throws `size_error`.
+    // `forward_many` and `inverse_many` ignore the batch and keep the bits of `forward`.
+    [[nodiscard]] plan_r2c(std::size_t size, std::size_t howmany, std::size_t real_dist,
+                           std::size_t cplx_dist, const options& opts = {})
+        : plan_r2c(span<const std::size_t>(&size, 1), howmany, real_dist, cplx_dist, opts) {}
+    [[nodiscard]] plan_r2c(span<const std::size_t> shape, std::size_t howmany,
+                           std::size_t real_dist, std::size_t cplx_dist,
+                           const options& opts = {});
+
     ~plan_r2c();
     plan_r2c(const plan_r2c&) = delete;
     plan_r2c& operator=(const plan_r2c&) = delete;
@@ -268,6 +282,7 @@ public:
     plan_r2c& operator=(plan_r2c&&) noexcept;
 
     // `out` holds `cplx_size()` elements: the LAST axis is halved to `shape.back()/2 + 1`.
+    // A batch plan runs its whole batch.
     void forward(const T* in, std::complex<T>* out, std::optional<T> fct = std::nullopt) const;
     // At rank >= 2 `inverse` overwrites `spec` while it runs. Copy `spec` first to keep it.
     void inverse(std::complex<T>* spec, T* out, std::optional<T> fct = std::nullopt) const;
@@ -295,13 +310,18 @@ public:
         inverse(spec.data(), out.data(), fct);
     }
 
+    // The sizes of one transform, also for a batch plan.
     [[nodiscard]] std::size_t real_size() const noexcept;
     [[nodiscard]] std::size_t cplx_size() const noexcept;
 
 private:
+    // A span holds the whole batch: the last transform ends at (howmany - 1) * dist + size.
     void check_sizes(std::size_t nreal, std::size_t ncplx) const {
-        if (nreal != real_size() || ncplx != cplx_size()) ADM_UNLIKELY
-            throw size_error(detail::kSizeMismatch);
+        if (nreal != extent(rdist_, real_size()) || ncplx != extent(cdist_, cplx_size()))
+            ADM_UNLIKELY throw size_error(detail::kSizeMismatch);
+    }
+    std::size_t extent(std::size_t dist, std::size_t size) const noexcept {
+        return howmany_ == 0 ? 0 : (howmany_ - 1) * dist + size;
     }
     // Transforms at a distance below their size would overlap.
     static void check_dist(std::size_t dist, std::size_t size, std::size_t howmany) {
@@ -309,6 +329,7 @@ private:
             throw size_error("plan_r2c: a transform distance is below the transform size");
     }
     std::unique_ptr<detail::real_state<T>> m;
+    std::size_t howmany_ = 1, rdist_ = 0, cdist_ = 0;
 };
 
 #if ADM_CXX20

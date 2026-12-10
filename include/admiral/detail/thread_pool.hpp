@@ -431,8 +431,9 @@ struct wake_family_row {
     static const std::size_t C0 = cores_per_socket();
     static const wake_family_row& fam = wake_family_for(P, host_cores_per_socket());
     const std::size_t Pmax = priced_bytes != 0 ? per_call_pool_cap(priced_bytes, P) : P;
-    // dhat_cyc clamps the infinite gap to the longest gap of the table.
-    constexpr double cold_gap = std::numeric_limits<double>::infinity();
+    // dhat_cyc clamps the gap to the longest gap of the table. The value is finite:
+    // -ffinite-math-only makes an infinity undefined.
+    constexpr double cold_gap = std::numeric_limits<double>::max();
     const double spawn_cyc = priced_bytes != 0 ? dhat_cyc(fam, 2, cold_gap) : 0.0;
     const std::size_t cls_i = std::min(cls, 2u);
     const bool deep = static_cast<double>(total) * 16.0 >

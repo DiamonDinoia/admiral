@@ -27,6 +27,10 @@
 #elif defined(__loongarch__) || defined(__EMSCRIPTEN__)
 // snmalloc has no architecture layer for LoongArch or WebAssembly.
 #define ADM_SCRATCH_SYSTEM_ALLOC 1
+#elif defined(__clang__) && defined(_MSC_VER) && defined(_M_ARM64)
+// snmalloc 511e91a2's aal_arm.h includes MSVC's <arm64_neon.h> under _MSC_VER, and clang-cl's
+// own NEON types conflict with it.
+#define ADM_SCRATCH_SYSTEM_ALLOC 1
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
 #define ADM_SCRATCH_SYSTEM_ALLOC 1

@@ -13,7 +13,7 @@ The error types are in `admiral/errors.hpp`. All other types are in `admiral/adm
 | `axis_plan<T>` | Transform of one axis, optionally inside a sub-box. `float` and `double` only. |
 | `strides_plan<T>` | Out-of-place transform of `nbatch` strided lines. `float` and `double` only. |
 | `options` | Holds `nthreads`, `eff`, `debug` and `pin_threads`. Each plan and each one-shot accepts it. |
-| `effort` | Selects how the plan chooses its route. The values are `estimate`, `automatic` and `measure`. |
+| `effort` | Selects how the plan chooses its route. The values are `estimate`, `automatic`, `measure` and `fast`. `fast` also prices the plan build, for a plan that runs once. |
 | `r2r_kind` | Transform kind. The values are `dct2`, `dct3`, `dst2` and `dst3`. |
 
 ## plan

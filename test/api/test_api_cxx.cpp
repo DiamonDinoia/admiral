@@ -361,11 +361,19 @@ TEMPLATE_TEST_CASE("plan_r2c forward_many and inverse_many give the bits of one 
     using C = std::complex<T>;
     using opt = std::optional<T>;
     // A one-word change and the sign of a zero imaginary part must show: the compare is not blind.
+    // valgrind computes x87 long double at 53 bits, so there the next long double after 1 rounds
+    // back to 1 and the one-ulp control has no change to see. The volatile keeps the compiler
+    // from folding the step at full precision.
     {
-        std::vector<C> a(3, C(T(1), T(0))), b = a, z = a;
-        b[1] = C(std::nextafter(T(1), T(2)), T(0));
+        const C one(T(1), T(0));
+        std::array<C, 3> a{one, one, one}, b = a, z = a;
+        volatile T step = std::nextafter(T(1), T(2));
+        b[1] = C(step, T(0));
         z[2] = C(T(1), -T(0));
-        REQUIRE(words_differ(a.data(), b.data(), a.size()) == 1);
+        if (b[1] != a[1])
+            REQUIRE(words_differ(a.data(), b.data(), a.size()) == 1);
+        else
+            WARN("one-ulp control skipped: the run time rounds the next value after 1 to 1");
         REQUIRE(words_differ(a.data(), z.data(), a.size()) == 1);
     }
     SECTION("rank 1") {

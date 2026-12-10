@@ -370,6 +370,10 @@ private:
             for (std::size_t r = b; r < e; ++r) {
                 const std::complex<T>* Xr = in + r * idist;
                 std::memcpy(c, Xr, Nh_ * sizeof(std::complex<T>));
+                // The DC imaginary part reaches only the imaginary output, but the twiddle
+                // products carry its rounding (an inf: a NaN) into the real lane. Drop it, as
+                // the even route does.
+                c[0].imag(T(0));
                 for (std::size_t k = Nh_; k < N_; ++k) c[k] = std::conj(Xr[N_ - k]);
                 inv.execute(span<std::complex<T>>(c, N_));
                 T* xr = out + r * odist;

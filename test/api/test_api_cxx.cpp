@@ -562,13 +562,15 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
 }
 
 // numpy passes its irfft input to `inverse` without a copy. At rank 1, float and double read
-// `spec` and do not change it. The test covers `inverse` of one-transform and batch plans and
+// `spec` and do not change it, and the imaginary parts at DC and at Nyquist (even sizes) do not
+// change the output bits. The test covers `inverse` of one-transform and batch plans and
 // `inverse_many`, with and without a scale, with the default options and the numpy options
-// (nthreads 0, effort::fast), and with a nonzero imaginary part at DC. 2^20 runs the threaded
-// route under nthreads 0. A greedy cover of the source lines at x86-64 SSE2 picked the sizes from
-// 1 to 80, 99, 100, 127, 128, 255, 256, 257, 1000, 1024, 4095, 4096, 65536, 65537 and 2^20.
-TEMPLATE_TEST_CASE("plan_r2c rank-1 inverse leaves spec unchanged", "[fft][real]", float,
-                   double) {
+// (nthreads 0, effort::fast). It sets those parts to inf and -0.25 in the first and last rows.
+// 2^20 runs the threaded route under nthreads 0. A greedy cover of the source lines at x86-64
+// SSE2 picked the sizes from 1 to 80, 99, 100, 127, 128, 255, 256, 257, 1000, 1024, 4095, 4096,
+// 65536, 65537 and 2^20.
+TEMPLATE_TEST_CASE("plan_r2c rank-1 inverse keeps spec and ignores its edge imaginary parts",
+                   "[fft][real]", float, double) {
     using T = TestType;
     using C = std::complex<T>;
     const admiral::options numpy_opts{0, admiral::effort::fast};
@@ -583,18 +585,33 @@ TEMPLATE_TEST_CASE("plan_r2c rank-1 inverse leaves spec unchanged", "[fft][real]
             const auto x = make_real_input<T>(rows * n, 0xC0DE + unsigned(n));
             std::vector<C> spec(rows * nc);
             batch.forward(x.data(), spec.data());
-            for (const bool dc : {false, true}) {
-                if (dc) spec[0].imag(T(0.25));
-                for (const std::optional<T> fct : {std::optional<T>{}, std::optional<T>{T(2)}}) {
-                    CAPTURE(n, opts.nthreads, dc, fct.has_value());
+            std::vector<T> want[2][3]; // [scale][call]: the outputs with the edges of forward
+            for (const bool edge : {false, true}) {
+                if (edge)
+                    for (const std::size_t r : {std::size_t{0}, rows - 1}) {
+                        spec[r * nc].imag(std::numeric_limits<T>::infinity());
+                        if (n % 2 == 0)
+                            spec[r * nc + nc - 1].imag(T(-0.25));
+                    }
+                for (int f = 0; f < 2; ++f) {
+                    const std::optional<T> fct = f ? std::optional<T>{T(2)} : std::nullopt;
                     const std::vector<C> keep = spec;
-                    std::vector<T> out(rows * n);
-                    one.inverse(spec.data(), out.data(), fct);
-                    REQUIRE(words_differ(spec.data(), keep.data(), spec.size()) == 0);
-                    batch.inverse(spec.data(), out.data(), fct);
-                    REQUIRE(words_differ(spec.data(), keep.data(), spec.size()) == 0);
-                    one.inverse_many(spec.data(), nc, out.data(), n, rows, fct);
-                    REQUIRE(words_differ(spec.data(), keep.data(), spec.size()) == 0);
+                    for (int call = 0; call < 3; ++call) {
+                        CAPTURE(n, opts.nthreads, edge, f, call);
+                        std::vector<T> out(rows * n);
+                        if (call == 0)
+                            one.inverse(spec.data(), out.data(), fct);
+                        else if (call == 1)
+                            batch.inverse(spec.data(), out.data(), fct);
+                        else
+                            one.inverse_many(spec.data(), nc, out.data(), n, rows, fct);
+                        REQUIRE(words_differ(spec.data(), keep.data(), spec.size()) == 0);
+                        std::vector<T>& w = want[f][call];
+                        if (edge)
+                            REQUIRE(words_differ(out.data(), w.data(), w.size()) == 0);
+                        else
+                            w = out;
+                    }
                 }
             }
         }

@@ -81,10 +81,14 @@ struct cache_bytes { std::size_t l2, l3, l3_cores, l3_phys_cores, l1d; };
     static const cache_bytes c = [] {
         cache_bytes d{kFallbackL2Bytes, kFallbackL3Bytes, 0, 0, kFallbackL1DBytes};
 #if defined(__linux__)
+#ifdef _SC_LEVEL2_CACHE_SIZE
         const auto pos = [](long v, std::size_t fb) { return v > 0 ? std::size_t(v) : fb; };
         d.l2  = pos(::sysconf(_SC_LEVEL2_CACHE_SIZE),  d.l2);
         d.l3  = pos(::sysconf(_SC_LEVEL3_CACHE_SIZE),  d.l3);
         d.l1d = pos(::sysconf(_SC_LEVEL1_DCACHE_SIZE), d.l1d);
+#endif
+        // shortcut: musl has no cache sysconf names, so its sizes stay at the fallbacks. Read
+        // /sys/devices/system/cpu/cpu0/cache/index*/size when musl needs the host sizes.
         for_each_sysfs_cpu("/sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list",
                            [&d](unsigned cpu) {
                                ++d.l3_cores;

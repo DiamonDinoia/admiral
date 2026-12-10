@@ -579,11 +579,15 @@ ADM_NOINLINE void dif_col_tail_fused(std::complex<T>* data, std::size_t axis_str
         });
 }
 
-template<typename T, std::size_t IP>
+// BC != 0 replaces the batch count B with a compile-time constant: the lane route's radix-4 chain
+// runs at BC = W, where the lane loop and the row index products fold. With BC == 0 the body is
+// the run-time-B kernel unchanged.
+template<typename T, std::size_t IP, std::size_t BC = 0>
 void dif_col_pass(const T* ccre, const T* ccim,
                   T* chre, T* chim,
                   std::size_t l1, std::size_t ido, std::size_t B,
                   const T* twre, const T* twim) {
+    if constexpr (BC != 0) B = BC;
     using batch = xsimd::batch<T>;
     constexpr std::size_t W = batch::size;
     const std::size_t cfull = B - B % W;
@@ -652,6 +656,47 @@ void dif_col_pass_first(const std::complex<T>* data, std::size_t axis_stride,
                                               twre, twim);
 }
 
+// dif_col_pass_first at B == W with the lanes read from W contiguous lines: lane g is the line
+// at src + g * line_dist. Each W x W block of rows transposes into a stack tile, so the gather
+// needs no pass of its own. ido % W == 0.
+template<typename T, bool Forward, std::size_t IP>
+void dif_col_pass_first_lines(const std::complex<T>* src, std::size_t line_dist,
+                              T* chre, T* chim, std::size_t ido,
+                              const T* twre, const T* twim) {
+    using batch = xsimd::batch<T>;
+    constexpr std::size_t W = batch::size;
+    alignas(batch::arch_type::alignment()) T tre[IP][W][W];
+    alignas(batch::arch_type::alignment()) T tim[IP][W][W];
+    for (std::size_t a0 = 0; a0 < ido; a0 += W) {
+        for (std::size_t j = 0; j < IP; ++j) {
+            batch rr[W], ii[W];
+            for (std::size_t g = 0; g < W; ++g)
+                aos_deinterleave<T>(
+                    reinterpret_cast<const T*>(src + g * line_dist + a0 + ido * j), rr[g], ii[g]);
+            xsimd::transpose(rr, rr + W);
+            xsimd::transpose(ii, ii + W);
+            for (std::size_t i = 0; i < W; ++i) {
+                rr[i].store_aligned(&tre[j][i][0]);
+                ii[i].store_aligned(&tim[j][i][0]);
+            }
+        }
+        for (std::size_t i = 0; i < W; ++i) {
+            const std::size_t a = a0 + i;
+            batch tr[IP], ti[IP];
+            for (std::size_t j = 0; j < IP; ++j) {
+                auto [dr, di] = plane_refs<Forward>(tr[j], ti[j]);
+                dr = batch::load_aligned(&tre[j][i][0]);
+                di = batch::load_aligned(&tim[j][i][0]);
+            }
+            dif_butterfly<T, IP>(tr, ti, [&](const auto k, batch sr, batch si) {
+                col_emit_twiddle<T>(k, sr, si, a, ido, std::size_t{0}, std::size_t{1}, W, twre,
+                                    twim, chre, chim, std::size_t{0});
+            });
+        }
+    }
+}
+
+
 // Staged last-pass admission floor: the staged split wins from chain length 1024 on both wide
 // hosts and regresses the 8 MiB L3-resident class below it.
 inline constexpr std::size_t kColdifDietMinLen = 1024;
@@ -666,12 +711,14 @@ inline constexpr std::size_t kColdifFirstMinLen = 128;
 // pass instantiation: a second clone that computes any row lets MSVC 19.51 round the clones
 // apart under /fp:fast and the output bits then move with the caller's allocator.
 
-template<typename T, bool Forward, std::size_t IP>
+// BC as in dif_col_pass.
+template<typename T, bool Forward, std::size_t IP, std::size_t BC = 0>
 void dif_col_pass_last(const T* ccre, const T* ccim,
                        std::complex<T>* data, std::size_t axis_stride,
                        std::size_t l1, [[maybe_unused]] std::size_t ido, std::size_t B,
                        [[maybe_unused]] const T* twre,
                        [[maybe_unused]] const T* twim, T scale_val = T(1)) {
+    if constexpr (BC != 0) B = BC;
     using batch = xsimd::batch<T>;
     constexpr std::size_t W = batch::size;
 

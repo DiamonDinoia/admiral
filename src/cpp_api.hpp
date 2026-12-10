@@ -205,6 +205,7 @@ struct strides_state_impl final : strides_state<T> {
     bool pin_threads;
     std::size_t len, nbatch;
     std::size_t in_stride, in_dist, out_stride, out_dist;
+    bool lanes = false;
     std::unique_ptr<thread_pool> pool;
 
     // Both axis states build on first use, not in the constructor (numpy runs one direction
@@ -214,8 +215,15 @@ struct strides_state_impl final : strides_state<T> {
         const lazy_slot<nd_axis_state<T>>& sl = is_forward ? fwd : inv;
         if (const nd_axis_state<T>* p = sl.try_get()) return *p;
         return sl.get([&] {
-            return make_nd_axis_state<T>(len, in_stride, is_forward, false, axis_threads, eff,
-                                         pin_threads, nullptr, in_stride != 1);
+            nd_axis_state<T> st = make_nd_axis_state<T>(len, in_stride, is_forward, false,
+                                                        axis_threads, eff, pin_threads, nullptr,
+                                                        in_stride != 1);
+            // The lane route's chain table. st.dif stays false: no column route.
+            if (lanes) {
+                const dif_factor_plan r4 = build_radix4_plan(len);
+                st.dtw = build_dif_twiddle_set<T>(len, &r4, false, nullptr, false, false);
+            }
+            return st;
         });
     }
 
@@ -234,6 +242,7 @@ struct strides_state_impl final : strides_state<T> {
         axis_threads =
             split_batch_threads<T>(opts.nthreads, *total, n, len_, pool, opts.pin_threads,
                                    opts.eff == admiral::effort::fast);
+        lanes = istride == 1 && ostride != 1 && odist == 1 && lane_route_wanted<T>(len_, n);
         // The pool is immutable after this constructor (run() reads it unsynchronised), so
         // the slab width is decided here. Route election is direction-independent
         // (choose_line_route reads dif alone), so the check probes the dif flag the lazy
@@ -294,8 +303,18 @@ public:
             const std::size_t pitch = st.pitch;
             const std::size_t group = std::clamp<std::size_t>(
                 cpu_cache().l2 / 2 / (pitch * sizeof(std::complex<T>)), 1, kGroup);
-            parallel_for(pool.get(), nbatch, len * nbatch,
+            // The lane route takes the whole W-line groups, the per-line plan the rest.
+            const std::size_t r_lo =
+                lanes ? apply_lines_lanes<T>(src, in_dist, dst, out_stride, len, nbatch,
+                                             is_forward, st.dtw,
+                                             fct.value_or(is_forward ? T(1)
+                                                                     : inv_extent<T>(len)),
+                                             pool.get())
+                      : 0;
+            if (r_lo == nbatch) return;
+            parallel_for(pool.get(), nbatch - r_lo, len * (nbatch - r_lo),
                          [&](std::size_t b, std::size_t e, std::size_t) {
+                             b += r_lo, e += r_lo;
                              const std::size_t gmax = std::min(group, e - b);
                              detail::soa_scratch<std::complex<T>, 1> scratch(gmax * pitch);
                              std::complex<T>* const rows = scratch.buf(0);
@@ -497,6 +516,7 @@ struct strides_state {
     bool pin_threads;
     std::size_t len, nbatch;
     std::size_t in_stride, in_dist, out_stride, out_dist;
+    bool lanes = false;
     std::unique_ptr<thread_pool> pool;
 
     // Both axis states build on first use, not in the constructor (numpy runs one direction
@@ -506,8 +526,15 @@ struct strides_state {
         const lazy_slot<nd_axis_state<T>>& sl = is_forward ? fwd : inv;
         if (const nd_axis_state<T>* p = sl.try_get()) return *p;
         return sl.get([&] {
-            return make_nd_axis_state<T>(len, in_stride, is_forward, false, axis_threads, eff,
-                                         pin_threads, nullptr, in_stride != 1);
+            nd_axis_state<T> st = make_nd_axis_state<T>(len, in_stride, is_forward, false,
+                                                        axis_threads, eff, pin_threads, nullptr,
+                                                        in_stride != 1);
+            // The lane route's chain table. st.dif stays false: no column route.
+            if (lanes) {
+                const dif_factor_plan r4 = build_radix4_plan(len);
+                st.dtw = build_dif_twiddle_set<T>(len, &r4, false, nullptr, false, false);
+            }
+            return st;
         });
     }
 
@@ -526,6 +553,7 @@ struct strides_state {
         axis_threads =
             split_batch_threads<T>(opts.nthreads, *total, n, len_, pool, opts.pin_threads,
                                    opts.eff == admiral::effort::fast);
+        lanes = istride == 1 && ostride != 1 && odist == 1 && lane_route_wanted<T>(len_, n);
         // The pool is immutable after this constructor (run() reads it unsynchronised), so
         // the slab width is decided here. Route election is direction-independent
         // (choose_line_route reads dif alone), so the check probes the dif flag the lazy
@@ -584,8 +612,18 @@ public:
             const std::size_t pitch = st.pitch;
             const std::size_t group = std::clamp<std::size_t>(
                 cpu_cache().l2 / 2 / (pitch * sizeof(std::complex<T>)), 1, kGroup);
-            parallel_for(pool.get(), nbatch, len * nbatch,
+            // The lane route takes the whole W-line groups, the per-line plan the rest.
+            const std::size_t r_lo =
+                lanes ? apply_lines_lanes<T>(src, in_dist, dst, out_stride, len, nbatch,
+                                             is_forward, st.dtw,
+                                             fct.value_or(is_forward ? T(1)
+                                                                     : inv_extent<T>(len)),
+                                             pool.get())
+                      : 0;
+            if (r_lo == nbatch) return;
+            parallel_for(pool.get(), nbatch - r_lo, len * (nbatch - r_lo),
                          [&](std::size_t b, std::size_t e, std::size_t) {
+                             b += r_lo, e += r_lo;
                              const std::size_t gmax = std::min(group, e - b);
                              detail::soa_scratch<std::complex<T>, 1> scratch(gmax * pitch);
                              std::complex<T>* const rows = scratch.buf(0);

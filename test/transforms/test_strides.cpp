@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <vector>
 
 using admiral::span;
@@ -21,18 +22,19 @@ namespace {
 // In place (matching in and out strides), the transform reads and writes dst, which starts as src.
 template<typename T>
 void check(std::size_t len, std::size_t nbatch, std::size_t in_stride, std::size_t in_dist,
-           std::size_t out_stride, std::size_t out_dist, bool forward, bool in_place = false) {
+           std::size_t out_stride, std::size_t out_dist, bool forward, bool in_place = false,
+           std::optional<T> fct = std::nullopt, const admiral::options& opts = {}) {
     const std::size_t in_n = (len - 1) * in_stride + (nbatch - 1) * in_dist + 1;
     const std::size_t out_n = (len - 1) * out_stride + (nbatch - 1) * out_dist + 1;
     const auto src = make_input<T>(in_n, 0x11E5);
     const auto orig_dst = in_place ? src : make_input<T>(out_n, 0xDE57);
     auto dst = orig_dst;
 
-    admiral::strides_plan<T> lp(len, nbatch, in_stride, in_dist, out_stride, out_dist);
+    admiral::strides_plan<T> lp(len, nbatch, in_stride, in_dist, out_stride, out_dist, opts);
     REQUIRE(lp.size() == len * nbatch);
     const std::complex<T>* from = in_place ? dst.data() : src.data();
-    if (forward) lp.forward(from, dst.data());
-    else         lp.inverse(from, dst.data());
+    if (forward) lp.forward(from, dst.data(), fct);
+    else         lp.inverse(from, dst.data(), fct);
 
     admiral::plan<T> ref(len);
     std::vector<std::complex<T>> want(out_n);
@@ -40,8 +42,8 @@ void check(std::size_t len, std::size_t nbatch, std::size_t in_stride, std::size
     for (std::size_t l = 0; l < nbatch; ++l) {
         std::vector<std::complex<T>> line(len);
         for (std::size_t p = 0; p < len; ++p) line[p] = src[p * in_stride + l * in_dist];
-        if (forward) ref.forward(span<std::complex<T>>(line));
-        else         ref.inverse(span<std::complex<T>>(line));
+        if (forward) ref.forward(span<std::complex<T>>(line), fct);
+        else         ref.inverse(span<std::complex<T>>(line), fct);
         for (std::size_t p = 0; p < len; ++p) {
             const std::size_t i = p * out_stride + l * out_dist;
             want[i] = line[p];
@@ -84,6 +86,50 @@ TEMPLATE_TEST_CASE("strides_plan matches per-line plan", "[transforms][strides]"
         check<T>(256, 129, 129, 1, 129, 1, forward, true);
         check<T>(200, 101, 101, 1, 101, 1, forward, true);
         check<T>(256, 129, 129, 1, 129, 1, forward);
+    }
+}
+
+// The lane route (in_stride 1, out_dist 1, out_stride != 1): one slab, a per-line tail of W - 1
+// lines, and two slabs plus a partial slab and a tail, at a packed, a padded and a power-of-two
+// out stride. A host where lane_route_wanted is false runs the same cases on the per-line plan.
+TEMPLATE_TEST_CASE("strides_plan lane route matches per-line plan",
+                   "[transforms][strides][numerics]", float, double) {
+    using T = TestType;
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr std::size_t KW = admiral::detail::lane_slab_lines<T>();
+    for (const bool forward : {true, false})
+        for (const std::size_t len : {4 * W, std::size_t{64}, std::size_t{256}})
+            for (const std::size_t nb : {KW, KW + W - 1, 2 * KW + W + 1}) {
+                check<T>(len, nb, 1, len, nb, 1, forward);
+                check<T>(len, nb, 1, len + 3, nb + 5, 1, forward);
+                check<T>(len, nb, 1, len, 512, 1, forward);
+            }
+    admiral::options opts;
+    opts.nthreads = 4;
+    for (const bool forward : {true, false})
+        check<T>(256, 129, 1, 256, 129, 1, forward, false, T(2.5), opts);
+
+    // Within the route the bits do not depend on the out stride.
+    constexpr std::size_t len = 256, nb = 2 * KW + W + 1;
+    const auto src = make_input<T>(len * nb, 0x1A4E);
+    for (const bool forward : {true, false}) {
+        std::vector<std::complex<T>> first;
+        for (const std::size_t os : {nb, nb + 5, std::size_t{512}}) {
+            std::vector<std::complex<T>> dst((len - 1) * os + nb);
+            admiral::strides_plan<T> sp(len, nb, 1, len, os, 1);
+            if (forward) sp.forward(src.data(), dst.data());
+            else         sp.inverse(src.data(), dst.data());
+            std::vector<std::complex<T>> got(len * nb);
+            for (std::size_t p = 0; p < len; ++p)
+                std::copy_n(dst.begin() + std::ptrdiff_t(p * os), nb,
+                            got.begin() + std::ptrdiff_t(p * nb));
+            if (first.empty()) {
+                first = got;
+                continue;
+            }
+            INFO("out_stride " << os << (forward ? " forward" : " inverse"));
+            REQUIRE(std::memcmp(got.data(), first.data(), got.size() * sizeof(got[0])) == 0);
+        }
     }
 }
 

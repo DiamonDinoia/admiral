@@ -384,6 +384,62 @@ void move_run(std::complex<T>* line, std::size_t inner, std::size_t len, std::si
     move_run_scalar<Gather>(line, inner, 0, len, gw, buf, pitch);
 }
 
+// Lines per lane-route slab: a slab row is 4 cache lines of output, so the row copy writes
+// whole lines at any out stride.
+template<typename T>
+[[nodiscard]] constexpr std::size_t lane_slab_lines() {
+    return std::max(xsimd::batch<T>::size, 4 * kCacheLine / sizeof(std::complex<T>));
+}
+
+// The lane route of a strided batch with contiguous lines in and rows out (in_stride 1,
+// out_dist 1, out_stride != 1): the radix-4 column chain runs W lines at a time, lane g = line g,
+// in place of the per-line plan and its scatter. Its bits are not the per-line plan's, so these
+// batches do not match the same input written to another output layout. Contract: the chain
+// scratch (4 planes of len * W) fits L1, len is below kColdifDietMinLen (no staged last pass),
+// and the ISA has fewer than 32 vector registers (with 32, the per-line kernel keeps its
+// radix-8/16 steps in registers). A batch fills one slab.
+template<typename T>
+[[nodiscard]] inline bool lane_route_wanted(std::size_t len, std::size_t nbatch) {
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    return poet::vector_register_count() < 32 && detail::has_single_bit(len) && len >= 4 * W &&
+           len < kColdifDietMinLen && nbatch >= lane_slab_lines<T>() &&
+           4 * sizeof(T) * len * W <= cpu_cache().l1d;
+}
+
+// Runs the first nbatch - nbatch % W lines through the lane route (out_dist 1) and returns that
+// count. Each slab of up to lane_slab_lines lines collects whole output rows, then one copy per
+// row moves them to out.
+template<typename T>
+std::size_t apply_lines_lanes(const std::complex<T>* src, std::size_t in_dist,
+                              std::complex<T>* dst, std::size_t out_stride, std::size_t len,
+                              std::size_t nbatch, bool forward, const dif_twiddle_set<T>& tw,
+                              T scale, thread_pool* pool) {
+    using batch = xsimd::batch<T>;
+    constexpr std::size_t W = batch::size;
+    constexpr std::size_t KW = lane_slab_lines<T>();
+    const std::size_t nl = nbatch - nbatch % W;
+    parallel_for(pool, (nl + KW - 1) / KW, len * nl,
+                 [&](std::size_t b, std::size_t e, std::size_t) {
+        soa_scratch<T, 4> sc(len * W);
+        soa_scratch<std::complex<T>, 1> slab_sc(len * KW);
+        std::complex<T>* const slab = slab_sc.buf(0);
+        for (std::size_t r0 = b * KW; r0 < std::min(e * KW, nl); r0 += KW) {
+            const std::size_t gw = std::min(KW, nl - r0);
+            for (std::size_t k = 0; k < gw; k += W)
+                col_dif_dispatch<T>(forward, slab + k, len, gw, W, sc.buf(0), sc.buf(1),
+                                    sc.buf(2), sc.buf(3), tw, scale, src + (r0 + k) * in_dist,
+                                    in_dist, true);
+            for (std::size_t p = 0; p < len; ++p) {
+                const T* s = reinterpret_cast<const T*>(slab + p * gw);
+                T* d = reinterpret_cast<T*>(dst + p * out_stride + r0);
+                for (std::size_t q = 0; q < 2 * gw; q += W)
+                    batch::load_unaligned(s + q).store_unaligned(d + q);
+            }
+        }
+    });
+    return nl;
+}
+
 // Tile-advance loop shared by the four col-route lambda arms in apply_lines_strided{,_oop}
 // (codelet and col_dif dispatch, in-place and out): walk units [b, e) as (run, tile),
 // dispatch on the tile run [c0, c0 + bc) and rebase the line pointer(s) when the tile

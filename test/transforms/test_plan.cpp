@@ -4,6 +4,7 @@
 #include "utils/reference.hpp"
 #include <admiral/admiral.hpp>
 #include <admiral/detail/plan.hpp>
+#include <algorithm>
 #include <vector>
 #include <complex>
 #include <cmath>
@@ -573,15 +574,21 @@ TEMPLATE_TEST_CASE("effort::measure races the large route serially past the cost
     static_cast<void>(build(admiral::effort::estimate));
     const auto [est_ns, est_route] = build(admiral::effort::estimate);
 
-    // One transform of the elected route, warmed, is the unit the race spends.
+    // One transform of the elected route, warmed, is the unit the race spends. The unit is the
+    // least of three: in a gcov build two transforms of one sample took longer than the whole
+    // measure build with its four.
     std::vector<std::complex<T>> in(n), out(n);
     for (std::size_t i = 0; i < n; ++i)
         in[i] = {T(0.5 * int(i % 7) - 1), T(0.25 * int(i % 5) - 0.5)};
     const admiral::detail::plan_impl<T> ref(n, true, 1, nullptr, admiral::effort::estimate);
     ref.execute(in.data(), out.data());
-    const auto e0 = clock::now();
-    ref.execute(in.data(), out.data());
-    const double exec_ns = std::chrono::duration<double, std::nano>(clock::now() - e0).count();
+    double exec_ns = std::numeric_limits<double>::max();
+    for (int r = 0; r < 3; ++r) {
+        const auto e0 = clock::now();
+        ref.execute(in.data(), out.data());
+        exec_ns = std::min(
+            exec_ns, std::chrono::duration<double, std::nano>(clock::now() - e0).count());
+    }
 
     const auto [meas_ns, meas_route] = build(admiral::effort::measure);
     CAPTURE(est_ns, est_route, exec_ns, meas_ns, meas_route);

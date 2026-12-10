@@ -320,7 +320,7 @@ TEST_CASE("a runtime table entry stays within the memo accuracy contract", "[ct_
 }
 
 TEST_CASE("ct_sincos_turns matches libm at the long double fold precision",
-          "[ct_math][numerics][longdouble][emu-skip]") {
+          "[ct_math][numerics][longdouble]") {
     if constexpr (std::numeric_limits<long double>::digits > 106) {
         // Detect a broken libm oracle at run time and say so. The dd series referees sinl here
         // and resolves about 2^-100: agreement within 4096 long double eps proves sinl usable,

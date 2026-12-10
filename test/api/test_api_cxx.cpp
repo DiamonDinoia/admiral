@@ -560,3 +560,43 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
         REQUIRE_NOTHROW(none.forward(admiral::span<const T>(), admiral::span<C>()));
     }
 }
+
+// numpy passes its irfft input to `inverse` without a copy. At rank 1, float and double read
+// `spec` and do not change it. The test covers `inverse` of one-transform and batch plans and
+// `inverse_many`, with and without a scale, with the default options and the numpy options
+// (nthreads 0, effort::fast), and with a nonzero imaginary part at DC. 2^20 runs the threaded
+// route under nthreads 0. A greedy cover of the source lines at x86-64 SSE2 picked the sizes from
+// 1 to 80, 99, 100, 127, 128, 255, 256, 257, 1000, 1024, 4095, 4096, 65536, 65537 and 2^20.
+TEMPLATE_TEST_CASE("plan_r2c rank-1 inverse leaves spec unchanged", "[fft][real]", float,
+                   double) {
+    using T = TestType;
+    using C = std::complex<T>;
+    const admiral::options numpy_opts{0, admiral::effort::fast};
+    for (const std::size_t n :
+         {1u,  3u,  6u,  10u,  16u,  18u,   19u,   24u,   32u,    35u,    62u,     66u,
+          67u, 68u, 69u, 255u, 257u, 1000u, 4095u, 4096u, 65536u, 65537u, 1u << 20}) {
+        for (const admiral::options& opts : {admiral::options{}, numpy_opts}) {
+            const admiral::plan_r2c<T> one(n, opts);
+            const std::size_t nc = one.cplx_size();
+            const std::size_t rows = n <= 4096 ? 33 : 1;
+            const admiral::plan_r2c<T> batch(n, rows, n, nc, opts);
+            const auto x = make_real_input<T>(rows * n, 0xC0DE + unsigned(n));
+            std::vector<C> spec(rows * nc);
+            batch.forward(x.data(), spec.data());
+            for (const bool dc : {false, true}) {
+                if (dc) spec[0].imag(T(0.25));
+                for (const std::optional<T> fct : {std::optional<T>{}, std::optional<T>{T(2)}}) {
+                    CAPTURE(n, opts.nthreads, dc, fct.has_value());
+                    const std::vector<C> keep = spec;
+                    std::vector<T> out(rows * n);
+                    one.inverse(spec.data(), out.data(), fct);
+                    REQUIRE(words_differ(spec.data(), keep.data(), spec.size()) == 0);
+                    batch.inverse(spec.data(), out.data(), fct);
+                    REQUIRE(words_differ(spec.data(), keep.data(), spec.size()) == 0);
+                    one.inverse_many(spec.data(), nc, out.data(), n, rows, fct);
+                    REQUIRE(words_differ(spec.data(), keep.data(), spec.size()) == 0);
+                }
+            }
+        }
+    }
+}

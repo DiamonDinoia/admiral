@@ -285,6 +285,7 @@ public:
     // A batch plan runs its whole batch.
     void forward(const T* in, std::complex<T>* out, std::optional<T> fct = std::nullopt) const;
     // At rank >= 2 `inverse` overwrites `spec` while it runs. Copy `spec` first to keep it.
+    // At rank 1, float and double do not change `spec`. Long double can overwrite it.
     void inverse(std::complex<T>* spec, T* out, std::optional<T> fct = std::nullopt) const;
 
     void forward(span<const T> in, span<std::complex<T>> out,

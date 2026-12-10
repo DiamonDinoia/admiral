@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <complex>
 #include <cstddef>
 #include <type_traits>
@@ -65,14 +64,6 @@ struct dup_imag {
     static constexpr std::size_t get(std::size_t i, std::size_t) { return i | 1; }
 };
 
-// Xor with this mask changes the sign of each imaginary word: the conjugate.
-template <typename T, std::size_t L>
-ADM_CONSTEVAL std::array<T, L> conj_mask() {
-    std::array<T, L> m{};
-    for (std::size_t i = 1; i < L; i += 2) m[i] = T(-0.0);
-    return m;
-}
-
 template <typename T>
 inline constexpr bool kRecombineSimd = std::is_same_v<T, float> || std::is_same_v<T, double>;
 
@@ -100,7 +91,6 @@ ADM_ALWAYS_INLINE std::size_t even_recombine_simd(const std::complex<T>* in,
         using A = typename R::arch_type;
         using index = xsimd::as_unsigned_integer_t<T>;
         constexpr std::size_t P = L / 2;  // complex values in one register
-        constexpr auto cw = conj_mask<T, L>();
         // 128-bit registers take the xor form. The pinned xsimd has no fmas kernel for them
         // under FMA3, and at x86-64-v3 its fallback adds an xor and a blend to each fmas.
         constexpr bool fmaddsub = kGranuleFmaddsub && sizeof(R) >= 32;
@@ -148,14 +138,14 @@ ADM_ALWAYS_INLINE std::size_t even_recombine_simd(const std::complex<T>* in,
                     x.store_unaligned(reinterpret_cast<T*>(out + k) + r * L);
                     m[r] = rev(xsimd::fmas(R(T(-2)), u, x));
                 } else {
-                    const R cm = R::load_unaligned(cw.data());
-                    const R cb = xsimd::bitwise_xor(b[r], cm), trc = xsimd::bitwise_xor(tr, cm);
+                    // granule_flip<1> changes the sign of each imaginary word: the conjugate.
+                    const R cb = granule_flip<1>(b[r]), trc = granule_flip<1>(tr);
                     const R s = (a[r] + cb) * h, e = (a[r] - cb) * h;
                     const R es = xsimd::swizzle(e, swap_pair);
                     const R x = xsimd::fma(e, ti, Forward ? xsimd::fma(es, trc, s)
                                                           : xsimd::fnma(es, trc, s));
                     x.store_unaligned(reinterpret_cast<T*>(out + k) + r * L);
-                    m[r] = rev(xsimd::bitwise_xor(xsimd::fms(R(T(2)), s, x), cm));
+                    m[r] = rev(granule_flip<1>(xsimd::fms(R(T(2)), s, x)));
                 }
             }
             m[0].store_unaligned(reinterpret_cast<T*>(out + lo) + L);

@@ -30,6 +30,31 @@ struct fr_swap_pair {
     static constexpr std::size_t get(std::size_t i, std::size_t) { return i ^ 1; }
 };
 
+// The top bit at each lane of parity Parity: the sign mask of granule_flip.
+template<typename U, std::size_t Parity>
+struct top_bit_at {
+    static constexpr U get(std::size_t i, std::size_t) {
+        return i % 2 == Parity ? U(U(1) << (sizeof(U) * 8 - 1)) : U(0);
+    }
+};
+
+// Sign flips go through top-bit INTEGER masks: an FP pool of -0.0 entries is a constant
+// the FP folder may rewrite under -ffast-math (gcc 13.3 at -O3 -ffast-math carries
+// granule_rot_pos_i's function-scope {-0.0,+0.0,...} pool to {+0.0,-0.0,...} and inverts
+// every odd output of the 12-point col body at v3). The integer mask folds identically
+// on every compiler, and the integer xor lowers to the same vxorps-class op. The mask is a
+// batch constant: gcc keeps it in a register over a loop. The lddqu of a static array that
+// load_unaligned emits stays at each use (3 in each recombine loop, 33 in inst_nd_f at v4).
+template<std::size_t Parity, typename V>
+ADM_ALWAYS_INLINE V granule_flip(V u) {
+    using T = typename V::value_type;
+    using U = xsimd::as_unsigned_integer_t<T>;
+    constexpr auto mask =
+        xsimd::make_batch_constant<U, top_bit_at<U, Parity>, typename V::arch_type>();
+    return xsimd::bitwise_cast<T>(
+        xsimd::bitwise_xor(xsimd::bitwise_cast<U>(u), mask.as_batch()));
+}
+
 // x86 targets with 256-bit registers and no AVX-512 (x86-64-v3). On Zen 2 and Zen 3 a permute
 // of 64-bit words across the two 128-bit lanes (vpermpd, vpermq) takes 2 uops and latency 6.
 // A lane select (vperm2f128, vinsertf128) or an in-lane unpack takes 1 uop on all x86 cores.

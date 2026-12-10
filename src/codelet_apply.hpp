@@ -713,6 +713,14 @@ void col_codelet_apply(const std::complex<T>* in, std::size_t in_inner,
     col_codelet_body<N, T>(in, in_inner, out, out_inner, ncols, scale, Forward);
 }
 
+// The W-row r2c/c2r tile: one forward DFT of N per lane, split planes, out of place. The tile
+// runs the inverse as this forward on swapped planes, so one instance serves both directions.
+template<unsigned N, typename T>
+void tile_codelet_apply(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
+                        xsimd::batch<T>* yre, xsimd::batch<T>* yim) {
+    kernel_batched<N, T, true, xsimd::batch<T>>::apply(xre, xim, 1, yre, yim);
+}
+
 }
 }
 

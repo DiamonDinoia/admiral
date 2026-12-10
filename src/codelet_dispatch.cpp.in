@@ -160,6 +160,28 @@ void col_codelet_dispatch(bool forward, const std::complex<T>* in, std::size_t i
 template void col_codelet_dispatch<float >(bool, const std::complex<float>*,  std::size_t, std::complex<float>*,  std::size_t, std::size_t, std::size_t, float);
 template void col_codelet_dispatch<double>(bool, const std::complex<double>*, std::size_t, std::complex<double>*, std::size_t, std::size_t, std::size_t, double);
 
+// Tile-codelet dispatch (r2c/c2r W-row tiles): the same catalog and the same cap of 64 as the
+// col dispatch, so an extra at or below 64 takes the chain and nothing past 64 gets an arm.
+template<typename T>
+struct tile_codelet_invoke {
+    template<std::size_t N>
+    void operator()(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
+                    xsimd::batch<T>* yre, xsimd::batch<T>* yim) const {
+        if constexpr (N <= 64) tile_codelet_apply<N, T>(xre, xim, yre, yim);
+    }
+};
+
+template<typename T>
+void tile_codelet_dispatch(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
+                           xsimd::batch<T>* yre, xsimd::batch<T>* yim, std::size_t N) {
+@ADM_CODELET_EXTRA_DISPATCH_TILE@
+    poet::dispatch(tile_codelet_invoke<T>{}, poet::dispatch_param<codelet_catalog_seq>{N},
+                   xre, xim, yre, yim);
+}
+
+template void tile_codelet_dispatch<float >(const xsimd::batch<float>*,  const xsimd::batch<float>*,  xsimd::batch<float>*,  xsimd::batch<float>*,  std::size_t);
+template void tile_codelet_dispatch<double>(const xsimd::batch<double>*, const xsimd::batch<double>*, xsimd::batch<double>*, xsimd::batch<double>*, std::size_t);
+
 template void codelet_dispatch<float,  true >(const std::complex<float>*,  std::complex<float>*,  std::size_t);
 template void codelet_dispatch<float,  false>(const std::complex<float>*,  std::complex<float>*,  std::size_t);
 template void codelet_dispatch<double, true >(const std::complex<double>*, std::complex<double>*, std::size_t);

@@ -34,6 +34,7 @@ set(ADM_CODELET_EXTRA_FN "")
 set(ADM_CODELET_EXTRA_DISPATCH_MANY "")
 set(ADM_CODELET_EXTRA_DISPATCH_MANY_OOP "")
 set(ADM_CODELET_EXTRA_DISPATCH_COL "")
+set(ADM_CODELET_EXTRA_DISPATCH_TILE "")
 foreach(CODELET_N IN LISTS ADM_CODELET_EXTRA_SIZES)
     if(NOT CODELET_N IN_LIST ADM_CODELET_RANGE_SIZES)
         string(APPEND ADM_CODELET_EXTRA_DISPATCH
@@ -61,6 +62,11 @@ foreach(CODELET_N IN LISTS ADM_CODELET_EXTRA_SIZES)
                 "    if (N == ${CODELET_N}) {\n"
                 "        if (forward) col_codelet_apply<${CODELET_N}, T, true >(in, in_inner, out, out_inner, ncols, scale);\n"
                 "        else         col_codelet_apply<${CODELET_N}, T, false>(in, in_inner, out, out_inner, ncols, scale);\n"
+                "        return;\n"
+                "    }\n")
+            string(APPEND ADM_CODELET_EXTRA_DISPATCH_TILE
+                "    if (N == ${CODELET_N}) {\n"
+                "        tile_codelet_apply<${CODELET_N}, T>(xre, xim, yre, yim);\n"
                 "        return;\n"
                 "    }\n")
         endif()
@@ -91,6 +97,7 @@ set(ADM_CODELET_GENERATED "")
 set(ADM_CODELET_EXTERN "")
 foreach(CODELET_N IN LISTS ADM_CODELET_SIZES)
     set(CODELET_COL_INST "")
+    set(CODELET_TILE_INST "")
     if(NOT CODELET_N GREATER 64)
         # One string, not four: `set()` with four arguments builds a LIST, and substituting a
         # list into the template joins it with `;`, which clang rejects under -Wextra-semi.
@@ -99,6 +106,9 @@ foreach(CODELET_N IN LISTS ADM_CODELET_SIZES)
             "template void col_codelet_apply<${CODELET_N}, float,  false>(const std::complex<float>*, std::size_t, std::complex<float>*, std::size_t, std::size_t, float);\n"
             "template void col_codelet_apply<${CODELET_N}, double, true >(const std::complex<double>*, std::size_t, std::complex<double>*, std::size_t, std::size_t, double);\n"
             "template void col_codelet_apply<${CODELET_N}, double, false>(const std::complex<double>*, std::size_t, std::complex<double>*, std::size_t, std::size_t, double);\n")
+        string(CONCAT CODELET_TILE_INST
+            "template void tile_codelet_apply<${CODELET_N}, float >(const xsimd::batch<float>*, const xsimd::batch<float>*, xsimd::batch<float>*, xsimd::batch<float>*);\n"
+            "template void tile_codelet_apply<${CODELET_N}, double>(const xsimd::batch<double>*, const xsimd::batch<double>*, xsimd::batch<double>*, xsimd::batch<double>*);\n")
     endif()
     configure_file(
         ${CMAKE_CURRENT_SOURCE_DIR}/codelet_instance.cpp.in

@@ -83,48 +83,52 @@ private:
     using V = xsimd::batch<T>;
     static constexpr std::size_t W = V::size;
 
-    static bool multipass_supported(std::size_t M) {
-        const auto fp = admiral::detail::build_dif_factor_plan<T>(M);
+    static bool multipass_supported(const admiral::detail::dif_factor_plan& fp) {
         if (fp.count == 0) return false;
         for (std::size_t p = 0; p < fp.count; ++p)
             if (!in_seq(admiral::detail::dif_radix_set{}, fp.radices[p])) return false;
         return true;
     }
 
-    // The batched tile path runs W rows through one ping-pong vector scratch of
-    // 2 * W * N_ * sizeof(T) bytes and a W-wide transpose at both ends. The rule:
-    // batch the rows only while the tile path measures faster. Measured on this
-    // host at 512 rows, for widths from W=4 to W=16: the tile is 1.2x to 1.7x
-    // faster than the one-row path up to N = 1024 at f32 and N = 512 at f64, and
-    // slower past that. One row of half-spectrum within 4 KiB keeps every
-    // measured win and rejects every measured loss.
-    bool tile_fits_l1() const {
-        return N_ * sizeof(T) <= 4096;
+    // A tile runs W rows in the W lanes of each vector, so its passes fill every lane at any M.
+    // The one-row route fills a vector from the power-of-two part of M. Tiles pay a transpose
+    // at both ends, so they run only where that part is below W.
+    // shortcut: the rule does not see how fast the one-row route runs a given M; where that
+    // route runs near the tile rate, the tile loses. A per-M row cost would replace the rule.
+    bool tiles_fill_lanes() const {
+        return (M_ & (~M_ + 1)) < W;
+    }
+
+    // Whole W-row tiles at row distances idist and odist; returns the rows done.
+    std::size_t r2c_tiles(const T* in, std::size_t idist, std::complex<T>* out,
+                          std::size_t odist, std::size_t rows, thread_pool* pool) const {
+        if (!(rows >= W && tiles_fill_lanes() && tiles_batched())) return 0;
+        lazy_tables();
+        const std::size_t ntiles = rows / W;
+        run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
+            r2c_even_tile(in + t * W * idist, idist, out + t * W * odist, odist, sc);
+        });
+        return ntiles * W;
+    }
+
+    std::size_t c2r_tiles(const std::complex<T>* in, std::size_t idist, T* out,
+                          std::size_t odist, std::size_t rows, thread_pool* pool) const {
+        if (!(rows >= W && tiles_fill_lanes() && tiles_batched())) return 0;
+        lazy_tables();
+        const std::size_t ntiles = rows / W;
+        run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
+            c2r_even_tile(in + t * W * idist, idist, out + t * W * odist, odist, sc);
+        });
+        return ntiles * W;
     }
 
     void r2c_even(const T* in, std::complex<T>* out, std::size_t rows, thread_pool* pool) const {
-        std::size_t done = 0;
-        if (rows >= W && tile_fits_l1() && tiles_batched()) {
-            lazy_tables();
-            const std::size_t ntiles = rows / W;
-            run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
-                r2c_even_tile(in + t * W * N_, out + t * W * Nh_, sc);
-            });
-            done = ntiles * W;
-        }
+        const std::size_t done = r2c_tiles(in, N_, out, Nh_, rows, pool);
         r2c_even_scalar(in + done * N_, N_, out + done * Nh_, Nh_, rows - done);
     }
 
     void c2r_even(const std::complex<T>* in, T* out, std::size_t rows, thread_pool* pool) const {
-        std::size_t done = 0;
-        if (rows >= W && tile_fits_l1() && tiles_batched()) {
-            lazy_tables();
-            const std::size_t ntiles = rows / W;
-            run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
-                c2r_even_tile(in + t * W * Nh_, out + t * W * N_, sc);
-            });
-            done = ntiles * W;
-        }
+        const std::size_t done = c2r_tiles(in, Nh_, out, N_, rows, pool);
         c2r_even_scalar(in + done * Nh_, Nh_, out + done * N_, N_, rows - done);
     }
 
@@ -162,7 +166,8 @@ private:
         return {Zer - Zoi, Zei + Zor};
     }
 
-    void r2c_even_tile(const T* in, std::complex<T>* out, V* scratch) const {
+    void r2c_even_tile(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                       V* scratch) const {
         const std::size_t M = M_, half = N_ / 2;
         V* cur_re = scratch;         V* cur_im = scratch + M;
         V* nxt_re = scratch + 2 * M; V* nxt_im = scratch + 3 * M;
@@ -171,20 +176,20 @@ private:
         std::size_t j = 0;
         for (; j + H <= M; j += H) {
             V t[W];
-            poet::static_for<0, W>([&](auto l) { t[l] = V::load_unaligned(in + l * N_ + 2 * j); });
+            poet::static_for<0, W>([&](auto l) { t[l] = V::load_unaligned(in + l * idist + 2 * j); });
             xsimd::transpose(t, t + W);
             poet::static_for<0, H>([&](auto m) { cur_re[j + m] = t[2 * m]; cur_im[j + m] = t[2 * m + 1]; });
         }
         for (; j < M; ++j) {
             alignas(V) T zr[W], zi[W];
             for (std::size_t l = 0; l < W; ++l) {
-                const T* xr = in + l * N_;
+                const T* xr = in + l * idist;
                 zr[l] = xr[2 * j]; zi[l] = xr[2 * j + 1];
             }
             cur_re[j] = V::load_aligned(zr);
             cur_im[j] = V::load_aligned(zi);
         }
-        const auto G = vp::multipass_run<T, true, V>(tab_, cur_re, cur_im, nxt_re, nxt_im);
+        const auto G = tile_dft<true>(cur_re, cur_im, nxt_re, nxt_im);
         const V* Gre = G.first;
         const V* Gim = G.second;
 
@@ -204,7 +209,7 @@ private:
             });
             xsimd::transpose(t, t + W);
             poet::static_for<0, W>([&](auto l) {
-                t[l].store_unaligned(reinterpret_cast<T*>(out + l * Nh_ + k));
+                t[l].store_unaligned(reinterpret_cast<T*>(out + l * odist + k));
             });
         }
         for (; k <= half; ++k) {
@@ -217,11 +222,12 @@ private:
             alignas(V) T xr[W], xi[W];
             Xr.store_aligned(xr); Xi.store_aligned(xi);
             for (std::size_t l = 0; l < W; ++l)
-                out[l * Nh_ + k] = std::complex<T>(xr[l], xi[l]);
+                out[l * odist + k] = std::complex<T>(xr[l], xi[l]);
         }
     }
 
-    void c2r_even_tile(const std::complex<T>* in, T* out, V* scratch) const {
+    void c2r_even_tile(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
+                       V* scratch) const {
         const std::size_t M = M_;
         V* cur_re = scratch;         V* cur_im = scratch + M;
         V* nxt_re = scratch + 2 * M; V* nxt_im = scratch + 3 * M;
@@ -235,8 +241,8 @@ private:
             V tk[W], tm[W];
             const std::size_t mb = M - k - H + 1;
             poet::static_for<0, W>([&](auto l) {
-                tk[l] = V::load_unaligned(reinterpret_cast<const T*>(in + l * Nh_ + k));
-                tm[l] = V::load_unaligned(reinterpret_cast<const T*>(in + l * Nh_ + mb));
+                tk[l] = V::load_unaligned(reinterpret_cast<const T*>(in + l * idist + k));
+                tm[l] = V::load_unaligned(reinterpret_cast<const T*>(in + l * idist + mb));
             });
             xsimd::transpose(tk, tk + W);
             xsimd::transpose(tm, tm + W);
@@ -256,7 +262,7 @@ private:
         for (; k < M; ++k) {
             alignas(V) T xkr[W], xki[W], xmr[W], xmi[W];
             for (std::size_t l = 0; l < W; ++l) {
-                const std::complex<T>* Xr = in + l * Nh_;
+                const std::complex<T>* Xr = in + l * idist;
                 // k == 0 pairs DC with Nyquist: imaginary parts ignored.
                 xkr[l] = Xr[k].real();     xki[l] = (k == 0) ? T(0) : Xr[k].imag();
                 xmr[l] = Xr[M - k].real(); xmi[l] = (k == 0) ? T(0) : Xr[M - k].imag();
@@ -269,7 +275,7 @@ private:
             cur_re[k] = Zr;
             cur_im[k] = Zi;
         }
-        const auto G = vp::multipass_run<T, false, V>(tab_, cur_re, cur_im, nxt_re, nxt_im);
+        const auto G = tile_dft<false>(cur_re, cur_im, nxt_re, nxt_im);
         const V* Gre = G.first;
         const V* Gim = G.second;
 
@@ -278,14 +284,14 @@ private:
             V t[W];
             poet::static_for<0, H>([&](auto m) { t[2 * m] = Gre[j + m]; t[2 * m + 1] = Gim[j + m]; });
             xsimd::transpose(t, t + W);
-            poet::static_for<0, W>([&](auto l) { t[l].store_unaligned(out + l * N_ + 2 * j); });
+            poet::static_for<0, W>([&](auto l) { t[l].store_unaligned(out + l * odist + 2 * j); });
         }
         for (; j < M; ++j) {
             alignas(V) T zr[W], zi[W];
             Gre[j].store_aligned(zr);
             Gim[j].store_aligned(zi);
             for (std::size_t l = 0; l < W; ++l) {
-                T* xr = out + l * N_;
+                T* xr = out + l * odist;
                 xr[2 * j] = zr[l]; xr[2 * j + 1] = zi[l];
             }
         }
@@ -293,6 +299,8 @@ private:
 
     void r2c_even_scalar(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
                          std::size_t rows) const {
+        // Whole tiles can take every row: the twin builds only for a row that runs it.
+        if (rows == 0) return;
         const plan_impl<T>& fwd = lazy_fwd();
         const std::size_t M = M_;
         for (std::size_t r = 0; r < rows; ++r) {
@@ -306,6 +314,8 @@ private:
 
     void c2r_even_scalar(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
                          std::size_t rows) const {
+        // Whole tiles can take every row: the twin builds only for a row that runs it.
+        if (rows == 0) return;
         const plan_impl<T>& inv = lazy_inv();
         const std::size_t M = M_;
         for (std::size_t r = 0; r < rows; ++r) {
@@ -424,13 +434,30 @@ private:
         });
     }
 
+    // A catalog half length up to the col cap runs fixed codelets across the lanes, with its
+    // twiddles in the code; any other runs the multipass tables.
+    bool tile_codelet() const { return M_ <= kFourStepLeafMax && is_codelet_catalog(M_); }
+
+    // The c2c of M on the tile planes. The inverse is the forward DFT on swapped planes.
+    template<bool Forward>
+    std::pair<const V*, const V*> tile_dft(V* cur_re, V* cur_im, V* nxt_re, V* nxt_im) const {
+        if (!tile_codelet())
+            return vp::multipass_run<T, Forward, V>(tab_, cur_re, cur_im, nxt_re, nxt_im);
+        if (Forward) tile_codelet_dispatch<T>(cur_re, cur_im, nxt_re, nxt_im, M_);
+        else         tile_codelet_dispatch<T>(cur_im, cur_re, nxt_im, nxt_re, M_);
+        return {nxt_re, nxt_im};
+    }
+
     // The batched tile tables matter only when a call brings at least W rows; a per-call
     // numpy rfft brings one. The supported check and the table build move behind the first
     // tile-capable call. The tables fill the same values whenever they run.
     bool tiles_batched() const {
         std::call_once(tab_once_, [this] {
-            batched_ = M_ >= 2 && multipass_supported(M_);
-            if (batched_) tab_.build(M_);
+            if (M_ < 2) return;
+            if (tile_codelet()) { batched_ = true; return; }
+            const auto fp = admiral::detail::build_dif_factor_plan<T>(M_);
+            batched_ = multipass_supported(fp);
+            if (batched_) tab_.build(M_, fp);
         });
         return batched_;
     }

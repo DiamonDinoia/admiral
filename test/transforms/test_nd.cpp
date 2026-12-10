@@ -282,6 +282,30 @@ TEMPLATE_TEST_CASE("r2c forward vs analytical", "[nd][r2c]", float, double) {
     check_r2c_analytical<T, 3>({4, 4, 9});
 }
 
+// The row pass of a rank-2 r2c with 16 rows runs W-row tiles where the power-of-two part of
+// n / 2 is below W: an odd half length (n = 30, 150) at every SIMD width. Against the first
+// n / 2 + 1 columns of the rank-2 c2c of the same data, which shares no code with the real
+// tiles. A catalog half length up to 64 runs the tile codelets; n = 150 (M = 75) runs the
+// multipass tables.
+TEMPLATE_TEST_CASE("r2c tile rows match the half spectrum of c2c", "[nd][r2c]", float, double) {
+    using T = TestType;
+    using C = std::complex<T>;
+    constexpr std::size_t rows = 16;
+    for (const std::size_t n : {4u, 8u, 30u, 36u, 60u, 100u, 120u, 150u}) {
+        const std::size_t nh = n / 2 + 1;
+        const auto x = make_real_input<T>(rows * n, 0x7111u + unsigned(n));
+        std::vector<C> got(rows * nh), full(rows * n), want(rows * nh);
+        for (std::size_t i = 0; i < x.size(); ++i) full[i] = C(x[i], T(0));
+        const std::array<std::size_t, 2> shape{rows, n};
+        admiral::forward(x.data(), got.data(), shape);
+        admiral::forward(full.data(), shape);
+        for (std::size_t r = 0; r < rows; ++r)
+            for (std::size_t k = 0; k < nh; ++k) want[r * nh + k] = full[r * n + k];
+        INFO("n=" << n);
+        require_close(got, want, fft_tol<T>());
+    }
+}
+
 TEMPLATE_TEST_CASE("r2c -> c2r round-trip identity", "[nd][r2c][roundtrip]", float, double) {
     using T = TestType;
     check_r2c_roundtrip<T, 1>({64}, 211);

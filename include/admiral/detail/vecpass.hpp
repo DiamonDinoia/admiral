@@ -7,6 +7,16 @@
 
 #include "macros.hpp"
 
+namespace admiral {
+namespace detail {
+// One forward DFT of N per lane on split planes, out of place (src/codelet_dispatch.cpp.in).
+// N must be a catalog size of at most kFourStepLeafMax; any other N transforms nothing.
+template<typename T>
+void tile_codelet_dispatch(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
+                           xsimd::batch<T>* yre, xsimd::batch<T>* yim, std::size_t N);
+}
+}
+
 namespace vp {
 
 struct pass_info {
@@ -23,9 +33,14 @@ struct multipass_tables {
     std::vector<T>               tw_re, tw_im;
     std::size_t                  M = 0;
 
-    void build(std::size_t M_) {
+    // plan: build_dif_factor_plan<T>(M_), elected once by the caller. The twiddles come from a
+    // two-level circle of den M_ (turns_memo), the plan-table class of portable_trig; a
+    // power-of-two den reads the precomputed circle first. The memo is local, so the values
+    // depend only on M_.
+    void build(std::size_t M_, const admiral::detail::dif_factor_plan& plan) {
         M = M_;
-        fp = admiral::detail::build_dif_factor_plan<T>(M);
+        fp = plan;
+        admiral::detail::portable_trig::turns_memo memo;
         passes.clear();
         tw_re.clear();
         tw_im.clear();
@@ -46,7 +61,7 @@ struct multipass_tables {
             for (std::size_t j = 1; j < ip; ++j) {
                 for (std::size_t a = 0; a < ido; ++a) {
                     const auto [sn, cs] =
-                        admiral::detail::portable_trig::sincos_turns<true>(j * l1 * a, M);
+                        admiral::detail::portable_trig::sincos_turns<true>(j * l1 * a, M, &memo);
                     tw_re[pi.tw_offset + (j - 1) * ido + a] = static_cast<T>(cs);
                     tw_im[pi.tw_offset + (j - 1) * ido + a] = static_cast<T>(sn);
                 }

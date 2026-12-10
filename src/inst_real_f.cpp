@@ -7,9 +7,9 @@ template class nd_real_plan<float>;
 template class r2r_plan<float>;
 }
 
-// Row-batched entries for bindings that cannot include engine detail headers
-// (the numpy gufunc loops hold the prototypes): one plan built per call, one
-// execute over all rows, no state kept between calls. POD arguments only.
+// Row-batched entries for bindings that cannot include engine detail headers:
+// one plan built per call, one execute over all rows, no state kept between
+// calls. POD arguments only.
 // With ADM_DISPATCH the body runs on the engine tier that the dispatch picked
 // (tier_slot); the entry symbol itself always binds the floor copy, so a direct
 // body here would run the floor engine on every tier.

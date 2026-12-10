@@ -4,11 +4,16 @@
 #include "utils/reference.hpp"
 
 #include <admiral/admiral.hpp>
+#include <admiral/detail/math.hpp>
 #include <array>
 #include <vector>
 #include <complex>
 #include <cmath>
+#include <algorithm>
+#include <cstring>
+#include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 using namespace Catch::Matchers;
 
@@ -297,5 +302,103 @@ TEMPLATE_TEST_CASE("const plans execute", "[fft][const]", float, double) {
         mut.inverse(ra.data(), ra.data());
         cst.inverse(rb.data(), rb.data());
         REQUIRE(ra == rb);
+    }
+}
+
+namespace {
+
+// The value and the sign of a long double: its storage carries padding bytes.
+bool same_ld(long double x, long double y) {
+    return x == y && std::signbit(x) == std::signbit(y);
+}
+
+// Elements that differ between two buffers, bit for bit, so a -0.0 or a NaN payload change
+// shows. long double and std::complex<long double> compare values and signs instead.
+template<typename E>
+std::size_t words_differ(const E* a, const E* b, std::size_t n) {
+    std::size_t d = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if constexpr (std::is_same_v<E, long double>)
+            d += !same_ld(a[i], b[i]);
+        else if constexpr (std::is_same_v<E, std::complex<long double>>)
+            d += !same_ld(a[i].real(), b[i].real()) || !same_ld(a[i].imag(), b[i].imag());
+        else
+            d += std::memcmp(a + i, b + i, sizeof(E)) != 0;
+    }
+    return d;
+}
+
+// forward_many and inverse_many against a loop of forward and inverse, at distances with gaps.
+// The buffers hold one transform when howmany is 0, so the compare also shows a stray write.
+template<typename T>
+void check_many(const admiral::plan_r2c<T>& p, std::size_t howmany, std::optional<T> fct,
+                std::optional<T> ifct) {
+    using C = std::complex<T>;
+    const T sentinel = T(-7.25);
+    const std::size_t rows = std::max<std::size_t>(howmany, 1);
+    const std::size_t idist = p.real_size() + 3, odist = p.cplx_size() + 2;
+    const std::size_t rdist = p.real_size() + 5;
+    const auto in = make_real_input<T>(rows * idist, 0xBA7C);
+    std::vector<C> got(rows * odist, C(sentinel, sentinel)), want = got;
+    p.forward_many(in.data(), idist, got.data(), odist, howmany, fct);
+    for (std::size_t t = 0; t < howmany; ++t)
+        p.forward(in.data() + t * idist, want.data() + t * odist, fct);
+    REQUIRE(words_differ(got.data(), want.data(), got.size()) == 0);
+
+    // The inverse of those spectra. At rank 2 or more it overwrites them.
+    std::vector<T> rgot(rows * rdist, sentinel), rwant = rgot;
+    p.inverse_many(got.data(), odist, rgot.data(), rdist, howmany, ifct);
+    for (std::size_t t = 0; t < howmany; ++t)
+        p.inverse(want.data() + t * odist, rwant.data() + t * rdist, ifct);
+    REQUIRE(words_differ(rgot.data(), rwant.data(), rgot.size()) == 0);
+}
+
+}
+
+TEMPLATE_TEST_CASE("plan_r2c forward_many and inverse_many give the bits of one transform",
+                   "[fft][real][many]", float, double, long double) {
+    using T = TestType;
+    using C = std::complex<T>;
+    using opt = std::optional<T>;
+    // A one-word change and the sign of a zero imaginary part must show: the compare is not blind.
+    {
+        std::vector<C> a(3, C(T(1), T(0))), b = a, z = a;
+        b[1] = C(std::nextafter(T(1), T(2)), T(0));
+        z[2] = C(T(1), -T(0));
+        REQUIRE(words_differ(a.data(), b.data(), a.size()) == 1);
+        REQUIRE(words_differ(a.data(), z.data(), a.size()) == 1);
+    }
+    SECTION("rank 1") {
+        // n <= 17 takes the small-n codelets, odd n the odd route, even n > 17 the c2c of n / 2.
+        for (const std::size_t n : {1u, 2u, 3u, 4u, 5u, 8u, 15u, 16u, 17u, 18u, 31u, 64u, 100u,
+                                    256u, 1000u}) {
+            const admiral::plan_r2c<T> p(n);
+            // At float and double, the default scales (none, 1 and 1 / n) run the row loop of
+            // the engine; 0.5 and 2 / n run one transform at a time.
+            const T inv = admiral::detail::inv_extent<T>(n);
+            for (const std::size_t howmany : {0u, 1u, 3u, 9u}) {
+                CAPTURE(n, howmany);
+                check_many(p, howmany, opt{}, opt{});
+                check_many(p, howmany, opt{T(1)}, opt{inv});
+                check_many(p, howmany, opt{T(0.5)}, opt{T(2) * inv});
+            }
+        }
+    }
+    SECTION("rank 1 with a pool, rank 2 and rank 3") {
+        admiral::options two;
+        two.nthreads = 2;
+        const admiral::plan_r2c<T> pooled(64, two), r2({3, 8}), r3({2, 3, 4});
+        for (const auto* p : {&pooled, &r2, &r3}) check_many(*p, 3, opt{}, opt{});
+    }
+    SECTION("distances below the transform size") {
+        const admiral::plan_r2c<T> p(16);
+        std::vector<T> x(64);
+        std::vector<C> s(64);
+        REQUIRE_THROWS_AS(p.forward_many(x.data(), 16, s.data(), 8, 2), admiral::size_error);
+        REQUIRE_THROWS_AS(p.inverse_many(s.data(), 8, x.data(), 16, 2), admiral::size_error);
+        REQUIRE_THROWS_AS(p.inverse_many(s.data(), 9, x.data(), 15, 2), admiral::size_error);
+        // One transform reads no distance; overlapping inputs of a forward are allowed.
+        REQUIRE_NOTHROW(p.forward_many(x.data(), 0, s.data(), 0, 1));
+        REQUIRE_NOTHROW(p.forward_many(x.data(), 1, s.data(), 9, 3));
     }
 }

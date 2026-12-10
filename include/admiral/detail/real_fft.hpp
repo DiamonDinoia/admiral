@@ -46,13 +46,37 @@ public:
     // One row and no pool: the rank-1 serial path, without the row loop and the tile test.
     void r2c_row(const T* in, std::complex<T>* out) const {
         if (small_fwd_) small_fwd_(in, out);
-        else if (even_) r2c_even_scalar(in, out, 1);
-        else       r2c_odd(in, out, 1, nullptr);
+        else if (even_) r2c_even_scalar(in, N_, out, Nh_, 1);
+        else       r2c_odd(in, N_, out, Nh_, 1, nullptr);
     }
     void c2r_row(const std::complex<T>* in, T* out) const {
         if (small_inv_) c2r_small_scaled(small_inv_, in, out, N_, T(1));
-        else if (even_) c2r_even_scalar(in, out, 1);
-        else       c2r_odd(in, out, 1, nullptr);
+        else if (even_) c2r_even_scalar(in, Nh_, out, N_, 1);
+        else       c2r_odd(in, Nh_, out, N_, 1, nullptr);
+    }
+
+    // Rows at any distance (plan_r2c::forward_many): the route of r2c_row, chosen once, so
+    // each row gets the bits of r2c_row. No tiles: their bits would depend on the row count.
+    void r2c_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                  std::size_t rows) const {
+        if (small_fwd_) {
+            for (std::size_t r = 0; r < rows; ++r) small_fwd_(in + r * idist, out + r * odist);
+        } else if (even_) {
+            r2c_even_scalar(in, idist, out, odist, rows);
+        } else {
+            r2c_odd(in, idist, out, odist, rows, nullptr);
+        }
+    }
+    void c2r_many(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
+                  std::size_t rows) const {
+        if (small_inv_) {
+            for (std::size_t r = 0; r < rows; ++r)
+                c2r_small_scaled(small_inv_, in + r * idist, out + r * odist, N_, T(1));
+        } else if (even_) {
+            c2r_even_scalar(in, idist, out, odist, rows);
+        } else {
+            c2r_odd(in, idist, out, odist, rows, nullptr);
+        }
     }
 
 private:
@@ -88,7 +112,7 @@ private:
             });
             done = ntiles * W;
         }
-        r2c_even_scalar(in + done * N_, out + done * Nh_, rows - done);
+        r2c_even_scalar(in + done * N_, N_, out + done * Nh_, Nh_, rows - done);
     }
 
     void c2r_even(const std::complex<T>* in, T* out, std::size_t rows, thread_pool* pool) const {
@@ -101,7 +125,7 @@ private:
             });
             done = ntiles * W;
         }
-        c2r_even_scalar(in + done * Nh_, out + done * N_, rows - done);
+        c2r_even_scalar(in + done * Nh_, Nh_, out + done * N_, N_, rows - done);
     }
 
 #if ADM_CXX20
@@ -267,37 +291,40 @@ private:
         }
     }
 
-    void r2c_even_scalar(const T* in, std::complex<T>* out, std::size_t rows) const {
+    void r2c_even_scalar(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                         std::size_t rows) const {
         const plan_impl<T>& fwd = lazy_fwd();
         const std::size_t M = M_;
         for (std::size_t r = 0; r < rows; ++r) {
             // The c2c reads the real row as M complex values and writes the first M slots of
             // the half spectrum; the recombine then works in that row.
-            std::complex<T>* Xr = out + r * Nh_;
-            fwd.execute(reinterpret_cast<const std::complex<T>*>(in + r * N_), Xr);
+            std::complex<T>* Xr = out + r * odist;
+            fwd.execute(reinterpret_cast<const std::complex<T>*>(in + r * idist), Xr);
             r2c_even_recombine(Xr, tw_.data(), Xr, M);
         }
     }
 
-    void c2r_even_scalar(const std::complex<T>* in, T* out, std::size_t rows) const {
+    void c2r_even_scalar(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
+                         std::size_t rows) const {
         const plan_impl<T>& inv = lazy_inv();
         const std::size_t M = M_;
         for (std::size_t r = 0; r < rows; ++r) {
             // The output row already holds M complex values in place: the recombine writes
             // them there and the inverse runs in place, so no pack loop is needed.
-            std::complex<T>* Z = reinterpret_cast<std::complex<T>*>(out + r * N_);
-            c2r_even_recombine(in + r * Nh_, tw_.data(), Z, M);
+            std::complex<T>* Z = reinterpret_cast<std::complex<T>*>(out + r * odist);
+            c2r_even_recombine(in + r * idist, tw_.data(), Z, M);
             inv.execute(span<std::complex<T>>(Z, M), exec_options<T>{T(1)});
         }
     }
 
-    void r2c_odd(const T* in, std::complex<T>* out, std::size_t rows, thread_pool* pool) const {
+    void r2c_odd(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                 std::size_t rows, thread_pool* pool) const {
         const plan_impl<T>& fwd = lazy_fwd();
         parallel_for(pool, rows, rows * N_, [&](std::size_t b, std::size_t e, std::size_t) {
             const auto cbuf = detail::make_aligned_buffer<std::complex<T>>(N_);
             std::complex<T>* c = cbuf.get();
             for (std::size_t r = b; r < e; ++r) {
-                const T* xr = in + r * N_;
+                const T* xr = in + r * idist;
                 // Pack each real sample as a complex with a zero imaginary lane: one
                 // vector interleave of W reals against a zero batch, then a scalar tail.
                 std::size_t i = 0;
@@ -305,22 +332,23 @@ private:
                     aos_interleave<T>(reinterpret_cast<T*>(c + i), V::load_unaligned(xr + i), V(T(0)));
                 for (; i < N_; ++i) c[i] = std::complex<T>(xr[i], T(0));
                 fwd.execute(span<std::complex<T>>(c, N_));
-                std::memcpy(out + r * Nh_, c, Nh_ * sizeof(std::complex<T>));
+                std::memcpy(out + r * odist, c, Nh_ * sizeof(std::complex<T>));
             }
         });
     }
 
-    void c2r_odd(const std::complex<T>* in, T* out, std::size_t rows, thread_pool* pool) const {
+    void c2r_odd(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
+                 std::size_t rows, thread_pool* pool) const {
         const plan_impl<T>& inv = lazy_inv();
         parallel_for(pool, rows, rows * N_, [&](std::size_t b, std::size_t e, std::size_t) {
             const auto cbuf = detail::make_aligned_buffer<std::complex<T>>(N_);
             std::complex<T>* c = cbuf.get();
             for (std::size_t r = b; r < e; ++r) {
-                const std::complex<T>* Xr = in + r * Nh_;
+                const std::complex<T>* Xr = in + r * idist;
                 std::memcpy(c, Xr, Nh_ * sizeof(std::complex<T>));
                 for (std::size_t k = Nh_; k < N_; ++k) c[k] = std::conj(Xr[N_ - k]);
                 inv.execute(span<std::complex<T>>(c, N_));
-                T* xr = out + r * N_;
+                T* xr = out + r * odist;
                 // Unpack the real lane of each complex result: one vector deinterleave of
                 // W complex against a scalar tail.
                 std::size_t i = 0;
@@ -500,14 +528,14 @@ template<typename T>
 void real_adm_plan<T>::r2c(const T* in, std::complex<T>* out, std::size_t rows,
                            thread_pool* pool) const {
     if (even_) r2c_even(in, out, rows, pool);
-    else       r2c_odd(in, out, rows, pool);
+    else       r2c_odd(in, N_, out, Nh_, rows, pool);
 }
 
 template<typename T>
 void real_adm_plan<T>::c2r(const std::complex<T>* in, T* out, std::size_t rows,
                            thread_pool* pool) const {
     if (even_) c2r_even(in, out, rows, pool);
-    else       c2r_odd(in, out, rows, pool);
+    else       c2r_odd(in, Nh_, out, N_, rows, pool);
 }
 
 template<typename T>
@@ -527,6 +555,13 @@ public:
     void forward(const T* in, std::complex<T>* out, scale_arg fct = std::nullopt) const;
 
     void inverse(std::complex<T>* spec, T* out, scale_arg fct = std::nullopt) const;
+
+    // howmany transforms at distances idist and odist, each with the bits of forward or
+    // inverse. Rank 1 without a pool or a scale runs one row loop in the engine.
+    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                      std::size_t howmany, scale_arg fct = std::nullopt) const;
+    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
+                      std::size_t howmany, scale_arg fct = std::nullopt) const;
 
 private:
     // The rank >= 2 or threaded paths, out of line so that the rank-1 path keeps a small frame.
@@ -667,6 +702,28 @@ void nd_real_plan<T>::inverse(std::complex<T>* spec, T* out, scale_arg fct) cons
             for (std::size_t i = 0; i < Nr; ++i) out[i] *= s;
         }
     }
+}
+
+template<typename T>
+void nd_real_plan<T>::forward_many(const T* in, std::size_t idist, std::complex<T>* out,
+                                   std::size_t odist, std::size_t howmany, scale_arg fct) const {
+    if (m.fast_run && !(fct && *fct != T(1))) {
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        m.rp->r2c_many(in, idist, out, odist, howmany);
+        return;
+    }
+    for (std::size_t t = 0; t < howmany; ++t) forward(in + t * idist, out + t * odist, fct);
+}
+
+template<typename T>
+void nd_real_plan<T>::inverse_many(std::complex<T>* spec, std::size_t idist, T* out,
+                                   std::size_t odist, std::size_t howmany, scale_arg fct) const {
+    if (m.fast_run && !(fct && *fct != inv_extent<T>(real_size()))) {
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        m.rp->c2r_many(spec, idist, out, odist, howmany);
+        return;
+    }
+    for (std::size_t t = 0; t < howmany; ++t) inverse(spec + t * idist, out + t * odist, fct);
 }
 
 extern template class real_adm_plan<float>;

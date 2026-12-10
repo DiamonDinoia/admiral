@@ -217,6 +217,23 @@ void plan_r2c<T>::inverse(std::complex<T>* spec, T* out, std::optional<T> fct) c
 }
 
 template<typename T>
+void plan_r2c<T>::forward_many(const T* in, std::size_t idist, std::complex<T>* out,
+                               std::size_t odist, std::size_t howmany,
+                               std::optional<T> fct) const {
+    check_dist(odist, cplx_size(), howmany);
+    m->forward_many(in, idist, out, odist, howmany, fct);
+}
+
+template<typename T>
+void plan_r2c<T>::inverse_many(std::complex<T>* spec, std::size_t idist, T* out,
+                               std::size_t odist, std::size_t howmany,
+                               std::optional<T> fct) const {
+    check_dist(idist, cplx_size(), howmany);
+    check_dist(odist, real_size(), howmany);
+    m->inverse_many(spec, idist, out, odist, howmany, fct);
+}
+
+template<typename T>
 std::size_t plan_r2c<T>::real_size() const noexcept {
     return m->real_size();
 }

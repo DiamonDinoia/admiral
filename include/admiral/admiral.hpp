@@ -277,6 +277,18 @@ public:
         check_sizes(in.size(), out.size());
         forward(in.data(), out.data(), fct);
     }
+
+    // `howmany` transforms of this shape at the `howmany`, `idist` and `odist` of FFTW's
+    // advanced interface, with unit stride and no embedding. Transform t reads
+    // `in + t * idist` and writes `out + t * odist`, with the bits of `forward` on that pair.
+    // With `howmany > 1`, an `odist` below `cplx_size()` throws `size_error`.
+    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                      std::size_t howmany, std::optional<T> fct = std::nullopt) const;
+    // Transform t reads `spec + t * idist` and writes `out + t * odist`, with the bits of
+    // `inverse` (at rank >= 2 it overwrites its spectrum). With `howmany > 1`, an `idist`
+    // below `cplx_size()` or an `odist` below `real_size()` throws `size_error`.
+    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
+                      std::size_t howmany, std::optional<T> fct = std::nullopt) const;
     void inverse(span<std::complex<T>> spec, span<T> out,
                  std::optional<T> fct = std::nullopt) const {
         check_sizes(out.size(), spec.size());
@@ -290,6 +302,11 @@ private:
     void check_sizes(std::size_t nreal, std::size_t ncplx) const {
         if (nreal != real_size() || ncplx != cplx_size()) ADM_UNLIKELY
             throw size_error(detail::kSizeMismatch);
+    }
+    // Transforms at a distance below their size would overlap.
+    static void check_dist(std::size_t dist, std::size_t size, std::size_t howmany) {
+        if (howmany > 1 && dist < size) ADM_UNLIKELY
+            throw size_error("plan_r2c: a transform distance is below the transform size");
     }
     std::unique_ptr<detail::real_state<T>> m;
 };

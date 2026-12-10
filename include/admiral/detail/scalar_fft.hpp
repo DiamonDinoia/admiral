@@ -621,6 +621,16 @@ public:
         inverse_general(spec, out, fct ? v * static_cast<T>(real_size()) : T(1));
     }
 
+    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                      std::size_t howmany, std::optional<T> fct) const {
+        for (std::size_t t = 0; t < howmany; ++t) forward(in + t * idist, out + t * odist, fct);
+    }
+    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
+                      std::size_t howmany, std::optional<T> fct) const {
+        for (std::size_t t = 0; t < howmany; ++t)
+            inverse(spec + t * idist, out + t * odist, fct);
+    }
+
 private:
     // The shapes the fast flags exclude: a size without a codelet, or more than one row.
     // ADM_NOINLINE keeps the multi-row parallel_for frame off the fast call.

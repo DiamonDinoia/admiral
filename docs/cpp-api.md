@@ -52,6 +52,8 @@ A supplied `fct` replaces the default scale. It does not multiply it.
 | `inverse(span<complex<T>> spec, span<T> out, optional<T> fct = {})` | Half spectrum to real. Divides by the real element count. Overwrites `spec` at rank 2 or more. |
 | `forward(const T* in, complex<T>* out, optional<T> fct = {})` | Pointer overload. No size check. |
 | `inverse(complex<T>* spec, T* out, optional<T> fct = {})` | Pointer overload. No size check. Overwrites `spec` at rank 2 or more. |
+| `forward_many(const T* in, size_t idist, complex<T>* out, size_t odist, size_t howmany, optional<T> fct = {})` | `howmany` transforms at the `howmany`, `idist` and `odist` of FFTW's advanced interface, with unit stride and no embedding: transform t reads `in + t * idist` and writes `out + t * odist`. Each transform has the bits of `forward`. An `odist` below `cplx_size()` throws `size_error` when `howmany > 1`. |
+| `inverse_many(complex<T>* spec, size_t idist, T* out, size_t odist, size_t howmany, optional<T> fct = {})` | The batched `inverse`, with its bits. An `idist` below `cplx_size()` or an `odist` below `real_size()` throws `size_error` when `howmany > 1`. Overwrites `spec` at rank 2 or more. |
 | `real_size()` | Length of the real buffer. |
 | `cplx_size()` | Length of the complex buffer. |
 

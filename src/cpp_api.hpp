@@ -348,6 +348,14 @@ struct real_state_impl final : real_state<T> {
     void inverse(std::complex<T>* spec, T* out, std::optional<T> fct) const override {
         plan.inverse(spec, out, fct);
     }
+    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                      std::size_t howmany, std::optional<T> fct) const override {
+        plan.forward_many(in, idist, out, odist, howmany, fct);
+    }
+    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
+                      std::size_t howmany, std::optional<T> fct) const override {
+        plan.inverse_many(spec, idist, out, odist, howmany, fct);
+    }
     [[nodiscard]] std::size_t real_size() const noexcept override { return plan.real_size(); }
     [[nodiscard]] std::size_t cplx_size() const noexcept override { return plan.cplx_size(); }
 };
@@ -629,6 +637,14 @@ struct real_state {
     }
     void inverse(std::complex<T>* spec, T* out, std::optional<T> fct) const {
         plan.inverse(spec, out, fct);
+    }
+    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                      std::size_t howmany, std::optional<T> fct) const {
+        plan.forward_many(in, idist, out, odist, howmany, fct);
+    }
+    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
+                      std::size_t howmany, std::optional<T> fct) const {
+        plan.inverse_many(spec, idist, out, odist, howmany, fct);
     }
     [[nodiscard]] std::size_t real_size() const noexcept { return plan.real_size(); }
     [[nodiscard]] std::size_t cplx_size() const noexcept { return plan.cplx_size(); }
@@ -1139,6 +1155,23 @@ void plan_r2c<T>::forward(const T* in, std::complex<T>* out, std::optional<T> fc
 template<typename T>
 void plan_r2c<T>::inverse(std::complex<T>* spec, T* out, std::optional<T> fct) const {
     m->inverse(spec, out, fct);
+}
+
+template<typename T>
+void plan_r2c<T>::forward_many(const T* in, std::size_t idist, std::complex<T>* out,
+                               std::size_t odist, std::size_t howmany,
+                               std::optional<T> fct) const {
+    check_dist(odist, cplx_size(), howmany);
+    m->forward_many(in, idist, out, odist, howmany, fct);
+}
+
+template<typename T>
+void plan_r2c<T>::inverse_many(std::complex<T>* spec, std::size_t idist, T* out,
+                               std::size_t odist, std::size_t howmany,
+                               std::optional<T> fct) const {
+    check_dist(idist, cplx_size(), howmany);
+    check_dist(odist, real_size(), howmany);
+    m->inverse_many(spec, idist, out, odist, howmany, fct);
 }
 
 template<typename T>

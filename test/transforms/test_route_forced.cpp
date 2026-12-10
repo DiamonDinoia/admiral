@@ -565,6 +565,7 @@ TEST_CASE("the serial large-route probe runs and answers inside its ladder envel
     REQUIRE(line32 <= 2 * kLargeRouteProbeLadderF32[kLargeRouteProbeLadderCount - 1]);
 }
 
+#ifdef FE_OVERFLOW
 TEST_CASE("the serial large-route probe raises no FP flag", "[route][four_step_large][probe]") {
     using namespace admiral::detail;
     // The probe runs inside a caller's first plan build, and numpy reads the FP flags after
@@ -582,6 +583,11 @@ TEST_CASE("the serial large-route probe raises no FP flag", "[route][four_step_l
     CAPTURE(line64, line32, flags);
     REQUIRE(flags == 0);
 }
+#else
+TEST_CASE("the serial large-route probe raises no FP flag", "[route][four_step_large][probe]") {
+    SKIP("no FP exception flags on this target (WebAssembly has none)");
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Zero-timing gate pins for the N-D constants the cost model does not cover: the E2

@@ -453,7 +453,8 @@ TEST_CASE("fftw shim: an execute-time engine failure aborts under noexcept", "[f
 }
 #endif
 
-#if !defined(_WIN32)
+// The case forks a child. Emscripten has no fork.
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 namespace {
 // Stands in for a plan from another FFTW. It does not start with the shim's tag.
 alignas(16) unsigned char foreign_plan_bytes[64] = {};

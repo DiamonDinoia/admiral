@@ -1103,4 +1103,10 @@ TEST_CASE("repeated runs on a warm plan do not rebuild the lazy state", "[thread
     }
 }
 
+#else
+// Emscripten without -pthread builds the serial pool with ADM_ENABLE_THREADS=ON. Catch's test
+// discovery fails on a binary with no test case.
+TEST_CASE("the pool tests need ADM_THREADS", "[threads]") {
+    SKIP("ADM_THREADS is 0 here: the pool is serial");
+}
 #endif

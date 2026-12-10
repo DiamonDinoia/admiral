@@ -479,6 +479,9 @@ TEMPLATE_TEST_CASE("plan with effort::measure at N=1 and N=2 stays exact", "[pla
 // check is each output against the DFT, not route equality.
 TEMPLATE_TEST_CASE("effort::measure plans built concurrently give the DFT",
                    "[plan][measure][threads]", float, double) {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    SKIP("Emscripten without -pthread cannot start a thread");
+#endif
     using T = TestType;
     constexpr std::size_t kRacers = 8;
     for (const std::size_t n : {std::size_t{250}, std::size_t{500}, std::size_t{3720}}) {

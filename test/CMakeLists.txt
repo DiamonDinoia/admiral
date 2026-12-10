@@ -279,9 +279,10 @@ endif()
 
 # ELF only: `nm -D` reads a dynamic symbol table, which a PE DLL does not have, and the
 # patterns below are Itanium mangling. On Windows llvm-nm reports
-# `File format has no dynamic symbol table` and the gate fails on a healthy library.
+# `File format has no dynamic symbol table` and the gate fails on a healthy library. A wasm
+# object (Emscripten's emulated shared library) has no such table either.
 find_program(ADM_NM NAMES ${CMAKE_NM} nm)
-if(ADM_NM AND ADM_HAVE_VERSION_SCRIPT AND NOT WIN32)
+if(ADM_NM AND ADM_HAVE_VERSION_SCRIPT AND NOT WIN32 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^wasm")
     foreach(row
         "admiral;^_Z[A-Z]+7admiral(4plan|5error|7forward|7inverse|8plan_r2[cr]|9axis_plan|10size_error|12strides_plan|14internal_error|17unsupported_error);_ZN7admiral7forwardI|_ZN7admiral7inverseI|_ZN7admiral4planI|_ZN7admiral9axis_planI|_ZN7admiral12strides_planI|_ZN7admiral8plan_r2cI|_ZN7admiral8plan_r2rI|_ZTIN7admiral5error|_ZTIN7admiral10size_error|_ZTIN7admiral14internal_error|_ZTIN7admiral17unsupported_error"
         "admiral_c;^(adm|admf)_;adm_plan_1d|adm_forward|adm_r2c_nd|admf_plan_1d|admf_forward"

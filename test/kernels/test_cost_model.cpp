@@ -5,6 +5,7 @@
 #include <admiral/detail/math.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <utility>
 #include <vector>
@@ -50,12 +51,14 @@ constexpr std::pair<std::size_t, std::size_t> kTargets[] = {
 TEST_CASE("cost model: chain_work DP equals the recursion it replaced") {
     std::vector<std::size_t> sizes;
     for (std::size_t n = 1; n <= 20000; ++n) sizes.push_back(n);
-    for (std::size_t a = 1; a < (std::size_t{1} << 32); a *= 2)
-        for (std::size_t b = a; b < (std::size_t{1} << 32); b *= 3)
-            for (std::size_t c = b; c < (std::size_t{1} << 32); c *= 5)
-                for (std::size_t d = c; d < (std::size_t{1} << 32); d *= 7)
-                    for (std::size_t e = d; e < (std::size_t{1} << 32); e *= 11)
-                        if (e > 20000) sizes.push_back(e);
+    // 64-bit counters: a 32-bit size_t cannot hold 2^32, but each size below it fits.
+    constexpr std::uint64_t lim = std::uint64_t{1} << 32;
+    for (std::uint64_t a = 1; a < lim; a *= 2)
+        for (std::uint64_t b = a; b < lim; b *= 3)
+            for (std::uint64_t c = b; c < lim; c *= 5)
+                for (std::uint64_t d = c; d < lim; d *= 7)
+                    for (std::uint64_t e = d; e < lim; e *= 11)
+                        if (e > 20000) sizes.push_back(static_cast<std::size_t>(e));
     std::size_t sentinel = 0;
     for (const auto& [w, regs] : kTargets) {
         std::map<std::size_t, double> memo;

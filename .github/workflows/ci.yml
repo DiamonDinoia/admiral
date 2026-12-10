@@ -329,22 +329,35 @@ jobs:
       - run: cmake --build --preset coverage
       - name: Test
         run: |
-          mkdir -p build/coverage/profraw
-          ctest --preset coverage --timeout 900 --no-tests=error
-        env: {LLVM_PROFILE_FILE: "${{ github.workspace }}/build/coverage/profraw/%m.profraw"}
+          # Two profile sets: Report checks that the tests without the emu-skip label reach every
+          # line that the emu-skip tests reach.
+          p=${{ github.workspace }}/build/coverage/profraw
+          mkdir -p $p/kept $p/skip
+          rc=0
+          LLVM_PROFILE_FILE=$p/kept/%m.profraw ctest --preset coverage --timeout 900 \
+            --no-tests=error -LE emu-skip || rc=1
+          LLVM_PROFILE_FILE=$p/skip/%m.profraw ctest --preset coverage --timeout 900 \
+            --no-tests=error -L emu-skip || rc=1
+          exit $rc
       - name: Report
         run: |
           # Only the ctest step's own directory. catch_discover_tests runs every instrumented
           # binary at build time with no LLVM_PROFILE_FILE set, so they all append to one
           # build/coverage/test/default.profraw concurrently and corrupt it; llvm-profdata then
           # reads "unrecognized instrumentation profile encoding format" and merges nothing.
-          profs=$(find build/coverage/profraw -name '*.profraw')
-          [ -n "$profs" ]
-          llvm-profdata-18 merge -sparse $profs -o cov.profdata
-          objs=$(find build/coverage/test -maxdepth 1 -type f -name 'test_*' ! -name '*.*')
+          kept=$(find build/coverage/profraw/kept -name '*.profraw')
+          skip=$(find build/coverage/profraw/skip -name '*.profraw')
+          [ -n "$kept" ] && [ -n "$skip" ]
+          llvm-profdata-18 merge -sparse $kept -o kept.profdata
+          llvm-profdata-18 merge -sparse $kept $skip -o cov.profdata
+          # The library objects of src/ are in libadmiral_internal.so, not in the test binaries.
+          objs="$(find build/coverage/test -maxdepth 1 -type f -name 'test_*' ! -name '*.*')
+                build/coverage/src/libadmiral_internal.so"
           args=$(for o in $objs; do printf -- '-object %s ' "$o"; done)
           llvm-cov-18 report $args -instr-profile=cov.profdata
           llvm-cov-18 export $args -instr-profile=cov.profdata -format=lcov > coverage.lcov
+          llvm-cov-18 export $args -instr-profile=kept.profdata -format=lcov > kept.lcov
+          scripts/check_emu_skip.sh coverage.lcov kept.lcov
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7.1.1
         with:

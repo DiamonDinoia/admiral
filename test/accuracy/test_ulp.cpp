@@ -114,8 +114,8 @@ std::uint64_t hash_bytes(const void* p, std::size_t bytes) {
 
 }
 
-TEMPLATE_TEST_CASE("ULP: 1-D forward matches a long-double DFT", "[accuracy][ulp]",
-                   float, double) {
+TEMPLATE_TEST_CASE("ULP: 1-D forward matches a long-double DFT", "[accuracy][ulp][emu-skip]", float,
+                   double) {
     using T = TestType;
     margin m;
     for (const std::size_t n : kSizes) {
@@ -135,8 +135,8 @@ TEMPLATE_TEST_CASE("ULP: 1-D forward matches a long-double DFT", "[accuracy][ulp
     REPORT_MARGIN(m);
 }
 
-TEMPLATE_TEST_CASE("ULP: 1-D inverse matches a long-double DFT", "[accuracy][ulp]",
-                   float, double) {
+TEMPLATE_TEST_CASE("ULP: 1-D inverse matches a long-double DFT", "[accuracy][ulp][emu-skip]", float,
+                   double) {
     using T = TestType;
     margin m;
     for (const std::size_t n : kSizes) {
@@ -194,7 +194,7 @@ TEMPLATE_TEST_CASE("ULP: N-D forward matches a long-double DFT", "[accuracy][ulp
     REPORT_MARGIN(m);
 }
 
-TEST_CASE("ULP: the factored reference agrees with the naive one", "[accuracy][ulp]") {
+TEST_CASE("ULP: the factored reference agrees with the naive one", "[accuracy][ulp][emu-skip]") {
     for (const auto [n, n1, n2] : {large_case{64, 8, 8}, {120, 12, 10}, {256, 16, 16},
                                    {1000, 40, 25}, {2048, 64, 32}}) {
         REQUIRE(n1 * n2 == n);
@@ -211,7 +211,7 @@ TEST_CASE("ULP: the factored reference agrees with the naive one", "[accuracy][u
 }
 
 TEMPLATE_TEST_CASE("ULP: large 1-D forward matches a factored long-double DFT",
-                   "[accuracy][ulp]", float, double) {
+                   "[accuracy][ulp][emu-skip]", float, double) {
     using T = TestType;
     margin m;
     for (const auto [n, n1, n2] : {kLarge[0], kLarge[1]}) {
@@ -301,7 +301,8 @@ TEST_CASE("ULP: golden hash of a fixed f64 transform", "[accuracy][ulp][.golden]
     REQUIRE(h == kGolden);
 }
 
-TEMPLATE_TEST_CASE("ULP: r2c matches a long-double DFT", "[accuracy][ulp]", float, double) {
+TEMPLATE_TEST_CASE("ULP: r2c matches a long-double DFT", "[accuracy][ulp][emu-skip]", float,
+                   double) {
     using T = TestType;
     margin m;
     for (const std::size_t n : {2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u,

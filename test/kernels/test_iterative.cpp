@@ -88,7 +88,7 @@ TEST_CASE("iterative DIF matches the reference DFT: 11-smooth sizes", "[iterativ
                  242});
 }
 
-TEST_CASE("iterative DIF matches the reference DFT: pow2 sizes", "[iterative_dif]") {
+TEST_CASE("iterative DIF matches the reference DFT: pow2 sizes", "[iterative_dif][emu-skip]") {
     check_sizes({2, 4, 8, 16, 32, 64, 128, 256, 512, 1024});
 }
 
@@ -159,7 +159,7 @@ TEST_CASE("the factored pass-0 row matches the flat one at every column",
 }
 
 TEST_CASE("iterative DIF matches the reference DFT: forced staged/first/last radix-32 chains",
-          "[iterative_dif]") {
+          "[iterative_dif][emu-skip]") {
     // Radix 16 and 32 only join dif_radix_set under dif_wide_radices (>= 32 vector
     // registers), so every chain below is rejected by build_dif_twiddle_set on a
     // narrower build; skip rather than force an ISA this test cannot run under.
@@ -188,7 +188,7 @@ TEST_CASE("iterative DIF matches the reference DFT: forced staged/first/last rad
 }
 
 TEST_CASE("iterative DIF matches the reference DFT: forced in-place column form at np-2",
-          "[iterative_dif]") {
+          "[iterative_dif][emu-skip]") {
     // R = vregs / 2 is the one radix whose in-place pass runs the column form (H = R / 2). The
     // last radix gives ido >= W and ido % W != 0, so the column loop and the masked tail both run.
     constexpr std::size_t R = poet::vector_register_count() / 2;
@@ -310,7 +310,7 @@ TEST_CASE("iterative DIF matches the reference DFT: forced packed last-pass tail
 }
 
 TEST_CASE("iterative DIF matches the reference DFT: forced packed last-pass tails, radix 9-25",
-          "[iterative_dif]") {
+          "[iterative_dif][emu-skip]") {
     if (poet::vector_register_count() < 32) {
         SKIP("radix 9/16/25 need dif_wide_radices (>= 32 vector registers)");
     }

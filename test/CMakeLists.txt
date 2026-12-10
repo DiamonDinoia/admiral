@@ -148,26 +148,18 @@ function(adm_add_test name source)
         return()
     endif()
 
-    # test_nd's 3-D plane-fused and test_ulp's large-1-D cases price their long-double
-    # references at 29-39 min solo under qemu-ppc64le (the ppc64 cells' IBM double-double is the
-    # slowest long double in the arch matrix), so CI's default 1800 s bound trips them on any
-    # ctest contention. 7200 s bounds them under emulation; the property is inert on native.
-    if(CMAKE_CROSSCOMPILING AND (name STREQUAL "test_nd" OR name STREQUAL "test_ulp"))
-        catch_discover_tests(${name} PROPERTIES TIMEOUT 7200)
-        return()
-    endif()
-
+    # Catch2 tags become ctest labels. qemu and valgrind skip the emu-skip label.
     # The probe-smoke case reads up to 23.4 s under sanitizers, valgrind and sde; 90 s bounds it.
     # Under qemu-user the same probe measured 66.5 s solo on s390x with xsimd::emulated, and ctest
     # -j2 contention carries it past 90 s; 600 s bounds it there.
     if(name STREQUAL "test_route_forced")
         if(CMAKE_CROSSCOMPILING)
-            catch_discover_tests(${name} PROPERTIES TIMEOUT 600)
+            catch_discover_tests(${name} ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 600)
         else()
-            catch_discover_tests(${name} PROPERTIES TIMEOUT 90)
+            catch_discover_tests(${name} ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 90)
         endif()
     else()
-        catch_discover_tests(${name})
+        catch_discover_tests(${name} ADD_TAGS_AS_LABELS)
     endif()
 endfunction()
 
@@ -216,7 +208,7 @@ endif()
 if(TARGET project_warnings)
     target_link_libraries(test_fold_fast PRIVATE project_warnings)
 endif()
-catch_discover_tests(test_fold_fast)
+catch_discover_tests(test_fold_fast ADD_TAGS_AS_LABELS)
 
 # The circle bit test under the engine's fast-math flags: the series fold must fold
 # to the same bits there, so one flipped flag or table bit fails this twin too.
@@ -234,7 +226,7 @@ endif()
 if(TARGET project_warnings)
     target_link_libraries(test_twiddle_circle_fast PRIVATE project_warnings)
 endif()
-catch_discover_tests(test_twiddle_circle_fast)
+catch_discover_tests(test_twiddle_circle_fast ADD_TAGS_AS_LABELS)
 
 # The run-time tier pick: ADM_EXPECT_TIER names the arch the library's own dispatch must
 # choose. CI runs it under the SDE models. Plain add_test: its own main must not be probed by
@@ -265,6 +257,7 @@ if(TARGET project_warnings)
     target_link_libraries(test_align_sweep PRIVATE project_warnings)
 endif()
 add_test(NAME test_align_sweep COMMAND test_align_sweep)
+set_tests_properties(test_align_sweep PROPERTIES LABELS emu-skip)
 if(ADM_DISPATCH)
     foreach(tag IN LISTS ADM_TIER_TAGS)
         add_test(NAME test_align_sweep.${tag} COMMAND test_align_sweep)

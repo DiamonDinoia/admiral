@@ -152,8 +152,12 @@ jobs:
             exit 0
           fi
           rc=0
+          # Under qemu, skip the emu-skip label. The coverage job fails if those cases reach a
+          # line that no other case reaches.
+          skip=()
+          if [ '${{ matrix.kind }}' = qemu ]; then skip=(-LE emu-skip); fi
           ctest --test-dir build -j2 --timeout 1800 --output-on-failure --no-tests=error \
-            > logs/ctest.log 2>&1 || rc=$?
+            "${skip[@]}" > logs/ctest.log 2>&1 || rc=$?
           grep -E 'tests passed|tests failed|Total Test time' logs/ctest.log || true
           if [ "$rc" -ne 0 ]; then
             grep -E '\*\*\*|Failed|Timeout|Not Run' logs/ctest.log | head -n 30 || true

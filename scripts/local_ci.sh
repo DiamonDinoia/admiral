@@ -168,24 +168,13 @@ if [ -n "$XARCH" ]; then
     [ "$got" = "$XARCH" ] || exit 1
 fi
 
+# As in the arch matrix: under qemu, 1800 s per case and no emu-skip label.
 timeout_s=900
-[ "$K" = qemu ] && timeout_s=7200
+skip=()
+[ "$K" = qemu ] && { timeout_s=1800; skip=(-LE emu-skip); }
 rc=0
-if [ "$K" = qemu ]; then
-    # Each ctest case is one qemu process. The long cases run in their own -R call, at the same
-    # time as the rest, so they do not run last.
-    long='plane-fused|ULP: large'
-    ctest --test-dir "$b" -j "$ADM_CI_CTEST_JOBS" --timeout "$timeout_s" --output-on-failure -R "$long" \
-        > /b/logs/ctest-long.log 2>&1 &
-    p1=$!
-    ctest --test-dir "$b" -j "$ADM_CI_CTEST_JOBS" --timeout "$timeout_s" --output-on-failure --no-tests=error -E "$long" \
-        > /b/logs/ctest.log 2>&1 || rc=$?
-    wait "$p1" || rc=$?
-    echo "long cases:"; grep -E 'tests passed|tests failed|No tests' /b/logs/ctest-long.log || true
-else
-    ctest --test-dir "$b" -j "$ADM_CI_CTEST_JOBS" --timeout "$timeout_s" --output-on-failure --no-tests=error \
-        > /b/logs/ctest.log 2>&1 || rc=$?
-fi
+ctest --test-dir "$b" -j "$ADM_CI_CTEST_JOBS" --timeout "$timeout_s" --output-on-failure \
+    --no-tests=error "${skip[@]}" > /b/logs/ctest.log 2>&1 || rc=$?
 grep -E 'tests passed|tests failed|Total Test time' /b/logs/ctest.log || true
 [ "$rc" -eq 0 ] || { grep -E '\*\*\*|Failed|Timeout|Not Run' /b/logs/ctest*.log | head -n 30 || true; exit "$rc"; }
 

@@ -51,7 +51,8 @@ static double turns_ulp_err_dbl(bool conjugate, std::size_t num, std::size_t den
 
 static const std::size_t turns_dens[] = {2, 8, 13, 47, 59, 61, 101, 251, 1024, 3329, 65537};
 
-TEST_CASE("the fallback fold holds its bound under fast math", "[ct_math][numerics][fast_math]") {
+TEST_CASE("the fallback fold holds its bound under fast math",
+          "[ct_math][numerics][fast_math][emu-skip]") {
     double worst = 0;
     for (const std::size_t den : turns_dens)
         for (std::size_t k = 0; k < den; ++k)

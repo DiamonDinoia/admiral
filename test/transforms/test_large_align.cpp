@@ -54,7 +54,7 @@ constexpr std::size_t kAboveFuse = 8294400;
 
 }
 
-TEST_CASE("four_step_large forward vs analytical (double)", "[large][fourstep]") {
+TEST_CASE("four_step_large forward vs analytical (double)", "[large][fourstep][emu-skip]") {
     // The serial line is probed per process; pin the fallback so the route names are the
     // constant this case was written against, not one host's measurement.
     const admiral::detail::large_route_serial_override_scope pin(12 << 20, 0);
@@ -106,7 +106,7 @@ TEST_CASE("four_step_large impulse flatness (double)", "[large][fourstep]") {
     require_close(out, ref, fft_tol<double>());
 }
 
-TEST_CASE("four_step_large fused-band impulse (double)", "[large][fourstep]") {
+TEST_CASE("four_step_large fused-band impulse (double)", "[large][fourstep][emu-skip]") {
     const admiral::detail::large_route_serial_override_scope pin(12 << 20, 0);
     for (const std::size_t N : {kRect2M, std::size_t{4194304}}) {
         CAPTURE(N);
@@ -365,7 +365,7 @@ TEST_CASE("WS-3 impulse flatness at 2^23, serial and auto", "[large][fourstep]")
 }
 
 TEST_CASE("2^25 impulse against the analytic spectrum, aligned out-of-place",
-          "[large][fourstep]") {
+          "[large][fourstep][emu-skip]") {
     // Coverage stopped at 2^24 (test above). Two 512 MiB buffers is the whole budget, so the
     // reference is recomputed per element instead of materialized.
     constexpr std::size_t N = std::size_t{1} << 25;

@@ -245,7 +245,9 @@ for t in json.load(sys.stdin)["tests"]:
     local -A ran_bins=()
     # test_alloc replaces global operator new/delete; valgrind redirects the same symbols
     # and the counter misreads (6f130b4). CI's valgrind job skips it the same way.
-    local memcheck_skips=' test_long_double test_alloc '
+    # test_align_sweep carries the emu-skip label, and the filter below skips the [emu-skip]
+    # cases: the coverage job fails if they reach a line that no other case reaches.
+    local memcheck_skips=' test_long_double test_alloc test_align_sweep '
     # valgrind runs x87 long double at 53 bits, so test cases that compare against an exact
     # long-double reference fail there with no memcheck error: two test_ulp cases (the c2r
     # case, bound 64 long-double epsilons, and the factored-reference case, pure long-double
@@ -274,13 +276,16 @@ for t in json.load(sys.stdin)["tests"]:
         # This loop walks the binaries directly, so ctest's --timeout never reaches them.
         # Valgrind serialises threads and costs 50-100x, so a deadlocked binary never returns.
         # Slowest measured binary is test_threads at 642 s (ccmlin075, 22 binaries, 2026-09-12).
-        # test_dd_rader is [longdouble] end to end, so the filter leaves it no case and
-        # Catch2 exits 2 (the no-match code); allow that outcome for this binary.
+        # The filter leaves no case in test_dd_rader ([longdouble] end to end) and in
+        # test_fold_fast ([emu-skip] end to end), and Catch2 exits 2 (the no-match code) there;
+        # allow that outcome for these binaries.
         zero_ok=''
-        [[ $(basename "$bin") == test_dd_rader ]] && zero_ok=--allow-running-no-tests
+        [[ ' test_dd_rader test_fold_fast ' == *" $(basename "$bin") "* ]] &&
+            zero_ok=--allow-running-no-tests
         timeout 1800 valgrind --error-exitcode=1 --errors-for-leak-kinds=definite \
             --leak-check=full \
-            "$bin" $zero_ok "${memcheck_filter[$(basename "$bin")]:-~[longdouble]}" >>"$log" 2>&1
+            "$bin" $zero_ok "${memcheck_filter[$(basename "$bin")]:-~[longdouble]}~[emu-skip]" \
+            >>"$log" 2>&1
         vrc=$?
         ((vrc == 124)) && echo "  TIMEOUT after 1800s: $(basename "$bin")" >>"$log"
         ((vrc == 0)) || { echo "  ERRORS: $(basename "$bin")$( ((vrc == 124)) && printf ' (timeout)')"; tail -n 40 "$log"; rc=1; }

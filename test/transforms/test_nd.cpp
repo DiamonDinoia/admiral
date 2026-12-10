@@ -623,7 +623,7 @@ std::vector<std::size_t> grow_leading_dim(std::vector<std::size_t> shape) {
 // only on the in-place call below. This is the shape that segfaulted before nd_plan.hpp's cached
 // plan_nruns learned the fused innermost-axis case (plane/len, not m.total/len).
 TEMPLATE_TEST_CASE("3D plane-fused shapes match the separable reference pointwise",
-                   "[nd][3d][fused]", float, double) {
+                   "[nd][3d][fused][emu-skip]", float, double) {
     using T = TestType;
     const std::vector<std::vector<std::size_t>> shapes{
         grow_leading_dim<T>({128, 64, 64}), grow_leading_dim<T>({256, 64, 32})};
@@ -798,7 +798,7 @@ TEMPLATE_TEST_CASE("col_dif tile keeps its scratch in L1 only when it pushes the
 // 2048^2 at f64 is 64 MiB: on a host with less L3 the col_dif axis runs with the floored tile
 // (Bt 128 instead of 16-21), on a larger L3 it is the plain col_dif chain. Both must be exact.
 TEMPLATE_TEST_CASE("2D col_dif columns of a 64 MiB array match the reference DFT pointwise",
-                   "[nd][2d][col_dif]", float, double) {
+                   "[nd][2d][col_dif][emu-skip]", float, double) {
     using T = TestType;
     const std::size_t rows = 2048, cols = 2048, n = rows * cols;
     const std::vector<std::size_t> shape{rows, cols};

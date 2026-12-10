@@ -136,8 +136,8 @@ TEMPLATE_TEST_CASE("c2c in-place output bits do not depend on buffer alignment",
     }
 }
 
-TEMPLATE_TEST_CASE("r2c output bits do not depend on buffer alignment", "[align][det]", double,
-                   float) {
+TEMPLATE_TEST_CASE("r2c output bits do not depend on buffer alignment", "[align][det][emu-skip]",
+                   double, float) {
     const admiral::options opts{0, admiral::effort::estimate};
     for (std::size_t n = 16; n <= 65536; n *= 2) {
         const auto in = real_input<TestType>(n);

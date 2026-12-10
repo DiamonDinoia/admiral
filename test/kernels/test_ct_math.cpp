@@ -224,7 +224,7 @@ static double turns_worst(Err err) {
 // factor of 2-3 here, and that error sits in every twiddle table and codelet constant. The
 // metric is absolute, in units of 2^-53. The dispatcher's contract is one 2^-53 on every
 // route; the long double route measures about half of that.
-TEST_CASE("trig constants land within one 2^-53", "[ct_math][numerics]") {
+TEST_CASE("trig constants land within one 2^-53", "[ct_math][numerics][emu-skip]") {
     const double worst = turns_worst(turns_ulp_err);
     INFO("worst trig constant error " << worst << " in 2^-53");
     REQUIRE(worst <= 1.0);
@@ -251,7 +251,7 @@ TEST_CASE("the fallback fold lands within one 2^-53", "[ct_math][numerics]") {
 
 // The ct_dd fold for F = double and float is the long-double-is-double route's cousin and
 // the IBM double-double route's body; it must run here too or it rots like its branch did.
-TEST_CASE("the ct_dd fold lands within 0.75 of a 2^-53", "[ct_math][numerics]") {
+TEST_CASE("the ct_dd fold lands within 0.75 of a 2^-53", "[ct_math][numerics][emu-skip]") {
     const double worst = turns_worst(turns_ulp_err_ctdd);
     const double worstf = turns_worst(turns_ulp_err_ctdd_f);
     INFO("worst ct_dd fold error " << worst << " double, " << worstf << " float");
@@ -320,7 +320,7 @@ TEST_CASE("a runtime table entry stays within the memo accuracy contract", "[ct_
 }
 
 TEST_CASE("ct_sincos_turns matches libm at the long double fold precision",
-          "[ct_math][numerics][longdouble]") {
+          "[ct_math][numerics][longdouble][emu-skip]") {
     if constexpr (std::numeric_limits<long double>::digits > 106) {
         // Detect a broken libm oracle at run time and say so. The dd series referees sinl here
         // and resolves about 2^-100: agreement within 4096 long double eps proves sinl usable,

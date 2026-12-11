@@ -106,7 +106,8 @@ jobs:
                      -DCMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST) ;;
             emscripten)
               # Pyodide's flags. wasm is not ELF, so CMake cannot relink for install: no
-              # install rules.
+              # install rules. The default 64 KiB stack with overflow checks catches a soa_scratch
+              # nest larger than the bound scratch.hpp sets for Emscripten.
               f='-fwasm-exceptions -sSUPPORT_LONGJMP=wasm'
               cat > "$RUNNER_TEMP/tc.cmake" <<TC
           set(CMAKE_SYSTEM_NAME Linux)
@@ -121,7 +122,7 @@ jobs:
                      -DCMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
                      -DCMAKE_SKIP_INSTALL_RULES=ON
                      "-DCMAKE_C_FLAGS=$f" "-DCMAKE_CXX_FLAGS=$f"
-                     "-DCMAKE_EXE_LINKER_FLAGS=$f -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1 -sSTACK_SIZE=8MB") ;;
+                     "-DCMAKE_EXE_LINKER_FLAGS=$f -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1 -sSTACK_OVERFLOW_CHECK=2") ;;
           esac
           unset NINJA_STATUS
           if ! cmake "${args[@]}" > logs/configure.log 2>&1; then

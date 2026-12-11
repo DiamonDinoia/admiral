@@ -16,6 +16,10 @@
 // snmalloc is reached ONLY from here. It does not replace the global operator new, so the
 // caller's buffers and the rest of the process keep whatever allocator the application chose.
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 // AddressSanitizer instruments the global allocator, not snmalloc's own mmaps. Leaving the
 // scratch with snmalloc under asan would drop the redzones from the largest buffers the engine
 // owns, so a kernel overrunning one would stop being reported. The sanitized build therefore
@@ -30,6 +34,9 @@
 #elif defined(__clang__) && defined(_MSC_VER) && defined(_M_ARM64)
 // snmalloc 511e91a2's aal_arm.h includes MSVC's <arm64_neon.h> under _MSC_VER, and clang-cl's
 // own NEON types conflict with it.
+#define ADM_SCRATCH_SYSTEM_ALLOC 1
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+// snmalloc 511e91a2's pal_apple.h maps through mach_vm_map, which the iOS SDKs do not declare.
 #define ADM_SCRATCH_SYSTEM_ALLOC 1
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)

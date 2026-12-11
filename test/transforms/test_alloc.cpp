@@ -100,11 +100,13 @@ void operator delete[](void* p, std::size_t, std::align_val_t) noexcept {
 // uses soa_scratch<std::complex<long double>, 1> in every execute path.
 TEST_CASE("soa_scratch: small-n execute uses zero heap allocations; large-n uses nonzero",
           "[alloc]") {
-    // Small: n=64 <= SBO_MAX=4096 — all scratch on stack.
+    // Small: each scratch request of the n-point plan is a few n, so n = SBO_MAX / 64 keeps all
+    // scratch on the stack (64 at SBO_MAX 4096).
     {
-        INFO("small n=64");
-        admiral::plan<long double> p({64});
-        std::vector<std::complex<long double>> v(64, {1, 0});
+        constexpr std::size_t n = admiral::detail::SBO_MAX / 64;
+        INFO("small n=" << n);
+        admiral::plan<long double> p({n});
+        std::vector<std::complex<long double>> v(n, {1, 0});
         p.forward(v.data());  // warmup: flushes any lazy init
         const long before = g_alloc_count.load(std::memory_order_relaxed);
         const long before_scratch = admiral::detail::scratch_alloc_count();
@@ -113,7 +115,7 @@ TEST_CASE("soa_scratch: small-n execute uses zero heap allocations; large-n uses
         REQUIRE(after == before);
         REQUIRE(admiral::detail::scratch_alloc_count() == before_scratch);
     }
-    // Large: n=8192 > SBO_MAX=4096 — soa_scratch falls back to heap.
+    // Large: n=8192 > SBO_MAX — soa_scratch falls back to heap.
     {
         INFO("large n=8192");
         admiral::plan<long double> p({8192});

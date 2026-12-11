@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <climits>  // defines __GLIBC__ on glibc before the libc test below
 #include <cstddef>
 #include <memory>
 #include <new>
@@ -13,14 +14,36 @@
 namespace admiral {
 namespace detail {
 
-inline constexpr std::size_t SBO_MAX = 4096;
+// Smallest default stack of a new thread on the target: 64 KiB under Emscripten, 128 KiB on musl
+// (Linux without glibc or bionic), 512 KiB elsewhere (macOS; glibc and Windows give more).
+#if defined(__EMSCRIPTEN__)
+inline constexpr std::size_t kThreadStack = 64 * 1024;
+#elif defined(__linux__) && !defined(__GLIBC__) && !defined(__BIONIC__)
+inline constexpr std::size_t kThreadStack = 128 * 1024;
+#else
+inline constexpr std::size_t kThreadStack = 512 * 1024;
+#endif
+
+// Stack the caller keeps for its own frames: numpy's thread calls need less than this.
+inline constexpr std::size_t kCallerStack = 32 * 1024;
 
 inline constexpr std::size_t SBO_PAD = 16;
 
-// The measured worst-case chain frame is 160-176 KiB (guard-page probe at the SBO_MAX
-// boundary, c2c and r2c on f64 and f32): the arrays alone are ~129 KiB, the frame fits.
-static_assert(4 * (SBO_MAX + SBO_PAD) * sizeof(double) <= 192u * 1024u,
-              "soa_scratch<double,4> stack frame exceeds the 192 KB budget");
+// Stack the deepest admiral call takes for a bound s. Each soa_scratch frame holds
+// K * (s + SBO_PAD) elements whatever n is, and the deepest nest (a long double r2c Bluestein
+// plan) holds less than 96 B per element. test_stack.cpp runs that nest on a thread this large.
+constexpr std::size_t scratch_stack(std::size_t s) noexcept {
+    return 16 * 1024 + 96 * (s + SBO_PAD);
+}
+
+// Largest n whose soa_scratch stays on the stack: the largest power of two whose deepest nest
+// leaves kCallerStack of the thread stack. 4096 at 512 KiB, 512 on musl, 128 under Emscripten.
+constexpr std::size_t sbo_max() noexcept {
+    std::size_t s = 1;
+    while (scratch_stack(2 * s) + kCallerStack <= kThreadStack) s *= 2;
+    return s;
+}
+inline constexpr std::size_t SBO_MAX = sbo_max();
 
 template<typename T>
 inline constexpr std::size_t span_align =

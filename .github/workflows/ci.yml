@@ -209,6 +209,41 @@ jobs:
           path: build/Testing/**
           if-no-files-found: ignore
 
+  # numpy builds admiral_static under cl on Windows arm64, and no other cell compiles NEON under
+  # cl. The configure line repeats numpy/_build_utils/build_admiral.py; the toolset pin repeats
+  # numpy's windows.yml. cl rejected the xsimd 457dcf71 neon64 swizzle (C2440), and the emulated
+  # fallback built for more than three hours. The error fails the build and the timeout fails the
+  # fallback. Build only: a cold build at -j4 takes 61 minutes on the 4-vCPU, 16 GiB runner.
+  windows-arm64:
+    timeout-minutes: 90
+    name: msvc windows-11-arm numpy configure
+    runs-on: windows-11-arm
+    env:
+      CMAKE_CXX_COMPILER_LAUNCHER: sccache
+      CMAKE_C_COMPILER_LAUNCHER: sccache
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: bus1/cabuild/action/msdevshell@e22aba57d6e74891d059d66501b6b5aed8123c4d
+        with:
+          architecture: 'arm64 -vcvars_ver=14.44'
+      - uses: hendrikmuhs/ccache-action@v1.2.24
+        with:
+          variant: sccache
+          key: windows-11-arm-msvc
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DADM_CXX_STANDARD=17
+          -DADM_DISPATCH=OFF -DADM_TARGET_ARCH=none
+          -DADM_BUILD_TESTS=OFF -DADM_BUILD_BENCHMARKS=OFF -DADM_BUILD_EXAMPLES=OFF
+          -DADM_ENABLE_WARNINGS_AS_ERRORS=OFF -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+      - name: Assert the compiler launcher arrived
+        run: grep -q 'LAUNCHER = sccache' build/build.ninja
+      - run: cmake --build build --target admiral_static
+
   # A preset that no longer configures is a broken entry point, and nothing else in CI reads them.
   presets:
     timeout-minutes: 30

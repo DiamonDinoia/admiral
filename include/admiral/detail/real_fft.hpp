@@ -5,7 +5,6 @@
 
 #include <atomic>
 #include <complex>
-#include <concepts>
 #include <cstddef>
 #include <cstring>
 #include <memory>
@@ -30,6 +29,10 @@
 #include "simd.hpp"
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
+
+#if ADM_CXX20
+#  include <concepts>
+#endif
 
 namespace admiral {
 namespace detail {

@@ -212,8 +212,9 @@ jobs:
   # numpy builds admiral_static under cl on Windows arm64, and no other cell compiles NEON under
   # cl. The configure line repeats numpy/_build_utils/build_admiral.py; the toolset pin repeats
   # numpy's windows.yml. cl rejected the xsimd 457dcf71 neon64 swizzle (C2440), and the emulated
-  # fallback built for more than three hours. The error fails the build and the timeout fails the
-  # fallback. Build only: a cold build at -j4 takes 61 minutes on the 4-vCPU, 16 GiB runner.
+  # fallback built for more than three hours. The error fails the build and the step timeout fails
+  # the fallback. Build only: a cold build at -j4 takes 61 to 65 minutes on the 4-vCPU, 16 GiB
+  # runner.
   windows-arm64:
     timeout-minutes: 90
     name: msvc windows-11-arm numpy configure
@@ -242,7 +243,15 @@ jobs:
           -DADM_ENABLE_WARNINGS_AS_ERRORS=OFF -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
       - name: Assert the compiler launcher arrived
         run: grep -q 'LAUNCHER = sccache' build/build.ninja
-      - run: cmake --build build --target admiral_static
+      - name: Build
+        timeout-minutes: 80
+        run: cmake --build build --target admiral_static > build.log 2>&1
+      - name: Print the build log
+        if: always()
+        run: cat build.log
+      # The MSVC STL prints STL4038 when a TU includes a C++20-only header in C++17 mode.
+      - name: Assert no C++20-only header in C++17 mode
+        run: if grep -m3 STL4038 build.log; then exit 1; fi
 
   # A preset that no longer configures is a broken entry point, and nothing else in CI reads them.
   presets:

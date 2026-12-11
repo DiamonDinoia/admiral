@@ -74,13 +74,10 @@
 #  include <intrin.h>
 #endif
 
-#if __has_include(<span>)
+// cl ships these headers in C++17 mode too, and each include there warns (STL4038).
+#if ADM_CXX20
 #  include <span>
-#endif
-#if __has_include(<bit>)
 #  include <bit>
-#endif
-#if __has_include(<numbers>)
 #  include <numbers>
 #endif
 

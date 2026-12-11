@@ -1432,11 +1432,10 @@ dif_pass_last_block(const T* ccre, const T* ccim, std::complex<T>* data, std::si
                 });
             });
             poet::static_for<0, N1>([&](const auto r) {
-                constexpr std::size_t off = std::size_t(r) * N2 * W;
                 batch_t cr[N2], ci[N2];
                 poet::static_for<0, N2>([&](const auto n) {
-                    cr[n] = batch_t::load_aligned(ar + off + n * W);
-                    ci[n] = batch_t::load_aligned(ai + off + n * W);
+                    cr[n] = batch_t::load_aligned(ar + (r * N2 + n) * W);
+                    ci[n] = batch_t::load_aligned(ai + (r * N2 + n) * W);
                 });
                 dif_last_sub_dft<T, N2, batch_t>(cr, ci, [&](const auto k2, batch_t yr, batch_t yi) {
                     emit(IC<r + N1 * k2>{}, yr, yi);

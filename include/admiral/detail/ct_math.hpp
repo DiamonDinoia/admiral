@@ -592,7 +592,7 @@ template<typename T>
 // words keep the divide. Four interleaved chains, g^q = g^(q-4) g^4, break the serial
 // multiply-reduce dependency, so the table costs reduce throughput, not reduce latency.
 inline void powmod_table(std::size_t g, std::size_t p, std::size_t* out, std::size_t L) {
-    const std::size_t mu = (sizeof(std::size_t) == 8 && p < (std::size_t{1} << 32))
+    const std::size_t mu = (sizeof(std::size_t) == 8 && std::uint64_t{p} < (std::uint64_t{1} << 32))
                                ? ~std::size_t{0} / p + 1
                                : 0;
     const auto mul_mod = [p, mu](std::size_t a, std::size_t b) {

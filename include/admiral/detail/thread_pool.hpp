@@ -258,7 +258,7 @@ struct cpu_domain {
     return d;
 }
 
-[[nodiscard]] inline cpu_domain caller_domain(long long pool_topo_row::*key) {
+[[nodiscard]] inline cpu_domain caller_domain([[maybe_unused]] long long pool_topo_row::*key) {
 #if defined(__linux__)
     return domain_of(topology_rows(), sched_getcpu(), key);
 #else

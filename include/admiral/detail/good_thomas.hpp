@@ -324,7 +324,7 @@ struct good_thomas_catalog_t {
     }
     template<typename T, bool Forward, typename... F>
     static void run(const std::complex<T>* in, std::complex<T>* out, std::size_t n,
-                    F... f) noexcept {
+                    [[maybe_unused]] F... f) noexcept {
         ([&] {
             if constexpr (Ds::template admits<T>) {
                 if (n == Ds::n) Ds::template run<T, Forward>(in, out, f...);

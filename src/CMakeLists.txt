@@ -70,7 +70,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         list(APPEND _adm_col_numerics -Wno-overriding-option)
     endif()
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-    set(_adm_col_numerics /fp:precise)
+    # cl takes no pin: a second /fp option is warning D9025, and the bit tests across alignment
+    # classes pass under /fp:fast.
 elseif(ADM_USE_FAST_MATH)
     message(WARNING "admiral: no fast-math numerics pin for ${CMAKE_CXX_COMPILER_ID}; "
                     "the column engine may not be bit-stable across data alignments")

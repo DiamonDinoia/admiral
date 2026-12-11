@@ -344,7 +344,7 @@ for e in ccj:
         continue
     if not tierflag[cls].search(cmd):
         print(f"FAIL: {cls} TU lacks its tier flag: {base}"); bad += 1
-    if re.match(r"inst_col_.*\.cpp", base) and not re.search(colre, cmd):
+    if colre != "skip" and re.match(r"inst_col_.*\.cpp", base) and not re.search(colre, cmd):
         print(f"FAIL: {cls} col TU {base} lacks the col pin"); bad += 1
     if base == "inst_api_ld.cpp.o" or base == "inst_api_ld.cpp.obj":
         if ldre != "skip" and not (re.search(ldre, cmd) and re.search(r"-ffp-contract=off", cmd)):
@@ -363,7 +363,7 @@ g_pats() {
   local noa=-fno-associative-math
   grep -qiE '^ADM_USE_FAST_MATH:BOOL=(ON|1|TRUE|YES|Y)$' "$BUILD/CMakeCache.txt" || noa=skip
   if [ "$os" = Linux -o "$os" = Darwin ]; then echo "-ffp-contract=on -fno-fast-math $noa"
-  else echo "/fp:precise skip skip"; fi  # msvc: col pin is /fp:precise; no strict-FP flags
+  else echo "skip skip skip"; fi  # msvc: no col pin, no strict-FP flags
 }
 chk_g() {
   echo "== (g) flags per class from compile_commands.json"

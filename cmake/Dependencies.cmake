@@ -84,7 +84,7 @@ if(NOT TARGET xsimd)
     CPMAddPackage(
         NAME xsimd
         GITHUB_REPOSITORY xtensor-stack/xsimd
-        GIT_TAG 457dcf71ec0aa54a04ca8aa65bce7c1c72361226
+        GIT_TAG 7ceff882929af90b5142df654ab06c1a97ad06b1
         SYSTEM YES
         EXCLUDE_FROM_ALL YES
         OPTIONS
@@ -94,7 +94,7 @@ if(NOT TARGET xsimd)
     )
 
     if(xsimd_ADDED)
-        message(STATUS "xsimd: xtensor-stack/xsimd 457dcf71 (master)")
+        message(STATUS "xsimd: xtensor-stack/xsimd 7ceff882 (master)")
     endif()
 else()
     message(STATUS "xsimd: reusing parent-provided target")

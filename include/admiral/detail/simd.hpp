@@ -11,6 +11,16 @@
 #define XSIMD_NO_SUPPORTED_ARCHITECTURE
 #endif
 
+#if XSIMD_WITH_NEON64 && defined(_MSC_VER) && !defined(__clang__)
+// MSVC types each NEON register as __n128, so xsimd's neon64 swizzle returns batch<uint8_t> where
+// batch<float> is due (error C2440). clang-cl compiles it.
+#undef XSIMD_WITH_NEON
+#undef XSIMD_WITH_NEON64
+#define XSIMD_WITH_NEON 0
+#define XSIMD_WITH_NEON64 0
+#define XSIMD_NO_SUPPORTED_ARCHITECTURE
+#endif
+
 #ifdef XSIMD_NO_SUPPORTED_ARCHITECTURE
 // No SIMD arch at these flags: run on xsimd's emulated 128-bit batch, the state xsimd's config
 // sets when XSIMD_WITH_EMULATED is on. So <xsimd/xsimd.hpp> must not precede this header.

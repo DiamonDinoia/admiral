@@ -13,6 +13,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <limits>
@@ -293,6 +294,15 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
 
     REQUIRE(resolve_nthreads(3) == 3);
     REQUIRE(resolve_nthreads(3, kAutoSerialElems - 1, 0, 0, 0, 1) == 3);
+    // serial_cyc moves the time to beat: work that threads against itself stays serial against
+    // a serial time below the best threaded time, and threads against one above it.
+    if (P >= 2) {
+        const std::size_t big = std::size_t{1} << 24;
+        REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0) > 1);
+        REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 1e6) == 1);
+        REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 1e8) ==
+                resolve_nthreads(0, big, 1, 1e8, 1, 0));
+    }
 
     for (std::size_t lg = 15; lg < 34; ++lg)
         for (const std::size_t K : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{5}})
@@ -458,9 +468,10 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped on two buf
     for (const std::size_t n : {N / 2, N, 2 * N}) {
         const std::size_t bytes = n * sizeof(std::complex<double>);
         // The priced law gives the verdict, threads or serial. The free law gives the width.
-        const bool threads = admiral::detail::resolve_nthreads(
-                                 0, n, PI::kLargeThreadedDispatches, PI::large_work_cyc(n), 0,
-                                 bytes) > 1;
+        const bool threads =
+            admiral::detail::resolve_nthreads(0, n, PI::kLargeThreadedDispatches,
+                                              PI::large_work_cyc(n), 0, bytes,
+                                              admiral::detail::line_work_cyc<double>(n)) > 1;
         const std::size_t law =
             threads ? admiral::detail::resolve_nthreads(0, n, PI::kLargeDispatches,
                                                         PI::large_work_cyc(n), 0, 0)
@@ -494,6 +505,66 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped on two buf
     REQUIRE(large != 0);  // at least one size ran the large route, so the check ran
 }
 
+TEST_CASE("cold large-route verdict: the priced law against the line work, per length",
+          "[threads][large][cold]") {
+    // Over the 5-smooth lengths of [2^15, 2^20], a cold plan takes the large route if and only if
+    // the warm plan does and the priced law, with the line work as the time to beat, threads.
+    // A set width has no verdict: a cold plan of width 2 takes the large route if and only if
+    // the warm plan of width 2 does and the bytes are more than half the L2. The counts say
+    // which clause decided a length on this host: a clause that decides no length is not
+    // tested here.
+    using PI = admiral::detail::plan_impl<double>;
+    using admiral::detail::pool_price;
+    using admiral::detail::resolve_nthreads;
+    constexpr auto large_route = PI::route_kind::four_step_large;
+    std::size_t large = 0, verdict = 0, baseline = 0, guard = 0, first_large2 = 0;
+    for (std::size_t n = std::size_t{1} << 15; n <= std::size_t{1} << 20; ++n) {
+        std::size_t m = n;
+        for (const std::size_t p : {std::size_t{2}, std::size_t{3}, std::size_t{5}})
+            while (m % p == 0) m /= p;
+        if (m != 1) continue;
+        const std::size_t bytes = n * sizeof(std::complex<double>);
+        const bool pays = admiral::detail::per_call_pool_pays(bytes);
+        INFO("n " << n << " bytes " << bytes);
+        const PI warm2(n, true, 2, nullptr, admiral::effort::estimate, false, nullptr,
+                       pool_price::warm);
+        const PI cold2(n, true, 2, nullptr, admiral::effort::estimate, false, nullptr,
+                       pool_price::cold);
+        guard += warm2.route() == large_route && !pays;
+        if (first_large2 == 0 && warm2.route() == large_route) first_large2 = n;
+        REQUIRE((cold2.route() == large_route) == (warm2.route() == large_route && pays));
+        const PI warm(n, true, 0, nullptr, admiral::effort::estimate, false, nullptr,
+                      pool_price::warm);
+        if (warm.route() != large_route) continue;
+        ++large;
+        const double w = PI::large_work_cyc(n);
+        const bool threads = resolve_nthreads(0, n, 2, w, 0, bytes,
+                                              admiral::detail::line_work_cyc<double>(n)) > 1;
+        verdict += pays && !threads;
+        baseline += pays && !threads && resolve_nthreads(0, n, 2, w, 0, bytes) > 1;
+        const PI cold(n, true, 0, nullptr, admiral::effort::estimate, false, nullptr,
+                      pool_price::cold);
+        INFO("law threads " << threads);
+        REQUIRE((cold.route() == large_route) == threads);
+    }
+    // One line for scripts: lengths on the warm large route, lengths the priced law decided
+    // above half the L2, lengths of those that the line work as the time to beat decided, and
+    // lengths that half the L2 kept off the large route at width 2.
+    std::printf("cold-verdict large=%zu verdict=%zu baseline=%zu guard=%zu\n", large, verdict,
+                baseline, guard);
+    if (verdict == 0)
+        std::printf("cold-verdict verdict untested: the priced law threads at each warm "
+                    "large-route length above half the L2\n");
+    if (guard == 0 && first_large2 == 0)
+        std::printf("cold-verdict guard untested: no length takes the large route at width 2\n");
+    else if (guard == 0)
+        std::printf("cold-verdict guard untested: the first width-2 large-route length %zu has "
+                    "%zu bytes, above half the L2 (%zu)\n",
+                    first_large2, first_large2 * sizeof(std::complex<double>),
+                    std::size_t(admiral::detail::cpu_cache().l2) / 2);
+    REQUIRE(large != 0);  // the verdict clause ran on at least one length
+}
+
 TEST_CASE("a plan follows the state of its pool: cold first run, warm later runs",
           "[threads][large][staged]") {
     using PI = admiral::detail::plan_impl<double>;
@@ -522,7 +593,8 @@ TEST_CASE("a plan follows the state of its pool: cold first run, warm later runs
     for (std::size_t c = std::size_t{1} << 15; c <= std::size_t{1} << 22 && n == 0; c <<= 1)
         if (admiral::detail::resolve_nthreads(0, c, PI::kLargeThreadedDispatches,
                                               PI::large_work_cyc(c), 0,
-                                              c * sizeof(std::complex<double>)) == 1 &&
+                                              c * sizeof(std::complex<double>),
+                                              admiral::detail::line_work_cyc<double>(c)) == 1 &&
             free_nt(c) > 1 &&
             (same_tier || !admiral::detail::per_call_pool_pays(c * sizeof(std::complex<double>))) &&
             warm_large(c))

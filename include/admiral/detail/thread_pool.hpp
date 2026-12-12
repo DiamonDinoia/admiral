@@ -435,9 +435,11 @@ struct wake_family_row {
 // plan build on new workers (stacks not yet faulted in, no data in their L2), so it costs the
 // cold dispatch of nt workers, row nt at the longest gap, in place of a warm one. Its end joins
 // the workers: pool_join_cyc.
+// serial_cyc: the time of the route that runs without threads, if not work_cyc.
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t n, std::size_t total,
                                                   std::size_t dispatch_k, double work_cyc,
-                                                  unsigned cls, std::size_t priced_bytes) {
+                                                  unsigned cls, std::size_t priced_bytes,
+                                                  double serial_cyc = 0.0) {
     if (n != 0) return n;
     if (total < kAutoSerialElems || dispatch_k == 0) return 1;
     if (priced_bytes != 0 && !per_call_pool_pays(priced_bytes)) return 1;
@@ -454,7 +456,7 @@ struct wake_family_row {
                       static_cast<double>(fam.gateMB[cls_i]) * 1e6;
     const std::size_t knee = fam.knee[cls_i][deep];
     std::size_t best = 1;
-    double best_t = work_cyc;
+    double best_t = serial_cyc != 0.0 ? serial_cyc : work_cyc;
     for (std::size_t nt = 2; nt <= Pmax; nt <<= 1) {
         const double work = work_cyc / static_cast<double>(std::min(nt, knee));
         const double gh = work / static_cast<double>(dispatch_k);
@@ -604,7 +606,9 @@ private:
 
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t) noexcept { return 1; }
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t, std::size_t, std::size_t, double,
-                                                  unsigned, std::size_t) noexcept { return 1; }
+                                                  unsigned, std::size_t, double = 0.0) noexcept {
+    return 1;
+}
 [[nodiscard]] inline std::size_t per_call_pool_cap(std::size_t, std::size_t P) noexcept {
     return P;
 }

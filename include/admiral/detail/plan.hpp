@@ -218,7 +218,8 @@ private:
             return {elect(1), 1, dif_override};
         }
         // A cold pool has its start, its cold first dispatch and its join in the price of the
-        // verdict: threads or serial. The width is that of a free pool. A priced width is too
+        // verdict: threads or serial. Serial is the line route, so the line work is the time to
+        // beat, not the serial large route. The width is that of a free pool. A priced width is too
         // narrow: the cold streaming of a first transform, which the in-cache work model omits,
         // falls with nt faster than the price of the pool grows. The cap holds on the two live
         // buffers of each stage: in and ws, then ws and out.
@@ -226,7 +227,7 @@ private:
         if (cold) {
             const std::size_t bytes = size * sizeof(std::complex<T>);
             nt = resolve_nthreads(0, size, kLargeThreadedDispatches, large_work_cyc(size), 0,
-                                  bytes) > 1
+                                  bytes, line_work_cyc<T>(size)) > 1
                      ? per_call_pool_cap(2 * bytes, nt)
                      : 1;
         }

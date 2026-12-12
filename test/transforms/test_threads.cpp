@@ -325,6 +325,7 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     // priced_bytes: a per-call pool of half the L2 or less stays serial. Above it, each of the
     // nt - 1 workers costs one cold single-worker wake, the nt = 2 row at the longest gap of
     // the table (27e6 cycles), and the first of the K dispatches is cold: row nt at that gap.
+    // The join of the workers costs 39.7e3 cycles and 7.15e3 more for each worker after the first.
     // Less than the L3: at most the cores of the L3 of the caller, else of its NUMA node.
     const std::size_t half_l2 = admiral::detail::cpu_cache().l2 / 2;
     const std::size_t l3 = admiral::detail::cpu_cache().l3;
@@ -354,7 +355,8 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
                 dh = dhat_cyc(fam, nt, gap);
             }
             const double first = priced_bytes != 0 ? dhat_cyc(fam, nt, 27e6) : dh;
-            if (const double t = work + double(K - 1) * dh + first + double(nt - 1) * spawn;
+            const double join = priced_bytes != 0 ? 39.7e3 + 7.15e3 * double(nt - 2) : 0.0;
+            if (const double t = work + double(K - 1) * dh + first + double(nt - 1) * spawn + join;
                 t < best_t) {
                 best_t = t;
                 best = nt;
@@ -382,7 +384,7 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
         REQUIRE(w < 1e12);
         REQUIRE(resolve_nthreads(0, std::size_t{1} << 24, 1, w, 1, std::size_t{1} << 28) == 1);
         // At the least work a priced pool threads (K = 1), the work the nt threads save is more
-        // than the cold first dispatch (row nt at the longest gap) plus nt - 1 cold wakes.
+        // than the cold first dispatch (row nt at the longest gap), nt - 1 cold wakes and the join.
         double wp = w;
         std::size_t ntp = 1;
         while (wp < 1e12 && (ntp = resolve_nthreads(0, std::size_t{1} << 24, 1, wp, 1,
@@ -391,7 +393,8 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
         REQUIRE(wp < 1e12);
         const bool deep = double(std::size_t{1} << 24) * 16.0 > double(fam.gateMB[1]) * 1e6;
         const double saved = wp - wp / double(std::min(ntp, fam.knee[1][deep]));
-        const double cold = dhat_cyc(fam, ntp, 27e6) + double(ntp - 1) * dhat_cyc(fam, 2, 27e6);
+        const double cold = dhat_cyc(fam, ntp, 27e6) + double(ntp - 1) * dhat_cyc(fam, 2, 27e6) +
+                            admiral::detail::pool_join_cyc(ntp);
         INFO("least priced work " << wp << " cycles, nt " << ntp << ", saved " << saved
                                   << ", cold " << cold);
         REQUIRE(saved > cold);
@@ -454,9 +457,14 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped on two buf
     std::size_t large = 0;
     for (const std::size_t n : {N / 2, N, 2 * N}) {
         const std::size_t bytes = n * sizeof(std::complex<double>);
+        // The priced law gives the verdict, threads or serial. The free law gives the width.
+        const bool threads = admiral::detail::resolve_nthreads(
+                                 0, n, PI::kLargeThreadedDispatches, PI::large_work_cyc(n), 0,
+                                 bytes) > 1;
         const std::size_t law =
-            admiral::detail::resolve_nthreads(0, n, PI::kLargeDispatches, PI::large_work_cyc(n),
-                                              0, 0);
+            threads ? admiral::detail::resolve_nthreads(0, n, PI::kLargeDispatches,
+                                                        PI::large_work_cyc(n), 0, 0)
+                    : 1;
         const std::size_t dom =
             caller_domain(2 * bytes < l3 ? &pool_topo_row::l3 : &pool_topo_row::node).cores;
         const std::size_t one = caller_domain(bytes < l3 ? &pool_topo_row::l3
@@ -484,6 +492,121 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped on two buf
                       << "one-buffer width " << one_buf << ", so the check separates them");
     }
     REQUIRE(large != 0);  // at least one size ran the large route, so the check ran
+}
+
+TEST_CASE("a plan follows the state of its pool: cold first run, warm later runs",
+          "[threads][large][staged]") {
+    using PI = admiral::detail::plan_impl<double>;
+    using admiral::detail::pool_price;
+    std::thread([] {}).join();  // see the test above
+    // A length that the priced law keeps serial and the warm plan threads on the large route.
+    // The free law alone does not choose it: the large route needs more bytes on a wider host.
+    // The laws choose it, not the plan: a plan that ignores the cold price fails below. In a
+    // dispatch build this file computes the law of the floor tier, and plan<double> runs the
+    // tier of the host. Their widths differ, so there the length is one that the half-L2 guard
+    // keeps serial in each tier, and the width of run 2 is checked against no law.
+#ifdef ADM_DISPATCH
+    constexpr bool same_tier = false;
+#else
+    constexpr bool same_tier = true;
+#endif
+    const auto free_nt = [](std::size_t c) {
+        return admiral::detail::resolve_nthreads(0, c, PI::kLargeDispatches,
+                                                 PI::large_work_cyc(c), 0, 0);
+    };
+    const auto warm_large = [](std::size_t c) {
+        return PI(c, true, 0, nullptr, admiral::effort::estimate, false, nullptr, pool_price::warm)
+                   .route() == PI::route_kind::four_step_large;
+    };
+    std::size_t n = 0;
+    for (std::size_t c = std::size_t{1} << 15; c <= std::size_t{1} << 22 && n == 0; c <<= 1)
+        if (admiral::detail::resolve_nthreads(0, c, PI::kLargeThreadedDispatches,
+                                              PI::large_work_cyc(c), 0,
+                                              c * sizeof(std::complex<double>)) == 1 &&
+            free_nt(c) > 1 &&
+            (same_tier || !admiral::detail::per_call_pool_pays(c * sizeof(std::complex<double>))) &&
+            warm_large(c))
+            n = c;
+    if (n == 0) SKIP("no length is serial at the cold price and threaded at the warm price here");
+    const std::size_t warm_nt = free_nt(n);
+    {
+        const PI cold(n, true, 0, nullptr, admiral::effort::estimate, false, nullptr,
+                      pool_price::cold);
+        REQUIRE(cold.route() != PI::route_kind::four_step_large);
+        REQUIRE(cold.wants_warm());
+    }
+    const auto in = make_input<double>(n, 0xC01Du);
+    std::vector<std::complex<double>> ref(n), out(n);
+    admiral::plan<double>(n, admiral::options{1}).forward(in.data(), ref.data());
+    double scale = 0.0;
+    for (const auto& v : ref) scale = std::max(scale, std::abs(v));
+    std::vector<std::complex<double>> ref_inv(n);
+    admiral::plan<double>(n, admiral::options{1}).inverse(ref.data(), ref_inv.data());
+    double scale_inv = 0.0;
+    for (const auto& v : ref_inv) scale_inv = std::max(scale_inv, std::abs(v));
+    const auto spawned_since = [](const std::vector<int>& before) {
+        const auto now = live_tids();
+        std::vector<int> fresh;
+        std::set_difference(now.begin(), now.end(), before.begin(), before.end(),
+                            std::back_inserter(fresh));
+        return fresh.size();
+    };
+    for (const admiral::effort eff : {admiral::effort::estimate, admiral::effort::fast}) {
+        INFO("n " << n << " warm width " << warm_nt << " effort " << static_cast<int>(eff));
+        const auto before = live_tids();
+        const admiral::plan<double> p(n, admiral::options{0, eff});
+        std::size_t warm_workers = 0;
+        for (int run = 0; run < 3; ++run) {
+            std::fill(out.begin(), out.end(), std::complex<double>{});
+            p.forward(in.data(), out.data());
+            // Run 0 has no pool and starts none. Run 1 starts the warm pool. Run 2 keeps it.
+            const std::size_t spawned = spawned_since(before);
+            if (run == 0) REQUIRE(spawned == 0);
+            if (run == 1) REQUIRE(spawned > 0);
+            if (run == 1) warm_workers = spawned;
+            if (run == 2) REQUIRE(spawned == warm_workers);
+            if (same_tier && run != 0) REQUIRE(spawned == warm_nt - 1);
+            double err = 0.0;
+            for (std::size_t i = 0; i < n; ++i) err = std::max(err, std::abs(out[i] - ref[i]));
+            REQUIRE(err <= 1e-12 * scale);
+        }
+        // The inverse half stages on its own slot. Its cold form borrows the scratch arena of
+        // the forward cold form, and its warm form that of its own cold form.
+        const auto before_inv = live_tids();
+        for (int run = 0; run < 3; ++run) {
+            std::fill(out.begin(), out.end(), std::complex<double>{});
+            p.inverse(ref.data(), out.data());
+            const std::size_t spawned = spawned_since(before_inv);
+            if (run == 0) REQUIRE(spawned == 0);
+            if (run != 0) REQUIRE(spawned == warm_workers);
+            double err = 0.0;
+            for (std::size_t i = 0; i < n; ++i) err = std::max(err, std::abs(out[i] - ref_inv[i]));
+            REQUIRE(err <= 1e-12 * scale_inv);
+        }
+    }
+    // Concurrent first runs: some take the cold form while another builds the warm form.
+    for (int rep = 0; rep < 20; ++rep) {
+        const admiral::plan<double> p(n, admiral::options{});
+        std::vector<std::vector<std::complex<double>>> outs(4, std::vector<std::complex<double>>(n));
+        std::vector<std::thread> callers;
+        for (auto& o : outs)
+            callers.emplace_back([&p, &in, &o] {
+                for (int run = 0; run < 2; ++run) p.forward(in.data(), o.data());
+            });
+        for (auto& t : callers) t.join();
+        for (const auto& o : outs) {
+            double err = 0.0;
+            for (std::size_t i = 0; i < n; ++i) err = std::max(err, std::abs(o[i] - ref[i]));
+            REQUIRE(err <= 1e-12 * scale);
+        }
+    }
+    // A set width does not stage: the first run has the pool.
+    {
+        const auto before = live_tids();
+        const admiral::plan<double> p(n, admiral::options{warm_nt});
+        p.forward(in.data(), out.data());
+        REQUIRE(spawned_since(before) == warm_nt - 1);
+    }
 }
 #endif  // __linux__
 

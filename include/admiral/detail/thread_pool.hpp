@@ -51,6 +51,12 @@ inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
                : a * b;
 }
 
+// How a plan prices its pool. cold: the plan has no pool and can run one time only, so the price
+// of the pool has its start, its cold first dispatch and its join. warm: the plan runs again, so
+// the pool is free. by_effort: cold under effort::fast, for an owner that does not follow the
+// state of its pool.
+enum class pool_price { by_effort, cold, warm };
+
 // effort::fast builds the plan, and so its pool, for each transform. A transform whose bytes are
 // l2_resident keeps in and out in the caller's L2 when serial, so a per-call pool, which starts
 // its workers and moves the data to cold cores, does not pay (8-core lane: 1-D c2c f64 32768
@@ -404,6 +410,13 @@ struct wake_family_row {
     return std::max(row[5], 0.0);
 }
 
+// The destructor of a pool of nt threads stops and joins nt - 1 workers. Fitted constants, in the
+// cycles of the wake table: 14.7 us for the first worker and 2.65 us for each more, the least-
+// squares line of the medians 13, 21, 32 and 51 us at nt = 2, 4, 8 and 16 (Xeon w5-3435X).
+[[nodiscard]] constexpr double pool_join_cyc(std::size_t nt) {
+    return nt <= 1 ? 0.0 : 39.7e3 + 7.15e3 * static_cast<double>(nt - 2);
+}
+
 // Bytes of less than the L3 sit in the L3 of the caller that wrote them: the second pass of an
 // n-D transform runs in place on the output of the first. More bytes sit in the memory of the
 // NUMA node of the caller, which touched them first. A worker outside that L3, or that node, gets
@@ -420,7 +433,8 @@ struct wake_family_row {
 // nt - 1 workers one after another, each on an idle core: each start costs one cold wake of one
 // worker, the nt = 2 row of the wake table at its longest gap. Its first dispatch follows the
 // plan build on new workers (stacks not yet faulted in, no data in their L2), so it costs the
-// cold dispatch of nt workers, row nt at the longest gap, in place of a warm one.
+// cold dispatch of nt workers, row nt at the longest gap, in place of a warm one. Its end joins
+// the workers: pool_join_cyc.
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t n, std::size_t total,
                                                   std::size_t dispatch_k, double work_cyc,
                                                   unsigned cls, std::size_t priced_bytes) {
@@ -454,8 +468,9 @@ struct wake_family_row {
             dh = dhat_cyc(fam, nt, gap);
         }
         const double first_cyc = priced_bytes != 0 ? dhat_cyc(fam, nt, cold_gap) : dh;
+        const double join_cyc = priced_bytes != 0 ? pool_join_cyc(nt) : 0.0;
         if (const double t = work + static_cast<double>(dispatch_k - 1) * dh + first_cyc +
-                             static_cast<double>(nt - 1) * spawn_cyc;
+                             static_cast<double>(nt - 1) * spawn_cyc + join_cyc;
             t < best_t) {
             best_t = t;
             best = nt;

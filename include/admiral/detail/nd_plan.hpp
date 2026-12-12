@@ -118,7 +118,8 @@ template<typename T>
                                                              admiral::effort::estimate,
                                                          bool pin = false,
                                                          portable_trig::turns_memo* memo = nullptr,
-                                                         bool col_ok = true) {
+                                                         bool col_ok = true,
+                                                         pool_price pp = pool_price::by_effort) {
     nd_axis_state<T> st;
     st.length = length;
     st.pitch = transpose_pitch<T>(length);
@@ -128,7 +129,7 @@ template<typename T>
         memo = &*local_memo;
     }
     if (length <= 1) {
-        st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo);
+        st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo, pp);
         return st;
     }
     // col_ok=false: the caller always dispatches by line strides (strides_plan with
@@ -156,7 +157,7 @@ template<typename T>
         }
         st.dtw = build_dif_twiddle_set<T>(length, ov, false, memo, is_forward, !is_forward);
     }
-    st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo);
+    st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo, pp);
     return st;
 }
 
@@ -720,6 +721,8 @@ class nd_runtime_plan {
         // The default-fct scale: make_scale_plan reads only plan-invariant members.
         scale_plan def_sp{false, T(1), 0};
         T def_fct = T(1);
+        // A cold pool price on the batch pool, whose warm width differs.
+        bool batch_warm = false;
     } m;
 
 public:
@@ -730,7 +733,16 @@ public:
                     std::size_t nthreads = 1,
                     admiral::effort eff = admiral::effort::estimate, bool pin = false,
                     portable_trig::turns_memo* memo = nullptr, unsigned debug = 0,
-                    bool allow_fast2d = true, std::shared_ptr<nd_ws_arena<T>> ws_share = nullptr);
+                    bool allow_fast2d = true, std::shared_ptr<nd_ws_arena<T>> ws_share = nullptr,
+                    pool_price pp = pool_price::by_effort);
+    // True for a plan with a cold pool price whose warm form has another width or route. The
+    // axis plans route again for it, so the caller asks it only at a second run.
+    [[nodiscard]] bool wants_warm() const {
+        return m.batch_warm ||
+               std::any_of(m.axes.begin(), m.axes.end(), [](const nd_axis_state<T>& a) {
+                   return a.plan && a.plan->wants_warm();
+               });
+    }
     // Inline, so that a caller reaches the fast1d codelet with no call between. The fct
     // pointer passes to the kernel thunk unchanged. The plan-time debug level is the only
     // debug source: a plan built with debug > 0 never takes the fast path.
@@ -848,7 +860,8 @@ template<typename T>
 nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forward,
                                     std::size_t nthreads, admiral::effort eff, bool pin,
                                     portable_trig::turns_memo* memo, unsigned debug,
-                                    bool allow_fast2d, std::shared_ptr<nd_ws_arena<T>> ws_share) {
+                                    bool allow_fast2d, std::shared_ptr<nd_ws_arena<T>> ws_share,
+                                    pool_price pp) {
     m.shape.assign(shape.begin(), shape.end());
     m.is_forward = is_forward;
     const auto total = extent_product(m.shape);
@@ -869,9 +882,12 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
             work_cyc += double(m.total / d) * line_work_cyc<T>(d);
         }
         const unsigned cls = m.shape.size() >= 3 ? 2 : 1;
-        nthreads = resolve_nthreads(
-            0, m.total, dispatches, work_cyc, cls,
-            eff == admiral::effort::fast ? sat_elems(m.total, sizeof(std::complex<T>)) : 0);
+        const bool cold = pp == pool_price::cold ||
+                          (pp == pool_price::by_effort && eff == admiral::effort::fast);
+        nthreads = resolve_nthreads(0, m.total, dispatches, work_cyc, cls,
+                                    cold ? sat_elems(m.total, sizeof(std::complex<T>)) : 0);
+        m.batch_warm = pp == pool_price::cold &&
+                       resolve_nthreads(0, m.total, dispatches, work_cyc, cls, 0) != nthreads;
     }
     if (nthreads > 1 && batch_threadable)
         m.pool = std::make_unique<thread_pool>(nthreads, pin);
@@ -896,7 +912,7 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
         const bool threads_above = units >= 2 && m.total >= kThreadMinElems;
         const std::size_t axis_threads = threads_above ? 1 : nthreads;
         m.axes[d] = make_nd_axis_state<T>(m.shape[d], inner, is_forward, innermost, axis_threads,
-                                          eff, pin, memo);
+                                          eff, pin, memo, true, pp);
         // Every non-innermost axis always dispatches through apply_lines_strided with this same
         // (len=m.shape[d], inner, nruns) triple on every future execute(): inner is this loop's
         // running product regardless of fuse_planes (fusing only ever changes which axes share

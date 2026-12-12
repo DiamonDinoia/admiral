@@ -60,6 +60,8 @@ public:
     };
 
     static constexpr std::size_t kLargeDispatches = 5;
+    // four_step_large_plan::execute_ws, the threaded form, dispatches fsl_ws_s1 and fsl_ws_s2.
+    static constexpr std::size_t kLargeThreadedDispatches = 2;
 
     static constexpr bool good_thomas_available(std::size_t n) noexcept {
         return good_thomas_catalog::available<T>(n);
@@ -116,6 +118,9 @@ private:
         void (*run)(const plan_impl&, const std::complex<T>*, std::complex<T>*, T) = nullptr;
         void (*run_many)(const plan_impl&, std::complex<T>*, std::size_t, std::size_t,
                          T) = nullptr;
+        // A cold pool price on a width the plan chose (nthreads 0), at a size that can thread.
+        bool staged_cold = false;
+        admiral::effort eff = admiral::effort::estimate;
     } m;
 
     [[nodiscard]] static std::unique_ptr<thread_pool> make_route_pool(std::size_t nthreads,
@@ -134,7 +139,16 @@ public:
     plan_impl(std::size_t size, bool is_forward, std::size_t nthreads = 1,
               const dif_factor_plan* dif_override = nullptr,
               admiral::effort eff = admiral::effort::estimate, bool pin = false,
-              portable_trig::turns_memo* memo = nullptr);
+              portable_trig::turns_memo* memo = nullptr,
+              pool_price pp = pool_price::by_effort);
+
+    // True for a plan with a cold pool price whose warm form has another width or route. It
+    // routes the plan again, so the caller asks it only once the plan runs a second time.
+    [[nodiscard]] bool wants_warm() const {
+        if (!m.staged_cold) return false;
+        const routed_plan w = route_plan(m.size, m.is_forward, 0, nullptr, m.eff, false);
+        return w.ch.route != m.route || w.nthreads != pool_size(m.pool.get());
+    }
 
 private:
     struct routed_plan {
@@ -161,7 +175,17 @@ public:
 
 private:
     static routed_plan route_plan(std::size_t size, bool is_forward, std::size_t nthreads,
-                                  const dif_factor_plan* dif_override, admiral::effort eff) {
+                                  const dif_factor_plan* dif_override, admiral::effort eff,
+                                  pool_price pp) {
+        return route_plan(size, is_forward, nthreads, dif_override, eff,
+                          pp == pool_price::cold ||
+                              (pp == pool_price::by_effort && eff == admiral::effort::fast));
+    }
+
+    // cold: the pool lives for one transform.
+    static routed_plan route_plan(std::size_t size, bool is_forward, std::size_t nthreads,
+                                  const dif_factor_plan* dif_override, admiral::effort eff,
+                                  bool cold) {
 #ifdef ADM_PIN_PLAN_ESTIMATE
         eff = admiral::effort::estimate;  // measurement knob: measure/automatic cannot race
 #endif
@@ -173,7 +197,7 @@ private:
         const auto elect = [&](std::size_t nt) {
             if (measured_eff) return measure_route(size, is_forward, nt);
             measured_choice ch{};
-            ch.route = select_route(size, nt, &ch.dif_chain, price_build);
+            ch.route = select_route(size, nt, &ch.dif_chain, price_build, cold);
             if (ch.route == route_kind::iterative_dif && ch.dif_chain.count == 0)
                 ch.dif_chain = detail::dif_elected_chain<T>(size);
             return ch;
@@ -181,7 +205,7 @@ private:
         if (nthreads != 0) return {elect(nthreads), nthreads, dif_override};
         const std::size_t P = resolve_nthreads(0);
         measured_choice route_est{};
-        route_est.route = select_route(size, P, &route_est.dif_chain, price_build);
+        route_est.route = select_route(size, P, &route_est.dif_chain, price_build, cold);
         if (route_est.route != route_kind::four_step_large) {
             // Auto resolved to serial, so elect at that width. Returning the P-wide estimate
             // would downgrade effort::measure to effort::estimate on every non-large route.
@@ -193,12 +217,19 @@ private:
             }
             return {elect(1), 1, dif_override};
         }
-        // Unpriced width even under price_build: large_route_admits keeps a per-call pool off
-        // L2-resident sizes. Above them, the cold streaming of a per-call plan, which the in-cache
-        // work model omits, falls with nt faster than the pool start grows. The cap holds, on
-        // the two live buffers of each stage: in and ws, then ws and out.
+        // A cold pool has its start, its cold first dispatch and its join in the price of the
+        // verdict: threads or serial. The width is that of a free pool. A priced width is too
+        // narrow: the cold streaming of a first transform, which the in-cache work model omits,
+        // falls with nt faster than the price of the pool grows. The cap holds on the two live
+        // buffers of each stage: in and ws, then ws and out.
         std::size_t nt = resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0);
-        if (price_build) nt = per_call_pool_cap(2 * size * sizeof(std::complex<T>), nt);
+        if (cold) {
+            const std::size_t bytes = size * sizeof(std::complex<T>);
+            nt = resolve_nthreads(0, size, kLargeThreadedDispatches, large_work_cyc(size), 0,
+                                  bytes) > 1
+                     ? per_call_pool_cap(2 * bytes, nt)
+                     : 1;
+        }
         measured_choice ch = elect(nt);
         if (ch.route != route_kind::four_step_large)
             return {ch, 1, dif_override};
@@ -383,7 +414,7 @@ private:
     }
 
     static bool large_route_admits(std::size_t size, std::size_t nthreads,
-                                   bool price_build = false) {
+                                   bool cold_pool = false) {
         constexpr std::size_t elem = sizeof(std::complex<T>);
         // Below the probe floor no line value admits, so never consult the probe there:
         // the digest (largest case 192 KiB, >= 3 octaves under the floor) and every small
@@ -395,7 +426,7 @@ private:
         if (!four_step_large_supported(size, elem, large_route_bytes(nthreads)))
             return false;
         if (nthreads > 1) {
-            if (price_build && !per_call_pool_pays(size * elem)) return false;
+            if (cold_pool && !per_call_pool_pays(size * elem)) return false;
             const large_split sp = choose_large_split(size);
             return sp.n2 % sp.n1 == 0;
         }
@@ -425,7 +456,7 @@ public:
 private:
     static route_kind select_route(std::size_t size, std::size_t nthreads,
                                    dif_factor_plan* dif_out = nullptr,
-                                   bool price_build = false) {
+                                   bool price_build = false, bool cold_pool = false) {
         // The fast gate in the ranking and the ladder below ask the same question; ask it once.
         int rader_wins = -1;
         const auto rader_gate = [&] {
@@ -472,7 +503,7 @@ private:
         }
         if (is_codelet_catalog(size)) return route_kind::codelet;
         if (four_step_batched_supported<T>(size)) return route_kind::four_step_batched;
-        if (large_route_admits(size, nthreads, price_build)) return route_kind::four_step_large;
+        if (large_route_admits(size, nthreads, cold_pool)) return route_kind::four_step_large;
         const bool smooth = detail::has_single_bit(size) || is_codelet_supported(size);
         // The ranking's skip: no dif_radix_set divisor, no strict chain.
         if (smooth || divides_any(dif_radix_set{}, size)) {
@@ -583,9 +614,14 @@ plan_impl<T>::plan_impl(std::size_t size, bool is_forward, route_kind forced,
 template<typename T>
 plan_impl<T>::plan_impl(std::size_t size, bool is_forward, std::size_t nthreads,
                         const dif_factor_plan* dif_override, admiral::effort eff, bool pin,
-                        portable_trig::turns_memo* memo)
-    : plan_impl(size, is_forward, route_plan(size, is_forward, nthreads, dif_override, eff), pin,
-                memo) {}
+                        portable_trig::turns_memo* memo, pool_price pp)
+    : plan_impl(size, is_forward, route_plan(size, is_forward, nthreads, dif_override, eff, pp),
+                pin, memo) {
+    // Less than kThreadMinElems is serial at each price. A forced chain has no warm form.
+    m.staged_cold = pp == pool_price::cold && nthreads == 0 && size >= kThreadMinElems &&
+                    dif_override == nullptr;
+    m.eff = eff;
+}
 
 template<typename T>
 plan_impl<T>::plan_impl(std::size_t size, bool is_forward, routed_plan rp, bool pin,

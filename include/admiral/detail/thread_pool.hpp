@@ -332,7 +332,7 @@ struct wake_family_row {
     std::size_t C0;
     std::size_t knee[3][2];
     std::size_t gateMB[3];
-    // The cores that saturate the memory of one NUMA node in a per-call transform: the best
+    // The cores that saturate the memory of one NUMA node in a per-call 1-D large route: the best
     // forced width of a per-call c2c f64 of 2^20 points (16 MiB), poolprobe2 2026-12-12.
     std::size_t mem_cores;
     double dhat[12][6];
@@ -420,12 +420,23 @@ struct wake_family_row {
     return nt <= 1 ? 0.0 : 39.7e3 + 7.15e3 * static_cast<double>(nt - 2);
 }
 
-// bytes: one buffer of a per-call transform. While each core of the L3 domain of the caller
-// holds its slice of the buffer in its L2, a per-call pool takes at most the cores of that
-// domain: a worker outside it gets the data through the fabric. A larger buffer streams from
-// memory, so more cores add bandwidth up to the cores that saturate the memory of the NUMA node
-// of the caller (wake_family_row::mem_cores). thread_pool starts its workers in that domain.
+// Bytes of less than the L3 sit in the L3 of the caller that wrote them: the second pass of an
+// n-D transform runs in place on the output of the first. More bytes sit in the memory of the
+// NUMA node of the caller, which touched them first. A worker outside that L3, or that node, gets
+// them through the fabric, so a per-call pool takes at most the cores of that domain, where
+// thread_pool starts its workers.
 [[nodiscard]] inline std::size_t per_call_pool_cap(std::size_t bytes, std::size_t P) {
+    const std::size_t c =
+        caller_domain(bytes < cpu_cache().l3 ? &pool_topo_row::l3 : &pool_topo_row::node).cores;
+    return c != 0 ? std::min(P, c) : P;
+}
+
+// bytes: one buffer of a per-call 1-D large route. The route streams the buffer through its
+// workspace, so the L3 does not keep it for the next pass: the L3 domain of the caller holds
+// it only while each core of that domain holds its slice in its L2. A larger buffer streams from
+// memory, and more cores add bandwidth up to the cores that saturate the memory of the NUMA node
+// of the caller (wake_family_row::mem_cores).
+[[nodiscard]] inline std::size_t large_route_pool_cap(std::size_t bytes, std::size_t P) {
     const std::size_t l3 = caller_domain(&pool_topo_row::l3).cores;
     if (l3 != 0 && bytes < l3 * cpu_cache().l2) return std::min(P, l3);
     const std::size_t node = caller_domain(&pool_topo_row::node).cores;
@@ -614,7 +625,7 @@ private:
                                                   unsigned, std::size_t, double = 0.0) noexcept {
     return 1;
 }
-[[nodiscard]] inline std::size_t per_call_pool_cap(std::size_t, std::size_t P) noexcept {
+[[nodiscard]] inline std::size_t large_route_pool_cap(std::size_t, std::size_t P) noexcept {
     return P;
 }
 

@@ -225,9 +225,9 @@ private:
         std::size_t nt = resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0);
         if (cold) {
             const std::size_t bytes = size * sizeof(std::complex<T>);
-            nt = resolve_nthreads(0, size, kLargeThreadedDispatches, large_work_cyc(size), 0,
-                                  bytes, line_work_cyc<T>(size)) > 1
-                     ? per_call_pool_cap(bytes, nt)
+            nt = resolve_nthreads(0, size, kLargeThreadedDispatches, large_work_cyc(size), 0, bytes,
+                                  line_work_cyc<T>(size)) > 1
+                     ? large_route_pool_cap(bytes, nt)
                      : 1;
         }
         measured_choice ch = elect(nt);

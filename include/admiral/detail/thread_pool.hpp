@@ -403,6 +403,32 @@ struct cpu_domain {
     }
     return out;
 }
+
+// The cpu where each worker of pool_worker_l3s starts: the lowest cpu of its L3 set (the domain
+// holds one cpu per core) that neither the caller `me` nor an earlier worker takes; -1 when none is
+// left. A running thread that takes the mask of an L3 moves to a cpu that the kernel picks, and
+// two workers of one L3 then share a cpu for the life of a per-call pool (785 yields per call, 1.82x
+// the time of fft 2^20 f64 on genoa, pp40). A worker starts on its cpu, then takes its L3.
+[[nodiscard]] inline std::vector<long long> pool_worker_starts(span<const pool_topo_row> rows,
+                                                              const std::vector<cpu_set_t>& l3s,
+                                                              long long me) {
+    cpu_set_t taken;
+    CPU_ZERO(&taken);
+    if (me >= 0 && me < CPU_SETSIZE) CPU_SET(static_cast<std::size_t>(me), &taken);
+    std::vector<long long> out;
+    out.reserve(l3s.size());
+    for (const cpu_set_t& s : l3s) {
+        long long pick = -1;
+        for (const pool_topo_row& r : rows) {
+            if (r.cpu >= CPU_SETSIZE || !CPU_ISSET(r.cpu, &s) || CPU_ISSET(r.cpu, &taken)) continue;
+            CPU_SET(r.cpu, &taken);
+            pick = static_cast<long long>(r.cpu);
+            break;
+        }
+        out.push_back(pick);
+    }
+    return out;
+}
 #endif
 
 // A new thread copies the mask of its creator, and the kernel searches that whole mask for an
@@ -676,7 +702,9 @@ public:
         if (nthreads_ > dom.cores) dom.cores = 0;
         cpus_ = dom.cores != 0 ? dom.cores : resolve_nthreads(0);
 #if defined(__linux__)
-        if (dom.cores != 0) l3s_ = pool_worker_l3s(topology_rows(), dom, sched_getcpu(), nthreads_);
+        const long long me = sched_getcpu();
+        if (dom.cores != 0) l3s_ = pool_worker_l3s(topology_rows(), dom, me, nthreads_);
+        starts_ = pool_worker_starts(topology_rows(), l3s_, me);
 #endif
         const spawn_mask narrow(dom);
         try {
@@ -766,10 +794,18 @@ private:
         awake_.fetch_sub(workers_.size(), std::memory_order_relaxed);
     }
 
-    // Fail-soft: a rejected mask leaves the worker on the mask of its domain.
+    // The worker moves to its start cpu, then takes its L3 (pool_worker_starts). Fail-soft: a
+    // rejected mask leaves the worker where it is.
     void enter_l3([[maybe_unused]] std::size_t tid) const noexcept {
 #if defined(__linux__)
-        if (tid < l3s_.size()) (void)sched_setaffinity(0, sizeof l3s_[tid], &l3s_[tid]);
+        if (tid >= l3s_.size()) return;
+        if (starts_[tid] >= 0) {
+            cpu_set_t one;
+            CPU_ZERO(&one);
+            CPU_SET(static_cast<std::size_t>(starts_[tid]), &one);
+            (void)sched_setaffinity(0, sizeof one, &one);
+        }
+        (void)sched_setaffinity(0, sizeof l3s_[tid], &l3s_[tid]);
 #endif
     }
 
@@ -813,6 +849,7 @@ private:
     std::atomic<std::size_t>& awake_;
 #if defined(__linux__)
     std::vector<cpu_set_t> l3s_;  // the L3 of each worker; empty: the worker keeps its domain
+    std::vector<long long> starts_;  // the start cpu of each worker of l3s_, -1: none
 #endif
     std::vector<std::thread> workers_;
 

@@ -1164,6 +1164,24 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         CHECK(l3s_are(pool_worker_l3s(rome, rn, 5, 16),
                       {a, a, a, a, c, c, c, c, d, d, d, d, b, b, b}));  // caller in L3 1: last
         CHECK(l3s_are(pool_worker_l3s(rome, rn, 5, 6), {a, c, c, d, b}));  // 6 chunks of 16 cores
+        // The start cpu of each worker: the lowest of its L3 that the caller and earlier
+        // workers leave, -1 when none is left.
+        using admiral::detail::pool_worker_starts;
+        using S = std::vector<long long>;
+        CHECK(pool_worker_starts(rome, pool_worker_l3s(rome, rn, 5, 16), 5) ==
+              S{0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 4, 6, 7});
+        const auto sets = [](std::initializer_list<std::initializer_list<int>> want) {
+            std::vector<cpu_set_t> out;
+            for (const auto& cpus : want) {
+                cpu_set_t w;
+                CPU_ZERO(&w);
+                for (const int k : cpus) CPU_SET(static_cast<std::size_t>(k), &w);
+                out.push_back(w);
+            }
+            return out;
+        };
+        CHECK(pool_worker_starts(rome, sets({a, a, a, a}), 1) == S{0, 2, 3, -1});  // none left
+        CHECK(pool_worker_starts(rome, {}, 5).empty());
         CHECK(pool_worker_l3s(rome, domain_of(rome, 5, L3), 5, 4).empty());  // one L3
         CHECK(pool_worker_l3s(rome, rn, 17, 16).empty());  // the caller outside the domain
         R blind = rome;
@@ -1179,6 +1197,8 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         // SMT: the domain holds one cpu per core, the caller its own sibling (17).
         CHECK(l3s_are(pool_worker_l3s(rows, domain_of(rows, 17, node), 17, 6),
                       {{4, 5}, {4, 5}, {0, 17, 2, 3}, {0, 17, 2, 3}, {0, 17, 2, 3}}));
+        CHECK(pool_worker_starts(rows, pool_worker_l3s(rows, domain_of(rows, 17, node), 17, 6),
+                                 17) == S{4, 5, 0, 2, 3});  // not 17, the caller
         // Nearest nodes: 2 sockets of 2 nodes of 2 L3s of 2 cores (cpus 0-15, L3 = cpu / 2,
         // node = cpu / 4, socket = cpu / 8, core ids repeat in each socket); from node 1 the
         // distance is 10 to itself, 12 to node 0, 32 to nodes 2 and 3.
@@ -1337,6 +1357,40 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
                                                                          << " cores here: the "
                                                                             "node-mask check did "
                                                                             "not run");
+        }
+    }
+    {
+        // In a node of several L3s each thread of a node pool starts on a cpu of its own: a worker
+        // that takes its L3 once it runs moves to a cpu that the kernel does not balance, and two
+        // workers share it for the life of a short pool (pp40). Best of 3 pools, so that one busy
+        // cpu does not decide it.
+        const auto l3 = admiral::detail::caller_domain(&pool_topo_row::l3);
+        const auto node = admiral::detail::caller_domain(&pool_topo_row::node);
+        const std::size_t nt = node.cores / 2;
+        std::vector<long long> ids;
+        for (const pool_topo_row& r : admiral::detail::topology_rows())
+            if (CPU_ISSET(r.cpu, &node.cpus) &&
+                std::find(ids.begin(), ids.end(), r.l3) == ids.end())
+                ids.push_back(r.l3);
+        if (node.cores == 0 || nt <= l3.cores || ids.size() < 2) {
+            WARN("no node of several L3s holds a pool wider than an L3 here: the start-cpu check "
+                 "did not run");
+        } else {
+            std::size_t best = nt;
+            for (int k = 0; k < 3 && best != 0; ++k) {
+                std::vector<int> cpu(nt, -1);
+                thread_pool pool(nt, false);
+                pool.parallel_for(nt, [&](std::size_t, std::size_t, std::size_t tid) {
+                    cpu[tid] = sched_getcpu();
+                });
+                std::sort(cpu.begin(), cpu.end());
+                const auto distinct =
+                    static_cast<std::size_t>(std::unique(cpu.begin(), cpu.end()) - cpu.begin());
+                best = std::min(best, nt - distinct);
+            }
+            REQUIRE(best == 0);  // threads that share a cpu, in the best of 3 pools
+            WARN("start-cpu check ran: a pool of " << nt << " in a node of " << ids.size()
+                                                   << " L3s, each thread on its own cpu");
         }
     }
     {

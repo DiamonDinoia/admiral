@@ -10,13 +10,17 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <complex>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <limits>
+#include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -516,6 +520,246 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped per buffer
                     want == law ? " (the cap does not bind)" : "");
     }
     REQUIRE(large != 0);  // at least one size ran the large route, so the check ran
+}
+
+TEST_CASE("an idle worker spins for 0.8 ms at least, then sleeps", "[threads][spin]") {
+    // A sleeping worker takes up to about 0.5 ms to wake (Ice Lake, nt 32), and the next dispatch
+    // waits for it, so no worker sleeps within 0.8 ms of the end of its chunk. Long after
+    // kSpinTime every worker sleeps on the condition variable and leaves the count of awake
+    // workers. A worker in the futex wait shows state S in /proc; a spinning one shows R.
+    using clk = std::chrono::steady_clock;
+    using admiral::detail::kSpinTime;
+    constexpr std::chrono::microseconds awake{800};
+    if (admiral::detail::resolve_nthreads(0) < 4) SKIP("under 4 cpus a pool of 4 is crowded");
+    std::thread([] {}).join();  // see the large-width test above
+    using admiral::detail::awake_pool_workers;
+    const auto before = live_tids();
+    std::optional<admiral::detail::thread_pool> pool(std::in_place, 4);
+    const auto after = live_tids();
+    std::vector<int> workers;
+    std::set_difference(after.begin(), after.end(), before.begin(), before.end(),
+                        std::back_inserter(workers));
+    REQUIRE(workers.size() == 3);
+    REQUIRE(awake_pool_workers().load() <= 3);  // no other pool crowds this one
+    const auto sleeping = [&] {
+        std::size_t s = 0;
+        for (const int tid : workers) {
+            std::ifstream f("/proc/self/task/" + std::to_string(tid) + "/stat");
+            std::string stat;
+            std::getline(f, stat);
+            const auto close = stat.rfind(") ");
+            REQUIRE(close != std::string::npos);
+            s += stat[close + 2] == 'S';
+        }
+        return s;
+    };
+    const auto empty = [](std::size_t, std::size_t, std::size_t) {};
+    // The first dispatch wakes the workers that slept; the second then ends within `lag` of the
+    // end of each chunk, unless a thread was preempted.
+    constexpr std::chrono::microseconds lag{100};
+    pool->parallel_for(4, empty);
+    const auto d0 = clk::now();
+    pool->parallel_for(4, empty);
+    const auto t0 = clk::now();
+    while (clk::now() - t0 < awake * 3 / 4) {
+    }
+    const std::size_t early = sleeping();
+    const auto seen = clk::now() - t0;
+    const double seen_us = std::chrono::duration<double, std::micro>(seen).count();
+    INFO("workers asleep " << early << " after " << seen_us << " us");
+    if (t0 - d0 < lag && seen + lag < awake) REQUIRE(early == 0);  // preemption decides nothing
+    pool->parallel_for(4, empty);
+    const auto t1 = clk::now();
+    std::size_t late = 0;
+    while ((late = sleeping()) < workers.size() && clk::now() - t1 < std::chrono::seconds(2))
+        std::this_thread::sleep_for(kSpinTime);
+    REQUIRE(late == workers.size());
+    REQUIRE(awake_pool_workers().load() == 0);  // a sleeping worker leaves the count
+    std::printf("spin: %zu of 3 workers asleep %.0f us after a dispatch, 3 of 3 after %.0f us, "
+                "0 awake\n",
+                early, seen_us, std::chrono::duration<double, std::micro>(clk::now() - t1).count());
+    pool.reset();
+    REQUIRE(awake_pool_workers().load() == 0);  // the join wakes each worker and drops it
+}
+
+TEST_CASE("a crowded pool sleeps after kCrowdedSpinTime, not kSpinTime", "[threads][spin]") {
+    // The cpus of a pool of 4 are its domain (the L3, else the NUMA node of the caller), else the
+    // process mask. A pool `crowd` with that many workers, all in a chunk, leaves more awake
+    // workers than cpus to the pool of 4. There a worker that spins kSpinTime takes the cpu of a
+    // thread with work, so the workers of the pool of 4 sleep within kCrowdedSpinTime of a
+    // dispatch, before kSpinTime. The chunks of the crowd wait on a condition variable: they
+    // take no cpu, so the timing stays that of an idle host. Once the crowd is idle, its workers
+    // sleep, and the pool of 4 spins kSpinTime again.
+    using clk = std::chrono::steady_clock;
+    using admiral::detail::awake_pool_workers;
+    using admiral::detail::caller_domain;
+    using admiral::detail::kSpinTime;
+    using admiral::detail::pool_topo_row;
+    std::thread([] {}).join();  // see the large-width test above
+    const std::size_t P = admiral::detail::resolve_nthreads(0);
+    auto dom = caller_domain(&pool_topo_row::l3);
+    if (dom.cores < 4) dom = caller_domain(&pool_topo_row::node);
+    const std::size_t cpus = dom.cores >= 4 ? dom.cores : P;
+    {
+        // The library holds plan_impl<double>, and this file destroys it inline: its pool starts
+        // in one image and joins in another, and leaves the count of this image at 0.
+        using PI = admiral::detail::plan_impl<double>;
+        const std::size_t n = std::size_t{1} << 16;
+        REQUIRE(PI::route_available(PI::route_kind::four_step_large, n));
+        const auto before = live_tids();
+        const PI p(n, true, PI::route_kind::four_step_large, 4);
+        const auto after = live_tids();
+        std::vector<int> fresh;
+        std::set_difference(after.begin(), after.end(), before.begin(), before.end(),
+                            std::back_inserter(fresh));
+        REQUIRE(fresh.size() == 3);
+    }
+    REQUIRE(awake_pool_workers().load() == 0);
+    {
+        admiral::detail::thread_pool crowd(cpus + 1);
+        std::mutex m;
+        std::condition_variable cv;
+        bool release = false;
+        std::atomic<std::size_t> inside{0};
+        std::thread holder([&] {
+            crowd.parallel_for(cpus + 1, [&](std::size_t, std::size_t, std::size_t) {
+                inside.fetch_add(1);
+                std::unique_lock<std::mutex> lk(m);
+                cv.wait(lk, [&] { return release; });
+            });
+        });
+        // Releases the crowd and joins its holder on each exit, a failed REQUIRE too: a joinable
+        // std::thread at its destructor ends the process.
+        const auto release_crowd = [&] {
+            {
+                const std::lock_guard<std::mutex> lk(m);
+                release = true;
+            }
+            cv.notify_all();
+            if (holder.joinable()) holder.join();
+        };
+        struct at_exit {
+            const decltype(release_crowd)& f;
+            ~at_exit() { f(); }
+        } const guard{release_crowd};
+        while (inside.load() < cpus + 1) std::this_thread::yield();
+        const auto before = live_tids();
+        admiral::detail::thread_pool pool(4);
+        const auto after = live_tids();
+        std::vector<int> workers;
+        std::set_difference(after.begin(), after.end(), before.begin(), before.end(),
+                            std::back_inserter(workers));
+        REQUIRE(workers.size() == 3);
+        // The cpus workers of the crowd, and the workers of the pool of 4 not yet asleep.
+        REQUIRE(awake_pool_workers().load() >= cpus);
+        REQUIRE(awake_pool_workers().load() <= cpus + 3);
+        const auto sleeping = [&] {
+            std::size_t s = 0;
+            for (const int tid : workers) {
+                std::ifstream f("/proc/self/task/" + std::to_string(tid) + "/stat");
+                std::string stat;
+                std::getline(f, stat);
+                const auto close = stat.rfind(") ");
+                REQUIRE(close != std::string::npos);
+                s += stat[close + 2] == 'S';
+            }
+            return s;
+        };
+        const auto d = clk::now();
+        pool.parallel_for(4, [](std::size_t, std::size_t, std::size_t) {});
+        const auto t0 = clk::now();
+        std::size_t asleep = 0;
+        auto last = t0;
+        clk::duration gap{};  // the longest time between two samples
+        while ((asleep = sleeping()) < workers.size() &&
+               clk::now() - t0 < std::chrono::seconds(2)) {
+            gap = std::max(gap, clk::now() - last);
+            last = clk::now();
+        }
+        const auto t = clk::now() - t0;
+        const double t_us = std::chrono::duration<double, std::micro>(t).count();
+        INFO("workers asleep " << asleep << " after " << t_us << " us");
+        REQUIRE(asleep == workers.size());
+        // A slow dispatch or a coarse sample (an emulator, valgrind, preemption) decides nothing.
+        const bool resolves = t0 - d < kSpinTime / 4 && gap < kSpinTime / 8;
+        if (resolves) REQUIRE(t < kSpinTime * 3 / 4);
+        release_crowd();
+        // Idle, the crowd sleeps and leaves the count: the pool of 4 is not crowded. Its first
+        // dispatch wakes its workers; the second ends within `lag` of the end of each chunk,
+        // unless a thread was preempted.
+        const auto t2 = clk::now();
+        while (awake_pool_workers().load() != 0 && clk::now() - t2 < std::chrono::seconds(2))
+            std::this_thread::sleep_for(kSpinTime);
+        REQUIRE(awake_pool_workers().load() == 0);
+        constexpr std::chrono::microseconds lag{100};
+        const auto empty = [](std::size_t, std::size_t, std::size_t) {};
+        pool.parallel_for(4, empty);
+        const auto d0 = clk::now();
+        pool.parallel_for(4, empty);
+        const auto t3 = clk::now();
+        while (clk::now() - t3 < kSpinTime * 3 / 5) {
+        }
+        const std::size_t early = sleeping();
+        const auto seen = clk::now() - t3;
+        const double seen_us = std::chrono::duration<double, std::micro>(seen).count();
+        INFO("idle crowd: workers asleep " << early << " after " << seen_us << " us");
+        // On 3 cpus or fewer the 3 workers of the pool of 4 crowd them alone: they sleep after
+        // kCrowdedSpinTime, and this part decides nothing.
+        const bool alone_spins = cpus > 3;
+        const bool decides = alone_spins && t3 - d0 < lag && seen + lag < kSpinTime * 4 / 5;
+        if (decides) REQUIRE(early == 0);
+        std::printf("spin-crowded: %zu to %zu awake workers over %zu cpus: 3 of 3 asleep %.0f us "
+                    "after a dispatch%s%s; crowd idle: %zu of 3 asleep %.0f us after a "
+                    "dispatch%s\n",
+                    cpus, cpus + 3, cpus, t_us,
+                    resolves ? "" : " (slow dispatch or coarse sample: decides nothing)",
+                    cpus + 3 < P ? "" : " (domain of P cpus here: the domain count is untested)",
+                    early, seen_us,
+                    decides       ? ""
+                    : alone_spins ? " (preempted: decides nothing)"
+                                  : " (the pool of 4 crowds these cpus alone: decides nothing)");
+    }
+    REQUIRE(awake_pool_workers().load() == 0);  // the count drops at each join
+}
+
+TEST_CASE("an idle spinning worker gives its cpu to a pool with work", "[threads][spin]") {
+    // Two pools and the test thread on one cpu. After each dispatch the idle pool spins for
+    // kSpinTime. A spinner that holds its cpu for whole time slices makes each dispatch of the
+    // busy pool wait for those slices (about 1 ms each); one that yields lets it run at once.
+    using clk = std::chrono::steady_clock;
+    std::thread([] {}).join();  // see the large-width test above
+    cpu_set_t saved;
+    REQUIRE(sched_getaffinity(0, sizeof saved, &saved) == 0);
+    struct restore {
+        const cpu_set_t& mask;
+        ~restore() { (void)sched_setaffinity(0, sizeof mask, &mask); }
+    } const restore_mask{saved};
+    const int cpu = sched_getcpu();
+    REQUIRE(cpu >= 0);
+    cpu_set_t one;
+    CPU_ZERO(&one);
+    CPU_SET(static_cast<std::size_t>(cpu), &one);
+    const auto before = live_tids();
+    admiral::detail::thread_pool busy(2), idle(4);
+    const auto after = live_tids();
+    std::vector<int> workers;
+    std::set_difference(after.begin(), after.end(), before.begin(), before.end(),
+                        std::back_inserter(workers));
+    REQUIRE(workers.size() == 4);
+    REQUIRE(sched_setaffinity(0, sizeof one, &one) == 0);
+    for (const int tid : workers) REQUIRE(sched_setaffinity(tid, sizeof one, &one) == 0);
+    const auto empty = [](std::size_t, std::size_t, std::size_t) {};
+    std::vector<double> t;
+    for (int i = 0; i < 21; ++i) {
+        idle.parallel_for(4, empty);
+        const auto t0 = clk::now();
+        busy.parallel_for(2, empty);
+        t.push_back(std::chrono::duration<double, std::micro>(clk::now() - t0).count());
+    }
+    std::sort(t.begin(), t.end());
+    std::printf("spin-yield: dispatch of a pool of 2 beside an idle pool of 4 on one cpu: median "
+                "%.0f us, max %.0f us\n", t[t.size() / 2], t.back());
+    REQUIRE(t[t.size() / 2] < 300.0);
 }
 
 TEST_CASE("cold large-route verdict: the priced law against the line work, per length",

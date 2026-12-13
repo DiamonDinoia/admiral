@@ -15,6 +15,7 @@
 
 #if ADM_THREADS
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -497,7 +498,27 @@ struct wake_family_row {
     return best;
 }
 
-inline constexpr std::uint32_t kSpinIters = 2048;
+// An idle worker spins this long for the next dispatch, then sleeps on the condition variable. A
+// sleeping worker can take hundreds of microseconds to wake, and the caller waits for it. The
+// workers that are done keep spinning through that wait: if they slept too, the next dispatch
+// would wait for them, and the one after for the workers that slept during it. The budget is a
+// time, not a count of pauses: one pause takes 10 to 20 ns from host to host.
+inline constexpr std::chrono::microseconds kSpinTime{1000};
+// The budget when the pool workers awake in the process are as many as the cpus of a pool or more
+// (other busy plans, a width above the cpus). There a spinner takes the cpu of a thread with work,
+// and a crowded pool does not yield: with yields, 15 to 19 of 140 reused cells took two modes, 1
+// without (poolprobe, 4 and 6 cpus).
+inline constexpr std::chrono::microseconds kCrowdedSpinTime{40};
+
+// The pool workers awake in the process, over all pools: spinning, or in a chunk. A worker asleep
+// on its condition variable takes no cpu and leaves the count, so an idle pool, such as the cold
+// form that a staged plan keeps, does not crowd a busy one. Each image that hides this function (a
+// shared library, a consumer built with -fvisibility=hidden) has its own copy: a pool counts on
+// the copy of the image that built it, also where another image joins it.
+[[nodiscard]] inline std::atomic<std::size_t>& awake_pool_workers() noexcept {
+    static std::atomic<std::size_t> n{0};
+    return n;
+}
 
 class thread_pool {
 public:
@@ -506,21 +527,26 @@ public:
     // of the caller is, and else one that fits in the NUMA node of the caller keeps them in that
     // node, where its memory is. The calling thread (chunk nt-1) keeps its cpu and its mask.
     explicit thread_pool(std::size_t nthreads, bool pin = false)
-        : nthreads_(std::max(nthreads, std::size_t{1})) {
+        : nthreads_(std::max(nthreads, std::size_t{1})), awake_(awake_pool_workers()) {
         cpu_domain dom{};
         if (!pin && nthreads_ >= 2) {
             dom = caller_domain(&pool_topo_row::l3);
             if (nthreads_ > dom.cores) dom = caller_domain(&pool_topo_row::node);
         }
         if (nthreads_ > dom.cores) dom.cores = 0;
+        cpus_ = dom.cores != 0 ? dom.cores : resolve_nthreads(0);
         const spawn_mask narrow(dom);
         try {
-            for (std::size_t tid = 0; tid + 1 < nthreads_; ++tid)
+            for (std::size_t tid = 0; tid + 1 < nthreads_; ++tid) {
+                // Before the worker runs: the worker leaves the count when it sleeps.
+                awake_.fetch_add(1, std::memory_order_relaxed);
                 workers_.emplace_back([this, tid, pin] {
                     if (pin) pool_pin_worker(tid, nthreads_);
                     worker_loop(tid);
                 });
+            }
         } catch (...) {
+            awake_.fetch_sub(1, std::memory_order_relaxed);  // the worker that did not start
             stop_and_join();
             throw;
         }
@@ -565,7 +591,12 @@ public:
 
         run_chunk(nt - 1);
         pending_.fetch_sub(1, std::memory_order_acq_rel);
-        while (pending_.load(std::memory_order_acquire) != 0) cpu_relax();
+        const bool crowded = awake_.load(std::memory_order_relaxed) >= cpus_;
+        for (std::uint32_t spins = 1; pending_.load(std::memory_order_acquire) != 0; ++spins)
+            if (crowded || spins % 64 != 0)
+                cpu_relax();
+            else
+                std::this_thread::yield();
         if (first_exc_) std::rethrow_exception(first_exc_);
     }
 
@@ -574,22 +605,31 @@ private:
         { std::lock_guard lk(mtx_); stopping_.store(true, std::memory_order_release); }
         cv_.notify_all();
         for (auto& w : workers_) w.join();
+        awake_.fetch_sub(workers_.size(), std::memory_order_relaxed);
     }
 
     void worker_loop(std::size_t tid) {
         std::uint64_t seen = 0;
         for (;;) {
+            const bool crowded = awake_.load(std::memory_order_relaxed) >= cpus_;
+            const auto spin_end =
+                std::chrono::steady_clock::now() + (crowded ? kCrowdedSpinTime : kSpinTime);
             std::uint32_t spins = 0;
             while (epoch_.load(std::memory_order_acquire) == seen) {
                 if (stopping_.load(std::memory_order_acquire)) return;
-                if (++spins < kSpinIters) {
+                // Each 64 pauses: the clock, and a yield, so a thread with work on this cpu runs.
+                if (++spins % 64 != 0) {
                     cpu_relax();
+                } else if (std::chrono::steady_clock::now() < spin_end) {
+                    if (!crowded) std::this_thread::yield();
                 } else {
+                    awake_.fetch_sub(1, std::memory_order_relaxed);
                     std::unique_lock lk(mtx_);
                     cv_.wait(lk, [&] {
                         return epoch_.load(std::memory_order_acquire) != seen
                             || stopping_.load(std::memory_order_acquire);
                     });
+                    awake_.fetch_add(1, std::memory_order_relaxed);
                     break;
                 }
             }
@@ -601,6 +641,8 @@ private:
     }
 
     std::size_t nthreads_;
+    std::size_t cpus_ = 1;  // the cpus the workers may take: their domain, else the process mask
+    std::atomic<std::size_t>& awake_;
     std::vector<std::thread> workers_;
 
     alignas(kCacheLine) std::function<void(std::size_t)> job_;

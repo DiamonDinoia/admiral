@@ -129,9 +129,10 @@ private:
 
     [[nodiscard]] static std::unique_ptr<thread_pool> make_route_pool(std::size_t nthreads,
                                                                       std::size_t size,
-                                                                      route_kind rk, bool pin) {
+                                                                      route_kind rk, bool pin,
+                                                                      bool cold = false) {
         return (nthreads > 1 && size > 1 && rk == route_kind::four_step_large)
-                   ? std::make_unique<thread_pool>(nthreads, pin)
+                   ? std::make_unique<thread_pool>(nthreads, pin, cold)
                    : nullptr;
     }
 
@@ -167,7 +168,7 @@ private:
     };
 
     plan_impl(std::size_t size, bool is_forward, routed_plan rp, bool pin,
-              portable_trig::turns_memo* memo = nullptr);
+              portable_trig::turns_memo* memo = nullptr, bool cold = false);
     plan_impl(std::size_t size, bool is_forward, std::size_t nthreads,
               const dif_factor_plan* dif_override, measured_choice choice)
         : plan_impl(size, is_forward, routed_plan{choice, nthreads, dif_override}, false) {}
@@ -194,9 +195,12 @@ private:
     static routed_plan route_plan(std::size_t size, bool is_forward, std::size_t nthreads,
                                   const dif_factor_plan* dif_override, admiral::effort eff,
                                   pool_price pp) {
-        return route_plan(size, is_forward, nthreads, dif_override, eff,
-                          pp == pool_price::cold ||
-                              (pp == pool_price::by_effort && eff == admiral::effort::fast));
+        return route_plan(size, is_forward, nthreads, dif_override, eff, cold_price(pp, eff));
+    }
+
+    [[nodiscard]] static bool cold_price(pool_price pp, admiral::effort eff) {
+        return pp == pool_price::cold ||
+               (pp == pool_price::by_effort && eff == admiral::effort::fast);
     }
 
     // cold: the pool lives for one transform.
@@ -640,7 +644,7 @@ plan_impl<T>::plan_impl(std::size_t size, bool is_forward, std::size_t nthreads,
                         const dif_factor_plan* dif_override, admiral::effort eff, bool pin,
                         portable_trig::turns_memo* memo, pool_price pp)
     : plan_impl(size, is_forward, route_plan(size, is_forward, nthreads, dif_override, eff, pp),
-                pin, memo) {
+                pin, memo, cold_price(pp, eff)) {
     // Less than kThreadMinElems is serial at each price. A forced chain has no warm form.
     m.staged_cold = pp == pool_price::cold && nthreads == 0 && size >= kThreadMinElems &&
                     dif_override == nullptr;
@@ -649,11 +653,11 @@ plan_impl<T>::plan_impl(std::size_t size, bool is_forward, std::size_t nthreads,
 
 template<typename T>
 plan_impl<T>::plan_impl(std::size_t size, bool is_forward, routed_plan rp, bool pin,
-                        portable_trig::turns_memo* memo)
+                        portable_trig::turns_memo* memo, bool cold)
     : m{size, is_forward,
         rp.ch.route,
         {},
-        make_route_pool(rp.nthreads, size, rp.ch.route, pin)}
+        make_route_pool(rp.nthreads, size, rp.ch.route, pin, cold)}
 {
     if (size == 0) ADM_UNLIKELY {
         throw size_error("Plan size must be greater than 0");

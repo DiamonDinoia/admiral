@@ -690,8 +690,10 @@ public:
     // of the caller is, and else one that fits in the NUMA node of the caller keeps them in that
     // node, where its memory is, and else, in a host of several nodes, the nearest nodes that
     // hold it (nearest_nodes). The calling thread (chunk nt-1) keeps its cpu and its mask. In a
-    // domain of several L3s, each worker then takes the L3 of its chunks (pool_worker_l3s).
-    explicit thread_pool(std::size_t nthreads, bool pin = false)
+    // domain of several L3s, each worker then takes the L3 of its chunks (pool_worker_l3s), unless
+    // the pool is `cold` (it lives for one transform): a move of each worker pays only over many
+    // dispatches, and costs fft 2^20 1.42x (f64) and 1.63x (f32) the time per call on genoa (pp41).
+    explicit thread_pool(std::size_t nthreads, bool pin = false, [[maybe_unused]] bool cold = false)
         : nthreads_(std::max(nthreads, std::size_t{1})), awake_(awake_pool_workers()) {
         cpu_domain dom{};
         if (!pin && nthreads_ >= 2) {
@@ -703,7 +705,7 @@ public:
         cpus_ = dom.cores != 0 ? dom.cores : resolve_nthreads(0);
 #if defined(__linux__)
         const long long me = sched_getcpu();
-        if (dom.cores != 0) l3s_ = pool_worker_l3s(topology_rows(), dom, me, nthreads_);
+        if (dom.cores != 0 && !cold) l3s_ = pool_worker_l3s(topology_rows(), dom, me, nthreads_);
         starts_ = pool_worker_starts(topology_rows(), l3s_, me);
 #endif
         const spawn_mask narrow(dom);
@@ -884,7 +886,7 @@ private:
 
 class thread_pool {
 public:
-    explicit thread_pool(std::size_t, bool = false) {}
+    explicit thread_pool(std::size_t, bool = false, bool = false) {}
     [[nodiscard]] std::size_t size() const noexcept { return 1; }
     void rest() noexcept {}
 #if ADM_CXX20

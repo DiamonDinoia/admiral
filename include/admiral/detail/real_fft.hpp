@@ -701,6 +701,7 @@ nd_real_plan<T>::nd_real_plan(span<const std::size_t> shape, std::size_t nthread
         m.inv_axes[d].plan_nruns = nruns;
         inner *= m.shape[d];
     }
+    const bool cold = nthreads == 0 && eff == admiral::effort::fast;
     if (nthreads == 0) {
         if (n >= 2 && m.rows >= 2 && m.total_c >= kThreadMinElems) {
             std::size_t dispatches = 1;
@@ -717,7 +718,7 @@ nd_real_plan<T>::nd_real_plan(span<const std::size_t> shape, std::size_t nthread
             nthreads = 1;
         }
     }
-    if (nthreads > 1) m.pool = std::make_unique<thread_pool>(nthreads, pin);
+    if (nthreads > 1) m.pool = std::make_unique<thread_pool>(nthreads, pin, cold);
     m.fast1d = n == 1 && !m.pool;
     m.debug = debug;
     m.fast_run = m.fast1d && debug == 0;

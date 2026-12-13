@@ -49,7 +49,7 @@ inline std::size_t split_batch_threads(std::size_t requested, std::size_t total,
         const std::size_t nthreads =
             resolve_nthreads(requested, total, 1, double(lines) * line_work_cyc<T>(len), 1,
                              price_build ? sat_elems(total, sizeof(std::complex<T>)) : 0);
-        if (nthreads > 1) pool = std::make_unique<thread_pool>(nthreads, pin);
+        if (nthreads > 1) pool = std::make_unique<thread_pool>(nthreads, pin, price_build);
         return 1;
     }
     return requested;
@@ -304,7 +304,8 @@ struct strides_state_impl final : strides_state<T> {
                                      ? sat_elems(*total, sizeof(std::complex<T>))
                                      : 0);
             if (n1 > 1 && n1 != pool->size())
-                pool = std::make_unique<thread_pool>(n1, opts.pin_threads);
+                pool = std::make_unique<thread_pool>(n1, opts.pin_threads,
+                                                     opts.eff == admiral::effort::fast);
         }
     }
 
@@ -618,7 +619,8 @@ struct strides_state {
                                      ? sat_elems(*total, sizeof(std::complex<T>))
                                      : 0);
             if (n1 > 1 && n1 != pool->size())
-                pool = std::make_unique<thread_pool>(n1, opts.pin_threads);
+                pool = std::make_unique<thread_pool>(n1, opts.pin_threads,
+                                                     opts.eff == admiral::effort::fast);
         }
     }
 

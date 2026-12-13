@@ -1286,10 +1286,10 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         }
     }
     // The masks of the spawned workers of a pool of nt.
-    const auto worker_masks = [](std::size_t nt) {
+    const auto worker_masks = [](std::size_t nt, bool cold = false) {
         std::vector<cpu_set_t> got(nt - 1);
         std::vector<int> rcw(nt - 1, -1);
-        thread_pool pool(nt, false);
+        thread_pool pool(nt, false, cold);
         pool.parallel_for(nt, [&](std::size_t, std::size_t, std::size_t tid) {
             if (tid + 1 < nt) rcw[tid] = sched_getaffinity(0, sizeof got[tid], &got[tid]);
         });
@@ -1343,7 +1343,10 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         const std::vector<cpu_set_t> got = worker_masks(nt);
         const std::size_t nl3 = confined ? l3_ranges(node.cpus, got) : 0;
         if (nl3 >= 2) {
-            WARN("node-L3 check ran: a pool of " << nt << " in a node of " << nl3 << " L3s");
+            // A cold pool lives for one transform: its workers keep the node, no L3 map.
+            for (const cpu_set_t& g : worker_masks(nt, true)) REQUIRE(CPU_EQUAL(&g, &node.cpus));
+            WARN("node-L3 check ran: a pool of " << nt << " in a node of " << nl3
+                                                 << " L3s; a cold pool keeps the node");
         } else if (!wider) {
             for (const cpu_set_t& g : got)
                 REQUIRE(CPU_EQUAL_S(sizeof g, &g, confined ? &node.cpus : &ambient));

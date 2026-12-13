@@ -879,6 +879,7 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
         const std::size_t units = m.total / d;
         batch_threadable |= units >= 2 && m.total >= kThreadMinElems && d > 1;
     }
+    bool cold_pool = false;
     if (nthreads == 0 && batch_threadable) {
         std::size_t dispatches = 0;
         double work_cyc = 0.0;
@@ -892,11 +893,12 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
                           (pp == pool_price::by_effort && eff == admiral::effort::fast);
         nthreads = resolve_nthreads(0, m.total, dispatches, work_cyc, cls,
                                     cold ? sat_elems(m.total, sizeof(std::complex<T>)) : 0);
+        cold_pool = cold;
         m.batch_warm = pp == pool_price::cold &&
                        resolve_nthreads(0, m.total, dispatches, work_cyc, cls, 0) != nthreads;
     }
     if (nthreads > 1 && batch_threadable)
-        m.pool = std::make_unique<thread_pool>(nthreads, pin);
+        m.pool = std::make_unique<thread_pool>(nthreads, pin, cold_pool);
     // Run the last two axes plane by plane when the plane fits L2 and the array does not: below
     // that the unfused chain is cache-resident end to end, above it the plane itself spills L2.
     if (m.shape.size() >= 3 && m.pool == nullptr) {

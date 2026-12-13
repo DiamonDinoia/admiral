@@ -42,6 +42,22 @@ std::string shape_str(const std::vector<std::size_t>& s) {
 
 constexpr std::size_t kNthreads = 4;
 
+// The per-call pool cap from its definition, for one buffer of `bytes`: the cores of the L3 of
+// the caller while each holds its slice in its L2, else the cores of the NUMA node of the caller,
+// at most the memory cores of the host row.
+std::size_t per_call_cap_replica(std::size_t bytes, std::size_t P) {
+    using admiral::detail::caller_domain;
+    using admiral::detail::pool_topo_row;
+    const std::size_t l3 = caller_domain(&pool_topo_row::l3).cores;
+    if (l3 != 0 && bytes < l3 * admiral::detail::cpu_cache().l2) return std::min(P, l3);
+    const std::size_t node = caller_domain(&pool_topo_row::node).cores;
+    const std::size_t mem =
+        admiral::detail::wake_family_for(admiral::detail::resolve_nthreads(0),
+                                         admiral::detail::host_cores_per_socket())
+            .mem_cores;
+    return std::min({P, node != 0 ? node : P, mem});
+}
+
 #if defined(__linux__)
 // A pinned pool worker's Cpus_allowed_list is one number; the ambient mask, or an
 // incidental non-pool thread another library spawned, is wider or unreadable.
@@ -323,8 +339,8 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     for (const unsigned cls : {0u, 1u, 2u}) {
         const std::size_t knee = fam.knee[cls][1];
         for (const std::size_t pb : {std::size_t{0}, std::size_t{1} << 34}) {
-            // 2^34 bytes exceed the L3: the pool takes at most the cores of the NUMA node.
-            const std::size_t cap = pb != 0 && node_cores != 0 ? std::min(P, node_cores) : P;
+            // 2^34 bytes exceed the L2s of any L3 domain: the NUMA node and the memory cores cap.
+            const std::size_t cap = pb != 0 ? per_call_cap_replica(pb, P) : P;
             const std::size_t want =
                 knee <= cap ? knee : std::size_t{1} << (admiral::detail::bit_width(cap) - 1);
             INFO("priced_bytes=" << pb << " cap " << cap);
@@ -336,17 +352,16 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     // nt - 1 workers costs one cold single-worker wake, the nt = 2 row at the longest gap of
     // the table (27e6 cycles), and the first of the K dispatches is cold: row nt at that gap.
     // The join of the workers costs 39.7e3 cycles and 7.15e3 more for each worker after the first.
-    // Less than the L3: at most the cores of the L3 of the caller, else of its NUMA node.
+    // The pool takes at most per_call_cap_replica(priced_bytes) workers.
     const std::size_t half_l2 = admiral::detail::cpu_cache().l2 / 2;
-    const std::size_t l3 = admiral::detail::cpu_cache().l3;
     const std::size_t l3_cores = caller_domain(&pool_topo_row::l3).cores;
+    // One buffer of this size or more leaves the L3 domain of the caller.
+    const std::size_t dom_l2 = std::max<std::size_t>(l3_cores, 1) * admiral::detail::cpu_cache().l2;
     INFO("L3 domain cores " << l3_cores << ", NUMA node cores " << node_cores << ", P " << P);
     const auto law_eval = [&](std::size_t total, std::size_t K, double w_ns, unsigned cls,
                               std::size_t priced_bytes) {
         if (priced_bytes != 0 && priced_bytes <= half_l2) return std::size_t{1};
-        const std::size_t dom_cores = priced_bytes < l3 ? l3_cores : node_cores;
-        const std::size_t Pmax =
-            priced_bytes != 0 && dom_cores != 0 ? std::min(P, dom_cores) : P;
+        const std::size_t Pmax = priced_bytes != 0 ? per_call_cap_replica(priced_bytes, P) : P;
         const bool deep = double(total) * 16.0 > double(fam.gateMB[cls]) * 1e6;
         const std::size_t knee = fam.knee[cls][deep];
         const double spawn = priced_bytes != 0 ? dhat_cyc(fam, 2, 27e6) : 0.0;
@@ -374,7 +389,7 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
         }
         return best;
     };
-    for (const std::size_t pb : {std::size_t{0}, half_l2, half_l2 + 1, l3 - 1, l3,
+    for (const std::size_t pb : {std::size_t{0}, half_l2, half_l2 + 1, dom_l2 - 1, dom_l2,
                                  std::size_t{1} << 28})
         for (const auto& c : {std::size_t{5}, std::size_t{1}, std::size_t{2}})
             for (const unsigned cls : {0u, 1u, 2u})
@@ -449,18 +464,20 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
 }
 
 #if defined(__linux__)
-TEST_CASE("auto large-route width under effort::fast: the law, capped on two buffers",
+TEST_CASE("auto large-route width under effort::fast: the law, capped per buffer",
           "[threads][large]") {
-    // Each stage of the large route reads one buffer and writes another, so the cap takes the
-    // L3 domain of the caller only when two buffers fit in the L3, else its NUMA node. N holds
-    // one buffer in the L3 and two out of it: there a one-buffer cap takes the L3 domain.
+    // The cap takes one buffer: the L3 domain of the caller while each of its cores holds its
+    // slice in its L2, else the NUMA node and the memory cores of the host. N is the least power
+    // of 2 whose buffer leaves the L3 domain, so N / 2 is under the cap of the L3 domain and N
+    // and 2 N are under the memory cap.
     using admiral::detail::caller_domain;
     using admiral::detail::pool_topo_row;
     using PI = admiral::detail::plan_impl<double>;
-    const std::size_t l3 = admiral::detail::cpu_cache().l3;
-    REQUIRE(l3 >= 64);
+    const std::size_t P = admiral::detail::resolve_nthreads(0);
+    const std::size_t l3_cores = std::max<std::size_t>(caller_domain(&pool_topo_row::l3).cores, 1);
+    const std::size_t edge = l3_cores * admiral::detail::cpu_cache().l2;
     std::size_t N = 1;
-    while (N < l3 / 32) N <<= 1;
+    while (N * sizeof(std::complex<double>) < edge) N <<= 1;
     // A sanitizer runtime can start a helper thread at the first thread creation of the
     // process (TSan does). One thread first keeps that helper out of the counts below.
     std::thread([] {}).join();
@@ -476,10 +493,7 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped on two buf
             threads ? admiral::detail::resolve_nthreads(0, n, PI::kLargeDispatches,
                                                         PI::large_work_cyc(n), 0, 0)
                     : 1;
-        const std::size_t dom =
-            caller_domain(2 * bytes < l3 ? &pool_topo_row::l3 : &pool_topo_row::node).cores;
-        const std::size_t one = caller_domain(bytes < l3 ? &pool_topo_row::l3
-                                                         : &pool_topo_row::node).cores;
+        const std::size_t cap = per_call_cap_replica(bytes, P);
         // New tids only: a joined worker of the previous plan can still sit in /proc.
         const auto before = live_tids();
         const PI p(n, true, 0, nullptr, admiral::effort::fast);
@@ -493,14 +507,12 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped on two buf
             continue;
         }
         ++large;
-        const std::size_t want = dom != 0 ? std::min(law, dom) : law;
-        const std::size_t one_buf = one != 0 ? std::min(law, one) : law;
-        INFO("n " << n << " law " << law << " two-buffer cap " << dom << " one-buffer cap "
-                  << one);
+        const std::size_t want = std::min(law, cap);
+        INFO("n " << n << " law " << law << " cap " << cap);
         REQUIRE(spawned + 1 == want);
-        if (want != one_buf)
-            WARN("n " << n << ": the two-buffer width " << want << " differs from the "
-                      << "one-buffer width " << one_buf << ", so the check separates them");
+        std::printf("large-width n=%zu bytes=%zu %s law=%zu cap=%zu width=%zu%s\n", n, bytes,
+                    bytes < edge ? "L3-domain" : "memory", law, cap, want,
+                    want == law ? " (the cap does not bind)" : "");
     }
     REQUIRE(large != 0);  // at least one size ran the large route, so the check ran
 }

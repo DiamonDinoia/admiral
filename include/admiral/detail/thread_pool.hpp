@@ -332,6 +332,9 @@ struct wake_family_row {
     std::size_t C0;
     std::size_t knee[3][2];
     std::size_t gateMB[3];
+    // The cores that saturate the memory of one NUMA node in a per-call transform: the best
+    // forced width of a per-call c2c f64 of 2^20 points (16 MiB), poolprobe2 2026-12-12.
+    std::size_t mem_cores;
     double dhat[12][6];
 };
 
@@ -341,7 +344,7 @@ struct wake_family_row {
     // No count replaces it. The ns table is a fit of measured wake times, not a count of
     // instructions, and the clock of a host changes the cycles of one ns.
     static constexpr wake_family_row rows[3] = {
-        {64, 32, {{32, 32}, {32, 64}, {32, 64}}, {48, 48, 48}, {
+        {64, 32, {{32, 32}, {32, 64}, {32, 64}}, {48, 48, 48}, 16, {
             {1127.52, 5913.81, 8773.11, 121418.73, 188371.17, 192150.63},
             {1780.38, 8977.77, 10898.82, 225251.82, 232131.69, 255419.73},
             {2330.64, 11585.43, 181357.11, 279526.14, 291574.62, 284208.21},
@@ -355,7 +358,7 @@ struct wake_family_row {
             {1292470.02, 1259964.72, 1267283.07, 1247453.73, 1070779.23, 1177218.9},
             {1292470.02, 1259964.72, 1267283.07, 1247453.73, 1070779.23, 1177218.9},
         }},
-        {128, 64, {{16, 32}, {16, 32}, {16, 32}}, {64, 256, 256}, {
+        {128, 64, {{16, 32}, {16, 32}, {16, 32}}, {64, 256, 256}, 8, {
             {2282.85, 2306.61, 12582.81, 15081.39, 33123.33, 80738.37},
             {3298.86, 3240.54, 16192.17, 19559.88, 41257.62, 88561.08},
             {3433.32, 3272.94, 17534.07, 22142.97, 51622.11, 93749.67},
@@ -369,7 +372,7 @@ struct wake_family_row {
             {120714.57, 362452.86, 446030.55, 573232.41, 564923.7, 1758674.7},
             {754779.6, 786839.94, 783603.18, 776538.9, 786370.68, 2187392.04},
         }},
-        {96, 48, {{32, 32}, {32, 64}, {32, 64}}, {512, 512, 512}, {
+        {96, 48, {{32, 32}, {32, 64}, {32, 64}}, {512, 512, 512}, 16, {
             {2169.72, 1982.88, 14856.21, 17628.84, 19872.54, 57511.08},
             {3550.23, 3391.47, 20162.79, 22900.86, 24765.75, 64745.46},
             {4574.34, 4471.2, 27005.4, 28693.44, 32469.93, 71275.14},
@@ -417,15 +420,17 @@ struct wake_family_row {
     return nt <= 1 ? 0.0 : 39.7e3 + 7.15e3 * static_cast<double>(nt - 2);
 }
 
-// Bytes of less than the L3 sit in the L3 of the caller that wrote them: the second pass of an
-// n-D transform runs in place on the output of the first. More bytes sit in the memory of the
-// NUMA node of the caller, which touched them first. A worker outside that L3, or that node, gets
-// them through the fabric, so a per-call pool takes at most the cores of that domain, where
-// thread_pool starts its workers.
+// bytes: one buffer of a per-call transform. While each core of the L3 domain of the caller
+// holds its slice of the buffer in its L2, a per-call pool takes at most the cores of that
+// domain: a worker outside it gets the data through the fabric. A larger buffer streams from
+// memory, so more cores add bandwidth up to the cores that saturate the memory of the NUMA node
+// of the caller (wake_family_row::mem_cores). thread_pool starts its workers in that domain.
 [[nodiscard]] inline std::size_t per_call_pool_cap(std::size_t bytes, std::size_t P) {
-    const std::size_t c =
-        caller_domain(bytes < cpu_cache().l3 ? &pool_topo_row::l3 : &pool_topo_row::node).cores;
-    return c != 0 ? std::min(P, c) : P;
+    const std::size_t l3 = caller_domain(&pool_topo_row::l3).cores;
+    if (l3 != 0 && bytes < l3 * cpu_cache().l2) return std::min(P, l3);
+    const std::size_t node = caller_domain(&pool_topo_row::node).cores;
+    const std::size_t mem = wake_family_for(resolve_nthreads(0), host_cores_per_socket()).mem_cores;
+    return std::min({P, node != 0 ? node : P, mem});
 }
 
 // priced_bytes: 0 for a reused pool, else the bytes of a transform under effort::fast. Its pool

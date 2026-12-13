@@ -173,6 +173,14 @@ public:
         return cyc;
     }
 
+    // The large work that the verdict of a cold pool prices against the line work. A buffer of
+    // less than the L2 keeps the line route in its L2, and there the transposes and the workspace
+    // of the large route cost about as much as its leaves: twice large_work_cyc.
+    static double cold_work_cyc(std::size_t size) {
+        const bool in_l2 = size * sizeof(std::complex<T>) < cpu_cache().l2;
+        return (in_l2 ? 2.0 : 1.0) * large_work_cyc(size);
+    }
+
 private:
     static routed_plan route_plan(std::size_t size, bool is_forward, std::size_t nthreads,
                                   const dif_factor_plan* dif_override, admiral::effort eff,
@@ -225,7 +233,7 @@ private:
         std::size_t nt = resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0);
         if (cold) {
             const std::size_t bytes = size * sizeof(std::complex<T>);
-            nt = resolve_nthreads(0, size, kLargeThreadedDispatches, large_work_cyc(size), 0, bytes,
+            nt = resolve_nthreads(0, size, kLargeThreadedDispatches, cold_work_cyc(size), 0, bytes,
                                   line_work_cyc<T>(size)) > 1
                      ? large_route_pool_cap(bytes, nt)
                      : 1;

@@ -999,6 +999,13 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
     std::size_t need = 0;
     for (const auto& st : m.axes) need = std::max(need, nd_ws_need(st));
     need *= pool_size(m.pool.get());
+    // A 1-D plan on the threaded large route takes its workspace from the arena. A workspace
+    // freed per execute is released to the OS, and each release interrupts each cpu of a
+    // spinning pool for a TLB shootdown.
+    if (m.shape.size() == 1) {
+        const std::optional<plan_impl<T>>& p0 = m.axes[0].plan;
+        if (p0) need = std::max(need, 2 * p0->ws_elems());
+    }
     if (need != 0 && ws_share != nullptr && ws_share->elems >= need) {
         m.ws = std::move(ws_share);
     } else if (need != 0) {
@@ -1021,8 +1028,10 @@ void nd_runtime_plan<T>::execute_routes(std::complex<T>* data, std::optional<T> 
         const nd_axis_state<T>& ax0 = m.axes[0];
         if (ax0.plan) {
             const scale_plan sp = fct ? make_scale_plan(fct) : m.def_sp;
+            const nd_ws_lease<T> ws(m.ws.get());
             ax0.plan->execute(data, data,
-                              {sp.custom ? std::optional<T>(sp.fct) : std::nullopt, m.debug});
+                              {sp.custom ? std::optional<T>(sp.fct) : std::nullopt, m.debug,
+                               reinterpret_cast<std::complex<T>*>(ws.get())});
             return;
         }
     }
@@ -1074,8 +1083,10 @@ void nd_runtime_plan<T>::execute_routes(const std::complex<T>* src, std::complex
         const nd_axis_state<T>& ax0 = m.axes[0];
         if (ax0.plan) {
             const scale_plan sp = fct ? make_scale_plan(fct) : m.def_sp;
+            const nd_ws_lease<T> ws(m.ws.get());
             ax0.plan->execute(src, dst,
-                              {sp.custom ? std::optional<T>(sp.fct) : std::nullopt, m.debug});
+                              {sp.custom ? std::optional<T>(sp.fct) : std::nullopt, m.debug,
+                               reinterpret_cast<std::complex<T>*>(ws.get())});
             return;
         }
     }

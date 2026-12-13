@@ -818,9 +818,9 @@ struct four_step_large_plan {
     }
 
     void execute(const std::complex<T>* in, std::complex<T>* out, T fct,
-                 thread_pool* pool = nullptr) const {
+                 thread_pool* pool = nullptr, std::complex<T>* ws = nullptr) const {
         if (fsl_ws_engaged(pool)) {
-            execute_ws(in, out, fct, pool);
+            execute_ws(in, out, fct, pool, ws);
             return;
         }
         const std::size_t N = n1 * n2;
@@ -892,14 +892,16 @@ struct four_step_large_plan {
         }
     }
 
+    // ext: N elements of workspace, else null and the call allocates its own.
     void execute_ws(const std::complex<T>* in, std::complex<T>* out, T fct,
-                    thread_pool* pool = nullptr) const {
+                    thread_pool* pool = nullptr, std::complex<T>* ext = nullptr) const {
         const std::size_t N = n1 * n2;
         const bool default_scale = (fct == default_transform_fct<T>(is_forward, N));
         const T p2_scale = (!is_forward && default_scale) ? inv_extent<T>(n2) : T(1);
         const T row_scale = default_scale ? (is_forward ? T(1) : inv_extent<T>(n1)) : fct;
-        auto ws_buf = make_aligned_buffer<std::complex<T>>(N);
-        std::complex<T>* const ws = ws_buf.get();
+        const auto own = ext != nullptr ? aligned_buffer<std::complex<T>>{}
+                                        : make_aligned_buffer<std::complex<T>>(N);
+        std::complex<T>* const ws = ext != nullptr ? ext : own.get();
         fsl_ws_s1<T>(in, ws, n1, n2, is_forward, dtw_n2, p2_scale, hitab.data(),
                      lotab.data(), twist_M, twist_logM, pool);
         fsl_ws_s2<T>(ws, out, n1, n2, is_forward, dtw_n1, row_scale, pool);

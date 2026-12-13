@@ -9,6 +9,7 @@
 #include <admiral/admiral.hpp>
 #include <admiral/detail/cache.hpp>
 #include <admiral/detail/dd_fft.hpp>
+#include <admiral/detail/plan.hpp>
 #include <admiral/detail/scratch.hpp>
 
 #include <atomic>
@@ -18,6 +19,7 @@
 #include <cstdlib>
 #include <new>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -169,6 +171,30 @@ TEST_CASE("nd plans reach zero steady-state scratch allocations", "[alloc][scrat
             REQUIRE(admiral::detail::scratch_alloc_count() == before);
         }
     }
+}
+
+// A plan_impl on the threaded large route allocates its N-element workspace in each execute. A
+// 1-D plan takes that workspace from the arena of its nd plan, in place, out of place and in the
+// inverse half that shares the arena, so each of its executes allocates one block less. The
+// other scratch of the route (the stage of each band) is the same in both.
+TEST_CASE("a 1-D plan on the threaded large route keeps its workspace", "[alloc][scratch]") {
+    if (ADM_THREADS == 0) SKIP("ADM_THREADS is 0 here: the large route runs serial, with no workspace");
+    constexpr std::size_t N = 810000;
+    const admiral::detail::plan_impl<double> raw(N, true, 4);
+    REQUIRE(std::string(raw.route_name()) == "four_step_large");
+    std::vector<std::complex<double>> in(N, {1, 0}), out(N), d = in;
+    const auto per_execute = [](auto&& run) {
+        run();
+        const long before = admiral::detail::scratch_alloc_count();
+        run();
+        return admiral::detail::scratch_alloc_count() - before;
+    };
+    const long alone = per_execute([&] { raw.execute(in.data(), out.data()); });
+    REQUIRE(alone >= 1);
+    admiral::plan<double> p({N}, {4});
+    CHECK(per_execute([&] { p.forward(in.data(), out.data()); }) == alone - 1);
+    CHECK(per_execute([&] { p.forward(d.data()); }) == alone - 1);
+    CHECK(per_execute([&] { p.inverse(d.data()); }) == alone - 1);
 }
 
 // The inverse half of a plan takes the scratch arena of the built forward half. Its build then

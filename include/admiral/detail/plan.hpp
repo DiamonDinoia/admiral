@@ -38,6 +38,9 @@ template<typename T>
 struct exec_options {
     std::optional<T> fct = std::nullopt;
     unsigned debug = dbg_off;
+    // size() elements that the threaded large route takes in place of a new workspace: the arena
+    // of the nd plan that owns this plan, so a reused plan allocates nothing per execute.
+    std::complex<T>* ws = nullptr;
 };
 
 template<typename T>
@@ -115,7 +118,8 @@ private:
         codelet_fn_t<T> codelet = nullptr;
         // The inverse codelet with the scale on its loads, else null.
         codelet_scaled_fn_t<T> codelet_s = nullptr;
-        void (*run)(const plan_impl&, const std::complex<T>*, std::complex<T>*, T) = nullptr;
+        void (*run)(const plan_impl&, const std::complex<T>*, std::complex<T>*, T,
+                    std::complex<T>*) = nullptr;
         void (*run_many)(const plan_impl&, std::complex<T>*, std::size_t, std::size_t,
                          T) = nullptr;
         // A cold pool price on a width the plan chose (nthreads 0), at a size that can thread.
@@ -342,9 +346,9 @@ private:
     // parameters, so each bound pointer is one direct dispatch with no per-call visit).
     template<typename S, bool Forward>
     static void run_route(const plan_impl& p, const std::complex<T>* in, std::complex<T>* out,
-                          T fct) {
+                          T fct, std::complex<T>* ws) {
         if constexpr (std::is_same_v<S, four_step_large_box>)
-            p.execute_route<Forward>(std::get<S>(p.m.st), in, out, fct, p.m.pool.get());
+            p.execute_route<Forward>(std::get<S>(p.m.st), in, out, fct, p.m.pool.get(), ws);
         else
             p.execute_route<Forward>(std::get<S>(p.m.st), in, out, fct);
     }
@@ -366,6 +370,11 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return m.size; }
     [[nodiscard]] bool is_forward() const noexcept { return m.is_forward; }
     [[nodiscard]] route_kind route() const noexcept { return m.route; }
+    // Elements of the workspace that each execute of this plan allocates, else 0
+    // (exec_options::ws).
+    [[nodiscard]] std::size_t ws_elems() const noexcept {
+        return m.route == route_kind::four_step_large && fsl_ws_engaged(m.pool.get()) ? m.size : 0;
+    }
 
     [[nodiscard]] const char* route_name() const noexcept {
         switch (m.route) {
@@ -590,8 +599,9 @@ private:
 
     template<bool Forward>
     void execute_route(const four_step_large_box& fsl, const std::complex<T>* in,
-                       std::complex<T>* out, T fct, thread_pool* pool = nullptr) const {
-        fsl->execute(in, out, fct, pool);
+                       std::complex<T>* out, T fct, thread_pool* pool = nullptr,
+                       std::complex<T>* ws = nullptr) const {
+        fsl->execute(in, out, fct, pool, ws);
     }
 
     template<bool Forward>
@@ -943,7 +953,7 @@ ADM_HOT void plan_impl<T>::execute(const std::complex<T>* src, std::complex<T>* 
         run_codelet(m.codelet, m.codelet_s, src, dst, m.size, fct);
         return;
     }
-    m.run(*this, src, dst, fct);
+    m.run(*this, src, dst, fct, opts.ws);
 }
 
 template<typename T>

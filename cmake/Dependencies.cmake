@@ -17,7 +17,7 @@ if(ADM_BUILD_BENCHMARKS)
 CPMAddPackage(
     NAME ducc0
     GIT_REPOSITORY https://github.com/mreineck/ducc.git
-    GIT_TAG c4dda23505856367b3aa36ac74e75dc5af993fc2
+    GIT_TAG 40f01737c23c0de25a2ca679f058b9cfcbe25fd0
     DOWNLOAD_ONLY YES
 )
 
@@ -26,6 +26,7 @@ if(ducc0_ADDED)
         ${ducc0_SOURCE_DIR}/src/ducc0/infra/string_utils.cc
         ${ducc0_SOURCE_DIR}/src/ducc0/infra/threading.cc
         ${ducc0_SOURCE_DIR}/src/ducc0/infra/mav.cc
+        ${ducc0_SOURCE_DIR}/src/ducc0/infra/system.cc
         ${ducc0_SOURCE_DIR}/src/ducc0/fft/fft_inst1.cc
         ${ducc0_SOURCE_DIR}/src/ducc0/fft/fft_inst2.cc
     )

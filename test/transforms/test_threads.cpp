@@ -1136,6 +1136,49 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         CHECK(domain_of(R{{0, 0, 0, 0, -1}, {1, 0, 1, 0, 1}}, 0, node).cores == 0);  // unknown
         // A node over two sockets (core_id 0 on each) confines nothing.
         CHECK(domain_of(R{{0, 0, 0, 0, 0}, {1, 1, 0, 1, 0}, {2, 1, 1, 1, 1}}, 0, node).cores == 0);
+
+        // The L3 of each worker of a node pool: contiguous ranges in proportion to the cores of
+        // each L3, the L3 of the caller last.
+        using admiral::detail::pool_worker_l3s;
+        const auto l3s_are = [](const std::vector<cpu_set_t>& got,
+                                std::initializer_list<std::initializer_list<int>> want) {
+            if (got.size() != want.size()) return false;
+            std::size_t t = 0;
+            for (const auto& cpus : want) {
+                cpu_set_t w;
+                CPU_ZERO(&w);
+                for (const int c : cpus) CPU_SET(static_cast<std::size_t>(c), &w);
+                if (!CPU_EQUAL(&got[t++], &w)) return false;
+            }
+            return true;
+        };
+        // Rome-like: node 0 holds 4 L3s of 4 cores (cpus 0-15), node 1 one L3 (cpus 16-19).
+        R rome;
+        for (std::size_t c = 0; c < 20; ++c)
+            rome.push_back({c, 0, static_cast<long long>(c), static_cast<long long>(c / 4),
+                            c < 16 ? 0 : 1});
+        const auto rn = domain_of(rome, 5, node);
+        REQUIRE(rn.cores == 16);
+        const std::initializer_list<int> a{0, 1, 2, 3}, b{4, 5, 6, 7}, c{8, 9, 10, 11},
+            d{12, 13, 14, 15};
+        CHECK(l3s_are(pool_worker_l3s(rome, rn, 5, 16),
+                      {a, a, a, a, c, c, c, c, d, d, d, d, b, b, b}));  // caller in L3 1: last
+        CHECK(l3s_are(pool_worker_l3s(rome, rn, 5, 6), {a, c, c, d, b}));  // 6 chunks of 16 cores
+        CHECK(pool_worker_l3s(rome, domain_of(rome, 5, L3), 5, 4).empty());  // one L3
+        CHECK(pool_worker_l3s(rome, rn, 17, 16).empty());  // the caller outside the domain
+        R blind = rome;
+        blind[9].l3 = -1;
+        CHECK(pool_worker_l3s(blind, domain_of(rome, 5, node), 5, 16).empty());  // unknown L3
+        // Unequal L3s: 2 cores and 6; 8 chunks give 2 and 6.
+        const R odd{{0, 0, 0, 0, 0}, {1, 0, 1, 0, 0}, {2, 0, 2, 1, 0}, {3, 0, 3, 1, 0},
+                    {4, 0, 4, 1, 0}, {5, 0, 5, 1, 0}, {6, 0, 6, 1, 0}, {7, 0, 7, 1, 0},
+                    {8, 0, 8, 2, 1}};
+        const std::initializer_list<int> s2{0, 1}, s6{2, 3, 4, 5, 6, 7};
+        CHECK(l3s_are(pool_worker_l3s(odd, domain_of(odd, 7, node), 7, 8),
+                      {s2, s2, s6, s6, s6, s6, s6}));
+        // SMT: the domain holds one cpu per core, the caller its own sibling (17).
+        CHECK(l3s_are(pool_worker_l3s(rows, domain_of(rows, 17, node), 17, 6),
+                      {{4, 5}, {4, 5}, {0, 17, 2, 3}, {0, 17, 2, 3}, {0, 17, 2, 3}}));
     }
     using admiral::detail::pool_pin_cpus;
     using admiral::detail::thread_pool;
@@ -1200,14 +1243,48 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
             admiral::detail::caller_domain(&pool_topo_row::node);
         const std::size_t nt = std::max<std::size_t>(l3.cores + 1, 2);
         const bool confined = node.cores >= nt;
-        int rcn = 0;
-        cpu_set_t w0;
+        std::vector<cpu_set_t> got(nt - 1);
+        std::vector<int> rcw(nt - 1, -1);
         thread_pool pool(nt, false);
         pool.parallel_for(nt, [&](std::size_t, std::size_t, std::size_t tid) {
-            if (tid == 0) rcn = sched_getaffinity(0, sizeof w0, &w0);
+            if (tid + 1 < nt) rcw[tid] = sched_getaffinity(0, sizeof got[tid], &got[tid]);
         });
-        REQUIRE(rcn == 0);
-        REQUIRE(CPU_EQUAL_S(sizeof w0, &w0, confined ? &node.cpus : &ambient));
+        for (const int r : rcw) REQUIRE(r == 0);
+        // The cpus of the node domain by L3: in a node of several L3s each worker takes one, as a
+        // contiguous range of tids, at most one worker per core.
+        std::vector<std::pair<long long, cpu_set_t>> l3s;
+        for (const pool_topo_row& r : admiral::detail::topology_rows()) {
+            if (!confined || !CPU_ISSET(r.cpu, &node.cpus)) continue;
+            auto it = std::find_if(l3s.begin(), l3s.end(), [&](const auto& e) { return e.first == r.l3; });
+            if (it == l3s.end()) {
+                l3s.push_back({r.l3, {}});
+                it = l3s.end() - 1;
+            }
+            CPU_SET(r.cpu, &it->second);
+        }
+        if (l3s.size() >= 2) {
+            std::vector<long long> seq;
+            std::vector<std::size_t> per(l3s.size(), 0);
+            for (std::size_t t = 0; t + 1 < nt; ++t) {
+                const auto it = std::find_if(l3s.begin(), l3s.end(), [&](const auto& e) {
+                    return CPU_EQUAL_S(sizeof e.second, &e.second, &got[t]);
+                });
+                REQUIRE(it != l3s.end());  // the mask of worker t is the node cpus of one L3
+                ++per[static_cast<std::size_t>(it - l3s.begin())];
+                if (seq.empty() || seq.back() != it->first) {
+                    REQUIRE(std::find(seq.begin(), seq.end(), it->first) == seq.end());
+                    seq.push_back(it->first);
+                }
+            }
+            for (std::size_t g = 0; g < l3s.size(); ++g)
+                REQUIRE(per[g] <= static_cast<std::size_t>(CPU_COUNT(&l3s[g].second)));
+            WARN("node-L3 check ran: a pool of " << nt << " in a node of " << l3s.size()
+                                                 << " L3s, " << seq.size()
+                                                 << " L3s in contiguous ranges of workers");
+        } else {
+            for (std::size_t t = 0; t + 1 < nt; ++t)
+                REQUIRE(CPU_EQUAL_S(sizeof got[t], &got[t], confined ? &node.cpus : &ambient));
+        }
         if (confined) {
             REQUIRE(CPU_COUNT(&node.cpus) < CPU_COUNT(&ambient));
             WARN("node-mask check ran: a pool of " << nt << " took the " << CPU_COUNT(&node.cpus)

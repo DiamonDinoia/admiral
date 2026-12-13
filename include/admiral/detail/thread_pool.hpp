@@ -281,6 +281,53 @@ struct cpu_domain {
 #endif
 }
 
+#if defined(__linux__)
+// The cpus of the L3 of each worker (pool tids 0 to nthreads-2) of a pool confined to `dom`: each
+// L3 of dom takes a contiguous range of chunks, in proportion to its cores, and the L3 of `me` the
+// last range, as the caller runs chunk nthreads-1. The kernel starts the workers round-robin over
+// the L3s, so chunk k and chunk k+1 share no L3, and a spinning worker does not move: 1.28x the
+// time of this map on rome 2^20 (pp30), 1.50x on genoa 2048^2. Empty when dom holds one L3, or
+// when an L3 or `me` is unknown.
+[[nodiscard]] inline std::vector<cpu_set_t> pool_worker_l3s(span<const pool_topo_row> rows,
+                                                         const cpu_domain& dom, long long me,
+                                                         std::size_t nthreads) {
+    std::vector<long long> ids;
+    long long mine = -1;
+    for (const pool_topo_row& r : rows) {
+        if (r.cpu >= CPU_SETSIZE || !CPU_ISSET(r.cpu, &dom.cpus)) continue;
+        if (r.l3 < 0) return {};
+        if (static_cast<long long>(r.cpu) == me) mine = r.l3;
+        if (std::find(ids.begin(), ids.end(), r.l3) == ids.end()) ids.push_back(r.l3);
+    }
+    if (ids.size() < 2 || mine < 0) return {};
+    std::sort(ids.begin(), ids.end());
+    const auto last = std::find(ids.begin(), ids.end(), mine);
+    std::rotate(last, last + 1, ids.end());
+    std::vector<cpu_set_t> sets(ids.size());
+    std::vector<std::size_t> cores(ids.size(), 0);
+    for (cpu_set_t& s : sets) CPU_ZERO(&s);
+    std::size_t total = 0;
+    for (const pool_topo_row& r : rows) {
+        if (r.cpu >= CPU_SETSIZE || !CPU_ISSET(r.cpu, &dom.cpus)) continue;
+        const auto g =
+            static_cast<std::size_t>(std::find(ids.begin(), ids.end(), r.l3) - ids.begin());
+        CPU_SET(r.cpu, &sets[g]);
+        ++cores[g];
+        ++total;
+    }
+    // L3 g holds the chunks k with nthreads * C(g) / total <= k < nthreads * C(g+1) / total, where
+    // C(g) counts the cores of the L3s before g: at most its own cores while nthreads <= total.
+    std::vector<cpu_set_t> out;
+    out.reserve(nthreads - 1);
+    std::size_t g = 0, cum = cores[0];
+    for (std::size_t k = 0; k + 1 < nthreads; ++k) {
+        while (k >= nthreads * cum / total) cum += cores[++g];
+        out.push_back(sets[g]);
+    }
+    return out;
+}
+#endif
+
 // A new thread copies the mask of its creator, and the kernel searches that whole mask for an
 // idle cpu at each start. A pool of 2 to 4 threads costs 31 to 50 microsec per worker under 96
 // and 128 cpus, 16 to 25 under one L3 (EPYC 9474F, 7742). So the caller takes the mask of `dom`
@@ -538,7 +585,8 @@ public:
     // `pin` (options::pin_threads) pins each spawned worker to one physical core. Else a pool
     // that fits in the cores of the L3 of the caller keeps its workers in that L3, where the data
     // of the caller is, and else one that fits in the NUMA node of the caller keeps them in that
-    // node, where its memory is. The calling thread (chunk nt-1) keeps its cpu and its mask.
+    // node, where its memory is. The calling thread (chunk nt-1) keeps its cpu and its mask. In a
+    // node of several L3s, each worker then takes the L3 of its chunks (pool_worker_l3s).
     explicit thread_pool(std::size_t nthreads, bool pin = false)
         : nthreads_(std::max(nthreads, std::size_t{1})), awake_(awake_pool_workers()) {
         cpu_domain dom{};
@@ -548,6 +596,9 @@ public:
         }
         if (nthreads_ > dom.cores) dom.cores = 0;
         cpus_ = dom.cores != 0 ? dom.cores : resolve_nthreads(0);
+#if defined(__linux__)
+        if (dom.cores != 0) l3s_ = pool_worker_l3s(topology_rows(), dom, sched_getcpu(), nthreads_);
+#endif
         const spawn_mask narrow(dom);
         try {
             for (std::size_t tid = 0; tid + 1 < nthreads_; ++tid) {
@@ -555,6 +606,7 @@ public:
                 awake_.fetch_add(1, std::memory_order_relaxed);
                 workers_.emplace_back([this, tid, pin] {
                     if (pin) pool_pin_worker(tid, nthreads_);
+                    enter_l3(tid);
                     worker_loop(tid);
                 });
             }
@@ -635,6 +687,13 @@ private:
         awake_.fetch_sub(workers_.size(), std::memory_order_relaxed);
     }
 
+    // Fail-soft: a rejected mask leaves the worker on the mask of its domain.
+    void enter_l3([[maybe_unused]] std::size_t tid) const noexcept {
+#if defined(__linux__)
+        if (tid < l3s_.size()) (void)sched_setaffinity(0, sizeof l3s_[tid], &l3s_[tid]);
+#endif
+    }
+
     void worker_loop(std::size_t tid) {
         std::uint64_t seen = 0;
         for (;;) {
@@ -673,6 +732,9 @@ private:
     std::size_t nthreads_;
     std::size_t cpus_ = 1;  // the cpus the workers may take: their domain, else the process mask
     std::atomic<std::size_t>& awake_;
+#if defined(__linux__)
+    std::vector<cpu_set_t> l3s_;  // the L3 of each worker; empty: the worker keeps its domain
+#endif
     std::vector<std::thread> workers_;
 
     alignas(kCacheLine) std::function<void(std::size_t)> job_;

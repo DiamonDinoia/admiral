@@ -1435,13 +1435,27 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
                 else out = std::min(out, d);
             }
             REQUIRE(in <= out);
-            // Without near_nodes (a rank-2 pool over kNearNodes2dMaxBytes) the workers keep the
-            // process mask.
-            for (const cpu_set_t& g : worker_masks(nt, false, false))
-                REQUIRE(CPU_EQUAL_S(sizeof g, &g, &ambient));
+            // Without near_nodes (a rank-2 pool over kNearNodes2dMaxBytes) the pool takes every
+            // node of the host, and each worker the L3 of its chunks; the workers leave the
+            // nearest nodes when these do not hold the host.
+            const auto host = admiral::detail::caller_nodes(admiral::detail::resolve_nthreads(0));
+            const std::vector<cpu_set_t> wide = worker_masks(nt, false, false);
+            if (host.cores == 0) {  // the rows hold fewer cores than the process mask
+                for (const cpu_set_t& g : wide) REQUIRE(CPU_EQUAL_S(sizeof g, &g, &ambient));
+            } else {
+                cpu_set_t all;
+                CPU_ZERO(&all);
+                for (const cpu_set_t& g : wide) CPU_OR(&all, &all, &g);
+                if (l3_ranges(host.cpus, wide) < 2)
+                    for (const cpu_set_t& g : wide) REQUIRE(CPU_EQUAL(&g, &host.cpus));
+                cpu_set_t in_near;
+                CPU_AND(&in_near, &all, &near.cpus);
+                REQUIRE(CPU_EQUAL(&in_near, &all) == (host.cores == near.cores));
+            }
             WARN("nearest-nodes check ran: a pool of " << nt << " over " << near.cores
                                                        << " cores, " << nl3 << " L3s, distance "
-                                                       << in << " in, " << out << " out");
+                                                       << in << " in, " << out << " out; "
+                                                       << host.cores << " cores in the host");
         }
     }
     REQUIRE((rc[0] | rc[1]) == 0);  // every sched_getaffinity above succeeded

@@ -1286,10 +1286,10 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         }
     }
     // The masks of the spawned workers of a pool of nt.
-    const auto worker_masks = [](std::size_t nt, bool cold = false) {
+    const auto worker_masks = [](std::size_t nt, bool cold = false, bool near_nodes = true) {
         std::vector<cpu_set_t> got(nt - 1);
         std::vector<int> rcw(nt - 1, -1);
-        thread_pool pool(nt, false, cold);
+        thread_pool pool(nt, false, cold, near_nodes);
         pool.parallel_for(nt, [&](std::size_t, std::size_t, std::size_t tid) {
             if (tid + 1 < nt) rcw[tid] = sched_getaffinity(0, sizeof got[tid], &got[tid]);
         });
@@ -1435,6 +1435,10 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
                 else out = std::min(out, d);
             }
             REQUIRE(in <= out);
+            // Without near_nodes (a rank-2 pool over kNearNodes2dMaxBytes) the workers keep the
+            // process mask.
+            for (const cpu_set_t& g : worker_masks(nt, false, false))
+                REQUIRE(CPU_EQUAL_S(sizeof g, &g, &ambient));
             WARN("nearest-nodes check ran: a pool of " << nt << " over " << near.cores
                                                        << " cores, " << nl3 << " L3s, distance "
                                                        << in << " in, " << out << " out");

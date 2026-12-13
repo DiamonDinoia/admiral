@@ -45,6 +45,12 @@ namespace admiral {
 namespace detail {
 
 inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
+// The largest rank-2 c2c transform whose pool, when wider than a NUMA node, takes the nearest
+// nodes; a larger one spreads over the host. Rome 7742, 32 threads, data in the node of the
+// caller, time with the nearest nodes over the spread time: 2-D c2c of 256 MiB 0.79-0.85, of
+// 384 MiB to 1 GiB 1.25-1.49; 3-D c2c of 512 MiB 0.62 and r2c 2-D of 512 MiB 0.95-0.96 keep the
+// nearest nodes (pp45, pp47, pp49).
+inline constexpr std::size_t kNearNodes2dMaxBytes = std::size_t{1} << 28;
 
 [[nodiscard]] inline std::size_t sat_elems(std::size_t a, std::size_t b) noexcept {
     return b != 0 && a > std::numeric_limits<std::size_t>::max() / b
@@ -689,17 +695,20 @@ public:
     // that fits in the cores of the L3 of the caller keeps its workers in that L3, where the data
     // of the caller is, and else one that fits in the NUMA node of the caller keeps them in that
     // node, where its memory is, and else, in a host of several nodes, the nearest nodes that
-    // hold it (nearest_nodes). The calling thread (chunk nt-1) keeps its cpu and its mask. In a
-    // domain of several L3s, each worker then takes the L3 of its chunks (pool_worker_l3s), unless
-    // the pool is `cold` (it lives for one transform): a move of each worker pays only over many
-    // dispatches, and costs fft 2^20 1.42x (f64) and 1.63x (f32) the time per call on genoa (pp41).
-    explicit thread_pool(std::size_t nthreads, bool pin = false, [[maybe_unused]] bool cold = false)
+    // hold it (nearest_nodes), unless `near_nodes` is false: then the workers keep the process
+    // mask. The calling thread (chunk nt-1) keeps its cpu and its mask. In a domain of several
+    // L3s, each worker then takes the L3 of its chunks (pool_worker_l3s), unless the pool is
+    // `cold` (it lives for one transform): a move of each worker pays only over many dispatches,
+    // and costs fft 2^20 1.42x (f64) and 1.63x (f32) the time per call on genoa (pp41).
+    explicit thread_pool(std::size_t nthreads, bool pin = false, [[maybe_unused]] bool cold = false,
+                         bool near_nodes = true)
         : nthreads_(std::max(nthreads, std::size_t{1})), awake_(awake_pool_workers()) {
         cpu_domain dom{};
         if (!pin && nthreads_ >= 2) {
             dom = caller_domain(&pool_topo_row::l3);
             if (nthreads_ > dom.cores) dom = caller_domain(&pool_topo_row::node);
-            if (dom.cores != 0 && nthreads_ > dom.cores) dom = caller_nodes(nthreads_);
+            if (near_nodes && dom.cores != 0 && nthreads_ > dom.cores)
+                dom = caller_nodes(nthreads_);
         }
         if (nthreads_ > dom.cores) dom.cores = 0;
         cpus_ = dom.cores != 0 ? dom.cores : resolve_nthreads(0);
@@ -886,7 +895,7 @@ private:
 
 class thread_pool {
 public:
-    explicit thread_pool(std::size_t, bool = false, bool = false) {}
+    explicit thread_pool(std::size_t, bool = false, bool = false, bool = true) {}
     [[nodiscard]] std::size_t size() const noexcept { return 1; }
     void rest() noexcept {}
 #if ADM_CXX20

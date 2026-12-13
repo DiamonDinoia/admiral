@@ -64,6 +64,14 @@ enum class pool_price { by_effort, cold, warm };
 // and 44100, f32 32768 and 65536; 2-D 256x256 f64 and f32, 256x512 f32).
 [[nodiscard]] inline bool per_call_pool_pays(std::size_t bytes) { return !l2_resident(bytes); }
 
+// The price of each worker in the width of a pool that lives for one 1-D large transform, on top
+// of the warm law. Such a pool costs 20 to 25 us more for each worker in one transform (poolprobe,
+// 2026-12-13, full node: Xeon 8362, EPYC 7742, EPYC 9474F), but the warm law omits the cold
+// streaming of that transform, which falls faster with nt. A price from 6 to 15 us keeps the
+// width of each threaded cell within 1.08 of the best forced width on the three. With no price
+// the Xeon takes 32 workers, at up to 1.78 of the best.
+inline constexpr double kPerCallWorkerCyc = 27e3;  // 10 us
+
 #if ADM_THREADS
 
 inline constexpr std::size_t kAutoSerialElems = std::size_t{1} << 15;
@@ -457,10 +465,11 @@ struct wake_family_row {
 // cold dispatch of nt workers, row nt at the longest gap, in place of a warm one. Its end joins
 // the workers: pool_join_cyc.
 // serial_cyc: the time of the route that runs without threads, if not work_cyc.
+// worker_cyc: a price for each worker on top of the law (kPerCallWorkerCyc).
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t n, std::size_t total,
                                                   std::size_t dispatch_k, double work_cyc,
                                                   unsigned cls, std::size_t priced_bytes,
-                                                  double serial_cyc = 0.0) {
+                                                  double serial_cyc = 0.0, double worker_cyc = 0.0) {
     if (n != 0) return n;
     if (total < kAutoSerialElems || dispatch_k == 0) return 1;
     if (priced_bytes != 0 && !per_call_pool_pays(priced_bytes)) return 1;
@@ -493,7 +502,7 @@ struct wake_family_row {
         const double first_cyc = priced_bytes != 0 ? dhat_cyc(fam, nt, cold_gap) : dh;
         const double join_cyc = priced_bytes != 0 ? pool_join_cyc(nt) : 0.0;
         if (const double t = work + static_cast<double>(dispatch_k - 1) * dh + first_cyc +
-                             static_cast<double>(nt - 1) * spawn_cyc + join_cyc;
+                             static_cast<double>(nt - 1) * (spawn_cyc + worker_cyc) + join_cyc;
             t < best_t) {
             best_t = t;
             best = nt;
@@ -668,7 +677,8 @@ private:
 
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t) noexcept { return 1; }
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t, std::size_t, std::size_t, double,
-                                                  unsigned, std::size_t, double = 0.0) noexcept {
+                                                  unsigned, std::size_t, double = 0.0,
+                                                  double = 0.0) noexcept {
     return 1;
 }
 [[nodiscard]] inline std::size_t large_route_pool_cap(std::size_t, std::size_t P) noexcept {

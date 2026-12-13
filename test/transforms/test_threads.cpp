@@ -273,6 +273,7 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     using admiral::detail::dhat_cyc;
     using admiral::detail::has_single_bit;
     using admiral::detail::kAutoSerialElems;
+    using admiral::detail::kPerCallWorkerCyc;
     using admiral::detail::kPocketOnsetCyc;
     using admiral::detail::kPocketTierCyc;
     using admiral::detail::resolve_nthreads;
@@ -321,6 +322,13 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
         REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0) > 1);
         REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 1e6) == 1);
         REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 1e8) ==
+                resolve_nthreads(0, big, 1, 1e8, 1, 0));
+        // worker_cyc prices each worker: a price above the work keeps the law serial, a zero
+        // price is the law without it, and kPerCallWorkerCyc does not widen the law.
+        REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 0.0, 1e9) == 1);
+        REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 0.0, 0.0) ==
+                resolve_nthreads(0, big, 1, 1e8, 1, 0));
+        REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 0.0, kPerCallWorkerCyc) <=
                 resolve_nthreads(0, big, 1, 1e8, 1, 0));
     }
 
@@ -456,15 +464,15 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
         REQUIRE(sq2_pick(13) == 32);
     }
     if (P == 64 && C0 == 32) {
-        REQUIRE(fsl_pick(20) == 8);
-        REQUIRE(fsl_pick(21) == 16);
-        REQUIRE(sq2_pick(11) == 32);
-        REQUIRE(sq2_pick(12) == 64);
+        REQUIRE(fsl_pick(17) == 32);
+        REQUIRE(fsl_pick(20) == 32);
+        REQUIRE(sq2_pick(10) == 32);
+        REQUIRE(sq2_pick(11) == 64);
     }
     if (P == 96 && C0 == 48) {
-        REQUIRE(fsl_pick(20) == 16);
-        REQUIRE(fsl_pick(21) == 32);
-        REQUIRE(sq2_pick(10) == 32);
+        REQUIRE(fsl_pick(17) == 32);
+        REQUIRE(fsl_pick(20) == 32);
+        REQUIRE(sq2_pick(12) == 32);
         REQUIRE(sq2_pick(13) == 64);
     }
 }
@@ -475,7 +483,8 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped per buffer
     // The cap takes one buffer: the L3 domain of the caller while each of its cores holds its
     // slice in its L2, else the NUMA node and the memory cores of the host. N is the least power
     // of 2 whose buffer leaves the L3 domain, so N / 2 is under the cap of the L3 domain and N
-    // and 2 N are under the memory cap.
+    // and 2 N are under the memory cap. The sizes also take the least power of 2 whose width the
+    // worker price narrows, if the host has one: a plan that ignores the price fails there.
     using admiral::detail::caller_domain;
     using admiral::detail::pool_topo_row;
     using PI = admiral::detail::plan_impl<double>;
@@ -487,17 +496,32 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped per buffer
     // A sanitizer runtime can start a helper thread at the first thread creation of the
     // process (TSan does). One thread first keeps that helper out of the counts below.
     std::thread([] {}).join();
+    // The priced law gives the verdict, threads or serial. The warm law, with a price for each
+    // worker, gives the width.
+    const auto threads = [](std::size_t n) {
+        return admiral::detail::resolve_nthreads(0, n, PI::kLargeThreadedDispatches,
+                                                 PI::cold_work_cyc(n), 0,
+                                                 n * sizeof(std::complex<double>),
+                                                 admiral::detail::line_work_cyc<double>(n)) > 1;
+    };
+    const auto warm_law = [](std::size_t n, double worker_cyc) {
+        return admiral::detail::resolve_nthreads(0, n, PI::kLargeDispatches, PI::large_work_cyc(n),
+                                                 0, 0, 0.0, worker_cyc);
+    };
+    std::vector<std::size_t> sizes{N / 2, N, 2 * N};
+    for (std::size_t c = std::size_t{1} << 15; c <= std::size_t{1} << 22; c <<= 1) {
+        const std::size_t cap = large_route_cap_replica(c * sizeof(std::complex<double>), P);
+        if (threads(c) && std::min(warm_law(c, admiral::detail::kPerCallWorkerCyc), cap) !=
+                              std::min(warm_law(c, 0.0), cap)) {
+            sizes.push_back(c);
+            break;
+        }
+    }
+    if (sizes.size() == 3) std::printf("large-width: the worker price narrows no width here\n");
     std::size_t large = 0;
-    for (const std::size_t n : {N / 2, N, 2 * N}) {
+    for (const std::size_t n : sizes) {
         const std::size_t bytes = n * sizeof(std::complex<double>);
-        // The priced law gives the verdict, threads or serial. The free law gives the width.
-        const bool threads = admiral::detail::resolve_nthreads(
-                                 0, n, PI::kLargeThreadedDispatches, PI::cold_work_cyc(n), 0, bytes,
-                                 admiral::detail::line_work_cyc<double>(n)) > 1;
-        const std::size_t law =
-            threads ? admiral::detail::resolve_nthreads(0, n, PI::kLargeDispatches,
-                                                        PI::large_work_cyc(n), 0, 0)
-                    : 1;
+        const std::size_t law = threads(n) ? warm_law(n, admiral::detail::kPerCallWorkerCyc) : 1;
         const std::size_t cap = large_route_cap_replica(bytes, P);
         // New tids only: a joined worker of the previous plan can still sit in /proc.
         const auto before = live_tids();
@@ -513,11 +537,13 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped per buffer
         }
         ++large;
         const std::size_t want = std::min(law, cap);
+        const std::size_t unpriced = threads(n) ? warm_law(n, 0.0) : 1;
         INFO("n " << n << " law " << law << " cap " << cap);
         REQUIRE(spawned + 1 == want);
-        std::printf("large-width n=%zu bytes=%zu %s law=%zu cap=%zu width=%zu%s\n", n, bytes,
+        std::printf("large-width n=%zu bytes=%zu %s law=%zu cap=%zu width=%zu%s%s\n", n, bytes,
                     bytes < edge ? "L3-domain" : "memory", law, cap, want,
-                    want == law ? " (the cap does not bind)" : "");
+                    want == law ? " (the cap does not bind)" : "",
+                    std::min(unpriced, cap) != want ? " (the worker price binds)" : "");
     }
     REQUIRE(large != 0);  // at least one size ran the large route, so the check ran
 }

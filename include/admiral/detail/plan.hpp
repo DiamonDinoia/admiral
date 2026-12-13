@@ -227,10 +227,12 @@ private:
         }
         // A cold pool has its start, its cold first dispatch and its join in the price of the
         // verdict: threads or serial. Serial is the line route, so the line work is the time to
-        // beat, not the serial large route. The width is that of a free pool. A priced width is too
-        // narrow: the cold streaming of a first transform, which the in-cache work model omits,
-        // falls with nt faster than the price of the pool grows. The cap takes one buffer.
-        std::size_t nt = resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0);
+        // beat, not the serial large route. The width is that of the warm law plus
+        // kPerCallWorkerCyc for each worker. The priced law gives too narrow a width: the cold
+        // streaming of a first transform, which the in-cache work model omits, falls with nt
+        // faster than the price of the pool grows. The cap takes one buffer.
+        std::size_t nt = resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0,
+                                          0.0, cold ? kPerCallWorkerCyc : 0.0);
         if (cold) {
             const std::size_t bytes = size * sizeof(std::complex<T>);
             nt = resolve_nthreads(0, size, kLargeThreadedDispatches, cold_work_cyc(size), 0, bytes,

@@ -740,6 +740,42 @@ void fsl_ws_s2(const std::complex<T>* ws, std::complex<T>* out, std::size_t n1,
                   static_cast<const std::complex<T>*>(nullptr), 1, 0, pool);
 }
 
+// w^(i step / den) for i < n, rounded as sincos_turns rounds. Where sincos_turns runs the long
+// double fold, entry b + l is the long double product of the anchor at b (every B entries) and
+// the seed at l < B: 2 sqrt(n) folds in place of n, each entry within one T ulp of sincos_turns.
+template<typename T, bool Forward>
+void twist_row(std::size_t step, std::size_t den, std::size_t n, std::complex<T>* out) {
+    const auto entry = [](double sn, double cs) {
+        return std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
+    };
+    if (!kWideLongDouble || portable_trig::pow2_circle_ok(den) || !ld_full_precision()) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto [sn, cs] = portable_trig::sincos_turns<Forward>(i * step, den);
+            out[i] = entry(sn, cs);
+        }
+        return;
+    }
+    using LD = long double;
+    const auto fold = [&](std::size_t i) {
+        std::size_t num = i * step % den;
+        if constexpr (Forward) {
+            if (num != 0) num = den - num;
+        }
+        return sincos_turns_fold<LD>(false, num, den);
+    };
+    const std::size_t B = static_cast<std::size_t>(std::sqrt(static_cast<double>(n))) + 1;
+    std::vector<ct_sincos_v<LD>> seed(B);
+    for (std::size_t l = 0; l < B; ++l) seed[l] = fold(l);
+    for (std::size_t b = 0; b < n; b += B) {
+        const ct_sincos_v<LD> a = fold(b);
+        for (std::size_t i = b; i < std::min(n, b + B); ++i) {
+            const ct_sincos_v<LD>& s = seed[i - b];
+            out[i] = entry(static_cast<double>(a.c * s.s + a.s * s.c),
+                           static_cast<double>(a.c * s.c - a.s * s.s));
+        }
+    }
+}
+
 template<typename T>
 struct four_step_large_plan {
     std::size_t n1 = 0, n2 = 0;
@@ -759,18 +795,13 @@ struct four_step_large_plan {
         twist_M = detail::bit_ceil(static_cast<std::size_t>(std::sqrt(static_cast<double>(N))) + 1);
         twist_logM = static_cast<std::size_t>(detail::countr_zero(twist_M));
         lotab.resize(twist_M);
-        for (std::size_t j = 0; j < twist_M; ++j) {
-            const auto [sn, cs] = fwd ? portable_trig::sincos_turns<true>(j, N)
-                                      : portable_trig::sincos_turns<false>(j, N);
-            lotab[j] = std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
-        }
-        const std::size_t nhi = ((N - 1) >> twist_logM) + 1;
-        hitab.resize(nhi);
-        for (std::size_t h = 0; h < nhi; ++h) {
-            const auto [sn, cs] = fwd ? portable_trig::sincos_turns<true>(h * twist_M, N)
-                                      : portable_trig::sincos_turns<false>(h * twist_M, N);
-            hitab[h] = std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
-        }
+        hitab.resize(((N - 1) >> twist_logM) + 1);
+        const auto fill = [&](auto forward) {
+            twist_row<T, forward>(1, N, lotab.size(), lotab.data());
+            twist_row<T, forward>(twist_M, N, hitab.size(), hitab.data());
+        };
+        if (fwd) fill(std::true_type{});
+        else fill(std::false_type{});
     }
 
     // Between the two passes the buffer is transposed back: defer_rot (n2 % n1 == 0,

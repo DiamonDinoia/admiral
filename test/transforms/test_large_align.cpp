@@ -399,3 +399,52 @@ TEST_CASE("2^25 impulse against the analytic spectrum, aligned out-of-place",
     CAPTURE(worst_k, worst, tol, streamed);
     CHECK(worst <= tol);
 }
+
+namespace {
+
+// Rows of twist_row against the 106-bit fold. Where the long double fold runs off the pow2
+// circle, every entry lies within 0.26 eps(T) of it (a correctly rounded entry: 0.25; a double
+// product of the same anchors and seeds: 0.66 to 1.0 for double). Elsewhere twist_row is the
+// per-entry sincos_turns read, bit for bit. Returns the count of rows that took the product.
+template<typename T, bool Forward>
+std::size_t check_twist_rows(std::size_t N) {
+    using namespace admiral::detail;
+    const std::size_t M = bit_ceil(static_cast<std::size_t>(std::sqrt(double(N))) + 1);
+    const bool product =
+        kWideLongDouble && ld_full_precision() && !portable_trig::pow2_circle_ok(N);
+    for (const auto& [step, n] : {std::pair{std::size_t{1}, M}, std::pair{M, (N - 1) / M + 1}}) {
+        std::vector<std::complex<T>> row(n);
+        twist_row<T, Forward>(step, N, n, row.data());
+        double worst = 0.0;
+        std::size_t moved = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            std::size_t num = i * step % N;
+            if (Forward && num != 0) num = N - num;
+            const auto w = sincos_turns_fold<ct_dd>(false, num, N);
+            worst = std::max({worst, std::abs((w.c.hi - double(row[i].real())) + w.c.lo),
+                              std::abs((w.s.hi - double(row[i].imag())) + w.s.lo)});
+            const auto [sn, cs] = portable_trig::sincos_turns<Forward>(i * step, N);
+            moved += row[i] != std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
+        }
+        CAPTURE(N, step, n, Forward, sizeof(T), product, worst, moved);
+        if (product) CHECK(worst <= 0.26 * double(std::numeric_limits<T>::epsilon()));
+        else CHECK(moved == 0);
+    }
+    return product ? 2 : 0;
+}
+
+}  // namespace
+
+TEST_CASE("large-route twist rows: within 0.26 eps off the circle, the circle reads on it",
+          "[large][fourstep][twiddles]") {
+    const std::size_t sizes[] = {32768, 44100, 65536, 100000, 131072, 1048576, 9699690};
+    std::size_t product = 0;
+    for (const std::size_t N : sizes) {
+        product += check_twist_rows<float, true>(N) + check_twist_rows<float, false>(N);
+        product += check_twist_rows<double, true>(N) + check_twist_rows<double, false>(N);
+    }
+    const bool wide = admiral::detail::kWideLongDouble && admiral::detail::ld_full_precision();
+    std::cout << "[twist rows] " << product << " rows took the long double product, checked "
+              << "against the 106-bit fold; the rest equal the per-entry read bit for bit\n";
+    if (wide) REQUIRE(product > 0);
+}

@@ -379,6 +379,12 @@ inline bool ld_full_precision() noexcept {
     return full;
 }
 
+// long double is a wide IEEE type (x86 80-bit, arm64 binary128): more bits and more range than
+// double. The IBM composite long double reports is_iec559 with double's range.
+inline constexpr bool kWideLongDouble = std::numeric_limits<long double>::is_iec559 &&
+                                        std::numeric_limits<long double>::digits > 53 &&
+                                        std::numeric_limits<long double>::max_exponent > 1024;
+
 template<typename F>
 [[nodiscard]] constexpr ct_sincos_v<F> sincos_turns_eval(bool conjugate, std::size_t num,
                                                          std::size_t den) {
@@ -393,10 +399,7 @@ template<typename F>
     if constexpr (std::numeric_limits<F>::digits == 2 * std::numeric_limits<double>::digits) {
         const ct_sincos_v<ct_dd> w = sincos_turns_fold<ct_dd>(conjugate, num, den);
         return {dd_round<F>(w.s), dd_round<F>(w.c)};
-    } else if constexpr (std::numeric_limits<F>::digits < 64 &&
-                         std::numeric_limits<long double>::is_iec559 &&
-                         std::numeric_limits<long double>::digits > 53 &&
-                         std::numeric_limits<long double>::max_exponent > 1024) {
+    } else if constexpr (std::numeric_limits<F>::digits < 64 && kWideLongDouble) {
         // The max_exponent gate keeps the IBM composite long double (ppc64le) out: it reports
         // is_iec559 with double's range and folds no better than the dd route below. The probe
         // keeps a degraded run-time long double on that same fallback, so the fold holds its

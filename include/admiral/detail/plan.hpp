@@ -150,6 +150,11 @@ public:
         return w.ch.route != m.route || w.nthreads != pool_size(m.pool.get());
     }
 
+    // Puts the idle workers of the pool to sleep (thread_pool::rest).
+    void rest() const {
+        if (m.pool) m.pool->rest();
+    }
+
 private:
     struct routed_plan {
         measured_choice ch;

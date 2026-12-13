@@ -743,6 +743,12 @@ public:
                    return a.plan && a.plan->wants_warm();
                });
     }
+    // Puts the idle workers of each pool of the plan to sleep (thread_pool::rest).
+    void rest() const {
+        if (m.pool) m.pool->rest();
+        for (const nd_axis_state<T>& a : m.axes)
+            if (a.plan) a.plan->rest();
+    }
     // Inline, so that a caller reaches the fast1d codelet with no call between. The fct
     // pointer passes to the kernel thunk unchanged. The plan-time debug level is the only
     // debug source: a plan built with debug > 0 never takes the fast path.

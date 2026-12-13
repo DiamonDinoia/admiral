@@ -100,7 +100,8 @@ private:
 // forms can take different routes, so the first run and the later runs can differ in the last
 // bits. `staged` false (a set width, or a measured effort) builds the warm form only. The
 // cold form lives as long as the plan: a caller can still run on it, and a cold form with a
-// pool keeps its idle workers. A warm build that throws leaves the next run to try it again.
+// pool keeps its idle workers. These sleep before the warm build starts its own pool
+// (thread_pool::rest). A warm build that throws leaves the next run to try it again.
 template<typename T>
 class staged_slot {
 public:
@@ -120,7 +121,12 @@ public:
             last.store(c, std::memory_order_release);
             return *c;
         }
-        const T* form = c->wants_warm() ? &warm.get([&] { return make(pool_price::warm); }) : c;
+        const T* form = c;
+        if (c->wants_warm())
+            form = &warm.get([&] {
+                c->rest();
+                return make(pool_price::warm);
+            });
         last.store(form, std::memory_order_release);
         return *form;
     }

@@ -572,6 +572,19 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept { return nthreads_; }
 
+    // The idle workers sleep now, not at the end of their spin. Returns once each worker waits on
+    // cv_: a worker counts itself under mtx_, and only its wait releases mtx_ after the count. A
+    // dispatch in flight ends first, and its workers then sleep within kSpinTime. The kernel
+    // starts a new thread on an idle cpu: a staged plan rests its cold pool before it starts the
+    // warm pool, else two warm workers can share one cpu, and the kernel kept them there for
+    // 5 ms (pp14, Xeon 8362: 1.7x the time per forward).
+    void rest() noexcept {
+        rest_.store(true, std::memory_order_relaxed);
+        while (asleep_.load(std::memory_order_acquire) != workers_.size())
+            std::this_thread::yield();
+        std::lock_guard lk(mtx_);
+    }
+
 #if ADM_CXX20
     template<ChunkBody F>
 #else
@@ -598,6 +611,7 @@ public:
         // before run_chunk dies, so job_ is never read past its referent's lifetime.
         job_ = std::cref(run_chunk);
         pending_.store(nt, std::memory_order_relaxed);
+        rest_.store(false, std::memory_order_relaxed);
         epoch_.fetch_add(1, std::memory_order_release);
         { std::lock_guard lk(mtx_); }
         cv_.notify_all();
@@ -633,15 +647,18 @@ private:
                 // Each 64 pauses: the clock, and a yield, so a thread with work on this cpu runs.
                 if (++spins % 64 != 0) {
                     cpu_relax();
-                } else if (std::chrono::steady_clock::now() < spin_end) {
+                } else if (!rest_.load(std::memory_order_relaxed) &&
+                           std::chrono::steady_clock::now() < spin_end) {
                     if (!crowded) std::this_thread::yield();
                 } else {
                     awake_.fetch_sub(1, std::memory_order_relaxed);
                     std::unique_lock lk(mtx_);
+                    asleep_.fetch_add(1, std::memory_order_release);
                     cv_.wait(lk, [&] {
                         return epoch_.load(std::memory_order_acquire) != seen
                             || stopping_.load(std::memory_order_acquire);
                     });
+                    asleep_.fetch_sub(1, std::memory_order_relaxed);
                     awake_.fetch_add(1, std::memory_order_relaxed);
                     break;
                 }
@@ -661,6 +678,8 @@ private:
     alignas(kCacheLine) std::function<void(std::size_t)> job_;
     std::atomic<std::uint64_t> epoch_{0};
     std::atomic<bool> stopping_{false};
+    std::atomic<bool> rest_{false};  // set by rest(), cleared by each dispatch
+    std::atomic<std::size_t> asleep_{0};  // the workers of this pool in the wait on cv_
 
     alignas(kCacheLine) std::atomic<std::uint64_t> pending_{0};
 
@@ -689,6 +708,7 @@ class thread_pool {
 public:
     explicit thread_pool(std::size_t, bool = false) {}
     [[nodiscard]] std::size_t size() const noexcept { return 1; }
+    void rest() noexcept {}
 #if ADM_CXX20
     template<ChunkBody F>
 #else

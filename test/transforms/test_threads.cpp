@@ -788,6 +788,43 @@ TEST_CASE("an idle spinning worker gives its cpu to a pool with work", "[threads
     REQUIRE(t[t.size() / 2] < 300.0);
 }
 
+TEST_CASE("rest puts the idle workers to sleep at once, and a dispatch ends the rest",
+          "[threads][spin]") {
+    // After its chunk a worker spins for kSpinTime, at least 0.8 ms. rest() returns once each
+    // worker sleeps, long before that. The next dispatch clears the rest: its workers spin again.
+    using clk = std::chrono::steady_clock;
+    using admiral::detail::awake_pool_workers;
+    constexpr std::chrono::microseconds awake{800}, lag{200};
+    if (admiral::detail::resolve_nthreads(0) < 4) SKIP("under 4 cpus a pool of 4 is crowded");
+    admiral::detail::thread_pool pool(4);
+    REQUIRE(awake_pool_workers().load() <= 3);  // no other pool crowds this one
+    const auto empty = [](std::size_t, std::size_t, std::size_t) {};
+    // A worker that the kernel preempts while it spins sees the rest late: the best try decides.
+    double best_us = 1e9;
+    for (int k = 0; k < 5; ++k) {
+        pool.parallel_for(4, empty);
+        const auto t0 = clk::now();
+        pool.rest();
+        const double rest_us = std::chrono::duration<double, std::micro>(clk::now() - t0).count();
+        best_us = std::min(best_us, rest_us);
+        REQUIRE(awake_pool_workers().load() == 0);  // rest() returns only once each worker sleeps
+    }
+    INFO("best rest " << best_us << " us");
+    REQUIRE(best_us < 400.0);  // well before the end of the spin: the workers obey the rest
+    pool.parallel_for(4, empty);
+    const auto t1 = clk::now();
+    while (clk::now() - t1 < lag) {
+    }
+    const std::size_t spinning = awake_pool_workers().load();
+    const bool in_spin = clk::now() - t1 + lag < awake;
+    if (in_spin) REQUIRE(spinning == 3);  // the dispatch cleared the rest
+    std::printf("rest: 3 workers asleep %.0f us after rest(), best of 5; after the next dispatch "
+                "%zu of 3 spin at %.0f us%s\n",
+                best_us, spinning,
+                std::chrono::duration<double, std::micro>(clk::now() - t1).count(),
+                in_spin ? "" : " (preempted: no verdict)");
+}
+
 TEST_CASE("cold large-route verdict: the priced law against the line work, per length",
           "[threads][large][cold]") {
     // Over the 5-smooth lengths of [2^15, 2^20], a cold plan takes the large route if and only if
@@ -967,6 +1004,89 @@ TEST_CASE("a plan follows the state of its pool: cold first run, warm later runs
         p.forward(in.data(), out.data());
         REQUIRE(spawned_since(before) == warm_nt - 1);
     }
+}
+
+TEST_CASE("a staged plan rests its cold pool before it starts the warm pool",
+          "[threads][large][staged]") {
+    // The kernel starts each new thread on an idle cpu. Cold workers that still spin make two
+    // warm workers share a cpu (pp14). A watcher reads /proc during run 2, which builds the warm
+    // form and its pool: when the first warm worker shows, each cold worker sleeps (state S).
+    // Without the rest the cold workers spin (state R), if run 2 starts the warm pool within
+    // kSpinTime of run 1. The plan runs in the library, whose count of awake workers this
+    // image does not see. A shape counts if its cold form has a pool and its warm form another
+    // width or route: the pool of the large route (rank 1) or the batch pool (rank 2).
+    using clk = std::chrono::steady_clock;
+    std::thread([] {}).join();  // see the large-width test above
+    const auto since = [](const std::vector<int>& before) {
+        const auto now = live_tids();
+        std::vector<int> fresh;
+        std::set_difference(now.begin(), now.end(), before.begin(), before.end(),
+                            std::back_inserter(fresh));
+        return fresh;
+    };
+    const auto running = [](const std::vector<int>& tids) {
+        std::size_t r = 0;
+        for (const int tid : tids) {
+            std::ifstream f("/proc/self/task/" + std::to_string(tid) + "/stat");
+            std::string stat;
+            std::getline(f, stat);
+            const auto close = stat.rfind(") ");
+            r += close != std::string::npos && stat[close + 2] == 'R';
+        }
+        return r;
+    };
+    std::vector<std::vector<std::size_t>> shapes;
+    for (std::size_t n = std::size_t{1} << 15; n <= std::size_t{1} << 21; n <<= 1)
+        shapes.push_back({n});
+    for (std::size_t n = 128; n <= 1024; n <<= 1) shapes.push_back({n, n});
+    std::size_t tested[3] = {}, in_spin = 0;
+    for (const auto& shape : shapes) {
+        const std::size_t n = shape.size() == 1 ? shape[0] : shape[0] * shape[1];
+        const auto in = make_input<double>(n, 0x5EEDu);
+        std::vector<std::complex<double>> out(n);
+        const auto before = live_tids();
+        const admiral::plan<double> p(
+            admiral::span<const std::size_t>(shape.data(), shape.size()), admiral::options{});
+        p.forward(in.data(), out.data());
+        const auto t1 = clk::now();
+        const auto cold = since(before);
+        if (cold.empty()) continue;
+        std::atomic<bool> started{false}, done{false};
+        std::size_t spinning = 0;  // the cold workers in state R when the first warm one shows
+        double seen_us = -1.0;
+        std::thread watch([&] {
+            const auto base = live_tids();
+            started.store(true, std::memory_order_release);
+            while (!done.load(std::memory_order_acquire))
+                if (!since(base).empty()) {
+                    spinning = running(cold);
+                    seen_us = std::chrono::duration<double, std::micro>(clk::now() - t1).count();
+                    return;
+                }
+        });
+        while (!started.load(std::memory_order_acquire)) {
+        }
+        const auto after_cold = live_tids();
+        p.forward(in.data(), out.data());
+        done.store(true, std::memory_order_release);
+        watch.join();
+        const auto warm = since(after_cold);
+        if (warm.empty()) continue;
+        INFO("rank " << shape.size() << ", " << n << " elements: first warm worker seen "
+                     << seen_us << " us after run 1");
+        REQUIRE(seen_us >= 0.0);
+        REQUIRE(spinning == 0);
+        const bool spin = seen_us < 800.0;
+        std::printf("staged-rest: rank %zu, %zu elements, %zu cold and %zu warm workers; at the "
+                    "first warm worker (%.0f us after run 1) %zu cold workers spin%s\n",
+                    shape.size(), n, cold.size(), warm.size(), seen_us, spinning,
+                    spin ? "" : " (after the cold spin: no test of the rest)");
+        ++tested[shape.size()];
+        in_spin += spin;
+    }
+    if (tested[1] + tested[2] == 0) SKIP("no shape here has a cold pool and another warm form");
+    std::printf("staged-rest: %zu rank-1 and %zu rank-2 shapes staged; %zu start the warm pool "
+                "within the cold spin\n", tested[1], tested[2], in_spin);
 }
 #endif  // __linux__
 

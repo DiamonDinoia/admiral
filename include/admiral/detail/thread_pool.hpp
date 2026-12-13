@@ -281,13 +281,90 @@ struct cpu_domain {
 #endif
 }
 
+// The NUMA distance from node `from` to each online node, indexed by node id (sysfs); empty when
+// unknown.
+[[nodiscard]] inline std::vector<int> node_distances([[maybe_unused]] long long from) {
+    std::vector<int> d;
 #if defined(__linux__)
-// The cpus of the L3 of each worker (pool tids 0 to nthreads-2) of a pool confined to `dom`: each
-// L3 of dom takes a contiguous range of chunks, in proportion to its cores, and the L3 of `me` the
-// last range, as the caller runs chunk nthreads-1. The kernel starts the workers round-robin over
-// the L3s, so chunk k and chunk k+1 share no L3, and a spinning worker does not move: 1.28x the
-// time of this map on rome 2^20 (pp30), 1.50x on genoa 2048^2. Empty when dom holds one L3, or
-// when an L3 or `me` is unknown.
+    std::vector<long long> ids;
+    std::ifstream online("/sys/devices/system/node/online");
+    (void)cpulist_visit(online, [&](long long k) { ids.push_back(k); });
+    std::ifstream f("/sys/devices/system/node/node" + std::to_string(from) + "/distance");
+    for (const long long id : ids) {
+        int x = 0;
+        if (id < 0 || !(f >> x)) return {};
+        const auto i = static_cast<std::size_t>(id);
+        if (i >= d.size()) d.resize(i + 1, -1);
+        d[i] = x;
+    }
+#endif
+    return d;
+}
+
+// The nearest NUMA nodes to cpu `me` that hold n cores, by `dist` (from the node of me), then by
+// id: cores counts their physical cores, cpus holds `me` and the first row cpu of each other core.
+// cores is 0 when a node or its distance is unknown, or when the rows hold fewer than n cores.
+// A pool wider than one node, left to the kernel, takes cpus over the whole host while the data of
+// the caller sits in its node: f64 4096^2 with 32 workers on rome (8 nodes) takes 1.31x the time
+// of the two nearest nodes, f64 2048^2 with 64 on icelake (2 nodes) 1.11x (pp32).
+[[nodiscard]] inline cpu_domain nearest_nodes([[maybe_unused]] span<const pool_topo_row> rows,
+                                              [[maybe_unused]] long long me,
+                                              [[maybe_unused]] std::size_t n,
+                                              [[maybe_unused]] const std::vector<int>& dist) {
+    cpu_domain d;
+#if defined(__linux__)
+    CPU_ZERO(&d.cpus);
+    const pool_topo_row* mine = nullptr;
+    std::vector<long long> nodes;
+    for (const pool_topo_row& r : rows) {
+        if (r.node < 0 || static_cast<std::size_t>(r.node) >= dist.size() ||
+            dist[static_cast<std::size_t>(r.node)] < 0)
+            return cpu_domain{};
+        if (static_cast<long long>(r.cpu) == me) mine = &r;
+        if (std::find(nodes.begin(), nodes.end(), r.node) == nodes.end()) nodes.push_back(r.node);
+    }
+    if (mine == nullptr) return d;
+    std::sort(nodes.begin(), nodes.end(), [&](long long a, long long b) {
+        const auto key = [&](long long k) {
+            return std::make_pair(k != mine->node, dist[static_cast<std::size_t>(k)]);
+        };
+        return key(a) != key(b) ? key(a) < key(b) : a < b;
+    });
+    std::vector<std::pair<long long, long long>> taken;  // (socket, core)
+    for (const long long k : nodes) {
+        if (taken.size() >= n) break;
+        for (const pool_topo_row& r : rows) {
+            if (r.node != k) continue;
+            const auto core = std::make_pair(r.socket, r.core);
+            if (r.core < 0 || std::find(taken.begin(), taken.end(), core) != taken.end()) continue;
+            taken.push_back(core);
+            const std::size_t cpu = r.socket == mine->socket && r.core == mine->core
+                                        ? static_cast<std::size_t>(me) : r.cpu;
+            if (cpu < CPU_SETSIZE) CPU_SET(cpu, &d.cpus);
+        }
+    }
+    if (taken.size() >= n) d.cores = taken.size();
+#endif
+    return d;
+}
+
+[[nodiscard]] inline cpu_domain caller_nodes([[maybe_unused]] std::size_t n) {
+#if defined(__linux__)
+    const long long me = sched_getcpu();
+    for (const pool_topo_row& r : topology_rows())
+        if (static_cast<long long>(r.cpu) == me && r.node >= 0)
+            return nearest_nodes(topology_rows(), me, n, node_distances(r.node));
+#endif
+    return {};
+}
+
+#if defined(__linux__)
+// The cpus of the L3 of each worker (pool tids 0 to nthreads-2) of a pool confined to `dom` (a
+// node, or the nearest nodes): each L3 of dom takes a contiguous range of chunks, in proportion to
+// its cores, and the L3 of `me` the last range, as the caller runs chunk nthreads-1. The kernel
+// starts the workers round-robin over the L3s, so chunk k and chunk k+1 share no L3, and a
+// spinning worker does not move: 1.28x the time of this map on rome 2^20 (pp30), 1.50x on genoa
+// 2048^2. Empty when dom holds one L3, or when an L3 or `me` is unknown.
 [[nodiscard]] inline std::vector<cpu_set_t> pool_worker_l3s(span<const pool_topo_row> rows,
                                                          const cpu_domain& dom, long long me,
                                                          std::size_t nthreads) {
@@ -585,14 +662,16 @@ public:
     // `pin` (options::pin_threads) pins each spawned worker to one physical core. Else a pool
     // that fits in the cores of the L3 of the caller keeps its workers in that L3, where the data
     // of the caller is, and else one that fits in the NUMA node of the caller keeps them in that
-    // node, where its memory is. The calling thread (chunk nt-1) keeps its cpu and its mask. In a
-    // node of several L3s, each worker then takes the L3 of its chunks (pool_worker_l3s).
+    // node, where its memory is, and else, in a host of several nodes, the nearest nodes that
+    // hold it (nearest_nodes). The calling thread (chunk nt-1) keeps its cpu and its mask. In a
+    // domain of several L3s, each worker then takes the L3 of its chunks (pool_worker_l3s).
     explicit thread_pool(std::size_t nthreads, bool pin = false)
         : nthreads_(std::max(nthreads, std::size_t{1})), awake_(awake_pool_workers()) {
         cpu_domain dom{};
         if (!pin && nthreads_ >= 2) {
             dom = caller_domain(&pool_topo_row::l3);
             if (nthreads_ > dom.cores) dom = caller_domain(&pool_topo_row::node);
+            if (dom.cores != 0 && nthreads_ > dom.cores) dom = caller_nodes(nthreads_);
         }
         if (nthreads_ > dom.cores) dom.cores = 0;
         cpus_ = dom.cores != 0 ? dom.cores : resolve_nthreads(0);

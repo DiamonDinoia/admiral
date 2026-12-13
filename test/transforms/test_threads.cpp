@@ -1179,6 +1179,36 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
         // SMT: the domain holds one cpu per core, the caller its own sibling (17).
         CHECK(l3s_are(pool_worker_l3s(rows, domain_of(rows, 17, node), 17, 6),
                       {{4, 5}, {4, 5}, {0, 17, 2, 3}, {0, 17, 2, 3}, {0, 17, 2, 3}}));
+        // Nearest nodes: 2 sockets of 2 nodes of 2 L3s of 2 cores (cpus 0-15, L3 = cpu / 2,
+        // node = cpu / 4, socket = cpu / 8, core ids repeat in each socket); from node 1 the
+        // distance is 10 to itself, 12 to node 0, 32 to nodes 2 and 3.
+        R host;
+        for (std::size_t k = 0; k < 16; ++k)
+            host.push_back({k, static_cast<long long>(k / 8), static_cast<long long>(k % 8),
+                            static_cast<long long>(k / 2), static_cast<long long>(k / 4)});
+        using admiral::detail::nearest_nodes;
+        const std::vector<int> from1{12, 10, 32, 32};
+        CHECK(dom_is(nearest_nodes(host, 5, 5, from1), 8, {0, 1, 2, 3, 4, 5, 6, 7}));
+        CHECK(dom_is(nearest_nodes(host, 5, 9, from1), 12, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}));
+        CHECK(dom_is(nearest_nodes(host, 5, 16, from1), 16,
+                     {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}));  // (socket, core)
+        CHECK(nearest_nodes(host, 5, 17, from1).cores == 0);              // wider than the host
+        CHECK(nearest_nodes(host, 5, 5, std::vector<int>{12, 10, 32}).cores == 0);  // no distance
+        CHECK(nearest_nodes(host, 21, 5, from1).cores == 0);  // the caller outside the rows
+        R lost = host;
+        lost[3].node = -1;
+        CHECK(nearest_nodes(lost, 5, 5, from1).cores == 0);  // unknown node
+        // The node of the caller comes first, also at a tie of distance.
+        CHECK(dom_is(nearest_nodes(host, 5, 3, std::vector<int>{10, 10, 32, 32}), 4, {4, 5, 6, 7}));
+        // SMT: one cpu per core, the caller its own sibling (17).
+        CHECK(dom_is(nearest_nodes(rows, 17, 7, std::vector<int>{10, 12}), 8,
+                     {0, 17, 2, 3, 4, 5, 6, 7}));
+        // The distance orders the nodes, not the id: from node 2, node 3 comes before node 0.
+        CHECK(dom_is(nearest_nodes(host, 9, 5, std::vector<int>{32, 32, 10, 12}), 8,
+                     {8, 9, 10, 11, 12, 13, 14, 15}));
+        // The L3 map over two nodes: the L3 of the caller (cpus 4-5) takes the last range.
+        CHECK(l3s_are(pool_worker_l3s(host, nearest_nodes(host, 5, 8, from1), 5, 8),
+                      {{0, 1}, {0, 1}, {2, 3}, {2, 3}, {6, 7}, {6, 7}, {4, 5}}));
     }
     using admiral::detail::pool_pin_cpus;
     using admiral::detail::thread_pool;
@@ -1235,14 +1265,8 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
             WARN("one L3 holds the allowed cpus here: the confined-mask check did not run");
         }
     }
-    {
-        // A pool wider than the L3 of the caller gets the mask of its NUMA node when that node
-        // holds the pool and not every allowed cpu, else the ambient mask.
-        const admiral::detail::cpu_domain l3 = admiral::detail::caller_domain(&pool_topo_row::l3);
-        const admiral::detail::cpu_domain node =
-            admiral::detail::caller_domain(&pool_topo_row::node);
-        const std::size_t nt = std::max<std::size_t>(l3.cores + 1, 2);
-        const bool confined = node.cores >= nt;
+    // The masks of the spawned workers of a pool of nt.
+    const auto worker_masks = [](std::size_t nt) {
         std::vector<cpu_set_t> got(nt - 1);
         std::vector<int> rcw(nt - 1, -1);
         thread_pool pool(nt, false);
@@ -1250,40 +1274,59 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
             if (tid + 1 < nt) rcw[tid] = sched_getaffinity(0, sizeof got[tid], &got[tid]);
         });
         for (const int r : rcw) REQUIRE(r == 0);
-        // The cpus of the node domain by L3: in a node of several L3s each worker takes one, as a
-        // contiguous range of tids, at most one worker per core.
+        return got;
+    };
+    // The worker masks of a pool confined to `cpus`: each the cpus of one L3 of them, the L3s in
+    // contiguous ranges of workers, at most one worker per core. Returns the L3s of `cpus`; with
+    // fewer than 2 it checks nothing.
+    const auto l3_ranges = [](const cpu_set_t& cpus, const std::vector<cpu_set_t>& got) {
         std::vector<std::pair<long long, cpu_set_t>> l3s;
         for (const pool_topo_row& r : admiral::detail::topology_rows()) {
-            if (!confined || !CPU_ISSET(r.cpu, &node.cpus)) continue;
-            auto it = std::find_if(l3s.begin(), l3s.end(), [&](const auto& e) { return e.first == r.l3; });
+            if (!CPU_ISSET(r.cpu, &cpus)) continue;
+            auto it = std::find_if(l3s.begin(), l3s.end(),
+                                   [&](const auto& e) { return e.first == r.l3; });
             if (it == l3s.end()) {
                 l3s.push_back({r.l3, {}});
                 it = l3s.end() - 1;
             }
             CPU_SET(r.cpu, &it->second);
         }
-        if (l3s.size() >= 2) {
-            std::vector<long long> seq;
-            std::vector<std::size_t> per(l3s.size(), 0);
-            for (std::size_t t = 0; t + 1 < nt; ++t) {
-                const auto it = std::find_if(l3s.begin(), l3s.end(), [&](const auto& e) {
-                    return CPU_EQUAL_S(sizeof e.second, &e.second, &got[t]);
-                });
-                REQUIRE(it != l3s.end());  // the mask of worker t is the node cpus of one L3
-                ++per[static_cast<std::size_t>(it - l3s.begin())];
-                if (seq.empty() || seq.back() != it->first) {
-                    REQUIRE(std::find(seq.begin(), seq.end(), it->first) == seq.end());
-                    seq.push_back(it->first);
-                }
+        if (l3s.size() < 2) return l3s.size();
+        std::vector<long long> seq;
+        std::vector<std::size_t> per(l3s.size(), 0);
+        for (const cpu_set_t& g : got) {
+            const auto it = std::find_if(l3s.begin(), l3s.end(), [&](const auto& e) {
+                return CPU_EQUAL_S(sizeof e.second, &e.second, &g);
+            });
+            REQUIRE(it != l3s.end());  // the mask of the worker is the domain cpus of one L3
+            ++per[static_cast<std::size_t>(it - l3s.begin())];
+            if (seq.empty() || seq.back() != it->first) {
+                REQUIRE(std::find(seq.begin(), seq.end(), it->first) == seq.end());
+                seq.push_back(it->first);
             }
-            for (std::size_t g = 0; g < l3s.size(); ++g)
-                REQUIRE(per[g] <= static_cast<std::size_t>(CPU_COUNT(&l3s[g].second)));
-            WARN("node-L3 check ran: a pool of " << nt << " in a node of " << l3s.size()
-                                                 << " L3s, " << seq.size()
-                                                 << " L3s in contiguous ranges of workers");
-        } else {
-            for (std::size_t t = 0; t + 1 < nt; ++t)
-                REQUIRE(CPU_EQUAL_S(sizeof got[t], &got[t], confined ? &node.cpus : &ambient));
+        }
+        for (std::size_t g = 0; g < l3s.size(); ++g)
+            REQUIRE(per[g] <= static_cast<std::size_t>(CPU_COUNT(&l3s[g].second)));
+        return l3s.size();
+    };
+    {
+        // A pool wider than the L3 of the caller gets the mask of its NUMA node when that node
+        // holds the pool and not every allowed cpu, else the nearest nodes (the block below) or
+        // the ambient mask. In a node of several L3s each worker takes one, in contiguous ranges.
+        const admiral::detail::cpu_domain l3 = admiral::detail::caller_domain(&pool_topo_row::l3);
+        const admiral::detail::cpu_domain node =
+            admiral::detail::caller_domain(&pool_topo_row::node);
+        const std::size_t nt = std::max<std::size_t>(l3.cores + 1, 2);
+        const bool confined = node.cores >= nt;
+        const bool wider = !confined && node.cores != 0 &&
+                           admiral::detail::caller_nodes(nt).cores != 0;
+        const std::vector<cpu_set_t> got = worker_masks(nt);
+        const std::size_t nl3 = confined ? l3_ranges(node.cpus, got) : 0;
+        if (nl3 >= 2) {
+            WARN("node-L3 check ran: a pool of " << nt << " in a node of " << nl3 << " L3s");
+        } else if (!wider) {
+            for (const cpu_set_t& g : got)
+                REQUIRE(CPU_EQUAL_S(sizeof g, &g, confined ? &node.cpus : &ambient));
         }
         if (confined) {
             REQUIRE(CPU_COUNT(&node.cpus) < CPU_COUNT(&ambient));
@@ -1294,6 +1337,50 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
                                                                          << " cores here: the "
                                                                             "node-mask check did "
                                                                             "not run");
+        }
+    }
+    {
+        // A pool wider than the node of the caller takes the nearest nodes that hold it, and in
+        // them each worker the L3 of its chunks.
+        const auto node = admiral::detail::caller_domain(&pool_topo_row::node);
+        const std::size_t nt = node.cores + 1;
+        const auto near = admiral::detail::caller_nodes(nt);
+        if (node.cores == 0 || near.cores == 0) {
+            WARN("one node holds the allowed cpus, or no nodes hold " << nt
+                                                                      << " cores here: the "
+                                                                         "nearest-nodes check did "
+                                                                         "not run");
+        } else {
+            const std::vector<cpu_set_t> got = worker_masks(nt);
+            for (const cpu_set_t& g : got) {
+                cpu_set_t out;
+                CPU_AND(&out, &g, &near.cpus);
+                REQUIRE(CPU_EQUAL(&out, &g));  // the worker stays in the nearest nodes
+            }
+            const std::size_t nl3 = l3_ranges(near.cpus, got);
+            if (nl3 < 2)
+                for (const cpu_set_t& g : got) REQUIRE(CPU_EQUAL(&g, &near.cpus));
+            // Each node of the domain is as near to the caller as each node outside it, by the
+            // sysfs distance row of the node of the caller (node ids 0 to k-1 here).
+            const auto& rows = admiral::detail::topology_rows();
+            const auto me = std::find_if(rows.begin(), rows.end(), [](const pool_topo_row& r) {
+                return static_cast<int>(r.cpu) == sched_getcpu();
+            });
+            REQUIRE(me != rows.end());
+            std::ifstream f("/sys/devices/system/node/node" + std::to_string(me->node) +
+                            "/distance");
+            std::vector<int> dist;
+            for (int x = 0; f >> x;) dist.push_back(x);
+            int in = 0, out = std::numeric_limits<int>::max();
+            for (const pool_topo_row& r : rows) {
+                const int d = dist.at(static_cast<std::size_t>(r.node));
+                if (CPU_ISSET(r.cpu, &near.cpus)) in = std::max(in, d);
+                else out = std::min(out, d);
+            }
+            REQUIRE(in <= out);
+            WARN("nearest-nodes check ran: a pool of " << nt << " over " << near.cores
+                                                       << " cores, " << nl3 << " L3s, distance "
+                                                       << in << " in, " << out << " out");
         }
     }
     REQUIRE((rc[0] | rc[1]) == 0);  // every sched_getaffinity above succeeded

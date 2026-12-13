@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
@@ -156,6 +157,100 @@ TEST_CASE("the factored pass-0 row matches the flat one at every column",
     CHECK(first_pass_factored_dev<float, 16>(4096) < factored_tol<float>);
     CHECK(first_pass_factored_dev<float, 7>(7817) < factored_tol<float>);
     CHECK(first_pass_factored_dev<float, 5>(11017) < factored_tol<float>);
+}
+
+namespace {
+
+template<typename T>
+bool same_bits(T a, T b) {
+    return std::memcmp(&a, &b, sizeof(T)) == 0;
+}
+
+// Entry i of a row filled with its W-entry blocks bs entries apart sits at row_slot(i, bs) with
+// the bits of entry i of the plain fill. The other slots keep their sentinel.
+template<typename T>
+void check_strided_row(std::size_t step, std::size_t den, std::size_t n, std::size_t bs,
+                       portable_trig::turns_memo* memo) {
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr T sentinel = T(7);
+    std::vector<T> are(n), aim(n), bre(n / W * bs + W, sentinel), bim(bre.size(), sentinel);
+    geom_twiddle_row<T, true>(step, den, n, are.data(), aim.data(), memo);
+    geom_twiddle_row<T, true>(step, den, n, bre.data(), bim.data(), memo, bs);
+    std::size_t filled = 0;
+    for (std::size_t j = 0; j < bre.size(); ++j) filled += !same_bits(bre[j], sentinel);
+    CAPTURE(step, den, n, bs, memo != nullptr);
+    CHECK(filled == n);
+    for (std::size_t i = 0; i < n; ++i) {
+        CAPTURE(i);
+        REQUIRE(same_bits(bre[row_slot<W>(i, bs)], are[i]));
+        REQUIRE(same_bits(bim[row_slot<W>(i, bs)], aim[i]));
+    }
+}
+
+template<typename T>
+void check_strided_rows() {
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    portable_trig::turns_memo memo;
+    for (const std::size_t n : {W - 1, W, 2 * W - 1, 2 * W, 5 * W + 3, 64 * W})
+        for (const std::size_t bs : {W, 2 * W, 3 * W}) {
+            check_strided_row<T>(3, 4096, n, bs, nullptr);    // pow2 circle, where the build has it
+            check_strided_row<T>(11, 6720, n, bs, &memo);     // memo row view
+            check_strided_row<T>(11, 6720, n, bs, nullptr);   // series fold
+        }
+}
+
+// The fused pair of a dif build holds chunk ac of row k of each of its two passes at
+// ((ac * (ip - 1) + k - 1) * 2 + {0, 1}) * W, with the bits of the plain row. Returns the
+// count of pairs checked.
+template<typename T>
+std::size_t check_packed_pairs(std::size_t N) {
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    const auto s = build_dif_twiddle_set<T>(N);
+    portable_trig::turns_memo memo;
+    std::size_t pairs = 0, lp = 1;
+    for (std::size_t p = 0; p < s.radices.size(); lp *= s.radices[p], ++p) {
+        if (s.sched[p] != dif_fuse::f2head) continue;
+        ++pairs;
+        const T* packed = s.packed_pair[p].data();
+        const std::size_t ip1 = s.radices[p], ido1 = N / (lp * ip1);
+        const std::size_t legs[2][3] = {{lp, ip1, ido1},
+                                        {lp * ip1, s.radices[p + 1], ido1 / s.radices[p + 1]}};
+        for (const auto& leg : legs) {
+            const std::size_t step = leg[0], ip = leg[1], ido = leg[2];
+            std::vector<T> re(ido), im(ido);
+            for (std::size_t k = 1; k < ip; ++k) {
+                geom_twiddle_row<T, true>(k * step, N, ido, re.data(), im.data(), &memo);
+                for (std::size_t ac = 0; ac < ido / W; ++ac)
+                    for (std::size_t l = 0; l < W; ++l) {
+                        const T* const chunk = packed + (ac * (ip - 1) + k - 1) * 2 * W;
+                        CAPTURE(N, p, ip, k, ac, l);
+                        REQUIRE(same_bits(chunk[l], re[ac * W + l]));
+                        REQUIRE(same_bits(chunk[W + l], im[ac * W + l]));
+                    }
+            }
+            packed += ido / W * W * (ip - 1) * 2;
+        }
+    }
+    return pairs;
+}
+
+}
+
+TEST_CASE("a strided row fill puts each block where the plain fill has it, same bits",
+          "[iterative_dif][twiddles]") {
+    check_strided_rows<float>();
+    check_strided_rows<double>();
+}
+
+TEST_CASE("the fused pair tables are the plain rows in chunk order, same bits",
+          "[iterative_dif][twiddles][fused]") {
+    std::size_t pairs = 0;
+    for (const std::size_t N : {std::size_t{4096}, std::size_t{32768}, std::size_t{65536},
+                                std::size_t{131072}, std::size_t{262144}, std::size_t{25600}}) {
+        pairs += check_packed_pairs<float>(N);
+        pairs += check_packed_pairs<double>(N);
+    }
+    REQUIRE(pairs > 0);  // the sizes above must carry fused pairs
 }
 
 TEST_CASE("iterative DIF matches the reference DFT: forced staged/first/last radix-32 chains",

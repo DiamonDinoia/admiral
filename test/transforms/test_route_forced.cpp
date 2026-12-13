@@ -17,6 +17,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -828,6 +829,25 @@ TEMPLATE_TEST_CASE("one-shot pricing vetoes a ranked Rader pick that loses build
         CHECK((route_of(p, admiral::effort::fast) == "rader") == keep);
     }
     REQUIRE(ranked > 0);
+}
+
+TEMPLATE_TEST_CASE("the default election takes no four_step_batched", "[route]", float, double) {
+    // four_step_batched exists for f32 at W = 8 only. At 640 and 768, where the fitted ranking
+    // ends and the ladder elected it, it lost to iterative_dif on x86-64-v3 (w5-3435X,
+    // 2026-12-12): build 24 and 28 us against 1.0 us, execute 1026 and 1180 ns against 506 and
+    // 594 ns. effort::measure still races it.
+    using P = admiral::detail::plan_impl<TestType>;
+    using R = typename P::route_kind;
+    std::size_t admitted = 0;
+    for (std::size_t n = 2; n <= 1024; ++n) {
+        if (!P::route_available(R::four_step_batched, n)) continue;
+        ++admitted;
+        CAPTURE(n);
+        for (const auto e : {admiral::effort::estimate, admiral::effort::fast})
+            CHECK(P(n, true, std::size_t(1), nullptr, e, false).route() != R::four_step_batched);
+    }
+    std::printf("four_step_batched: %zu lengths admit it on this build; the election took none%s\n",
+                admitted, admitted == 0 ? " (not exercised: the route needs W = 8 f32)" : "");
 }
 
 TEMPLATE_TEST_CASE("a catalog length takes the codelet", "[route]", float, double) {

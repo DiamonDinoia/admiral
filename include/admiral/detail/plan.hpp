@@ -502,7 +502,6 @@ private:
             }
         }
         if (is_codelet_catalog(size)) return route_kind::codelet;
-        if (four_step_batched_supported<T>(size)) return route_kind::four_step_batched;
         if (large_route_admits(size, nthreads, cold_pool)) return route_kind::four_step_large;
         const bool smooth = detail::has_single_bit(size) || is_codelet_supported(size);
         // The ranking's skip: no dif_radix_set divisor, no strict chain.

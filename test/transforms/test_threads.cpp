@@ -1435,9 +1435,9 @@ TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
                 else out = std::min(out, d);
             }
             REQUIRE(in <= out);
-            // Without near_nodes (a rank-2 pool over kNearNodes2dMaxBytes) the pool takes every
-            // node of the host, and each worker the L3 of its chunks; the workers leave the
-            // nearest nodes when these do not hold the host.
+            // Without near_nodes (a rank-2 pool over kNearNodes2dMaxBytes) the pool takes the
+            // nodes of every allowed cpu, and each worker the L3 of its chunks; the workers leave
+            // the nearest nodes when these do not hold every allowed cpu.
             const auto host = admiral::detail::caller_nodes(admiral::detail::resolve_nthreads(0));
             const std::vector<cpu_set_t> wide = worker_masks(nt, false, false);
             if (host.cores == 0) {  // the rows hold fewer cores than the process mask

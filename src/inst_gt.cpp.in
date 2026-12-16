@@ -1,0 +1,12 @@
+#include "admiral/detail/good_thomas.hpp"
+
+namespace admiral::detail {
+
+template void good_thomas_run<@T@, true>(const std::complex<@T@>*, std::complex<@T@>*,
+                                         std::size_t) noexcept;
+template void good_thomas_run<@T@, false>(const std::complex<@T@>*, std::complex<@T@>*,
+                                          std::size_t) noexcept;
+template void good_thomas_run<@T@, false>(const std::complex<@T@>*, std::complex<@T@>*,
+                                          std::size_t, @T@) noexcept;
+
+}

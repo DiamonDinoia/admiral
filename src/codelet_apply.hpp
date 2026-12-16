@@ -1,14 +1,15 @@
 #pragma once
 
-#include <complex>
-#include <cstddef>
-#include "admiral/detail/cxx_compat.hpp"
-
 #include "admiral/detail/codelet.hpp"
-#include "admiral/detail/math.hpp"
+#include "admiral/detail/cxx_compat.hpp"
 #include "admiral/detail/flat_row.hpp"
 #include "admiral/detail/flat_tiny.hpp"
+#include "admiral/detail/math.hpp"
 #include "admiral/detail/simd_swizzle.hpp"
+#include "codelet_entry.hpp"
+
+#include <complex>
+#include <cstddef>
 
 // granule_apply.hpp brings its own balanced macros/undef pair; it must be included
 // before this file's macros.hpp line, and its drivers instantiate only inside the two
@@ -461,11 +462,11 @@ void codelet_many_static(const std::complex<T>* in, std::complex<T>* out,
                     reinterpret_cast<T*>(out + r * out_stride), in_stride, out_stride, fr, fi);
         }
     }
-    // Lines the native batch cannot fill used to fall to the per-line residual, which is SCALAR at
-    // the lengths whose codelet does not map onto lanes: a 2-D n^2 with n < W ran every one of its
-    // n rows through it. Serve the remainder with the descending sized-batch ladder codelet_apply
-    // already uses for its own N tail. One step per width is exactly the binary expansion of a
-    // remainder below W, so W/2 + W/4 + ... + Wmin covers it down to nlines % Wmin lines.
+    // Serve the lines the native batch cannot fill with the descending sized-batch ladder
+    // codelet_apply already uses for its own N tail, not the per-line residual, which is scalar at
+    // the lengths whose codelet does not map onto lanes. One step per width is exactly the binary
+    // expansion of a remainder below W, so W/2 + W/4 + ... + Wmin covers it down to nlines % Wmin
+    // lines.
     // Inert where no sized batch is narrower than the native one (min_sized_tail_width<T>() == W).
     // Only where the NATIVE width already runs a blocked arm. Where it does not, a narrow rung
     // introduces an arm family the native path lacks: at N=32 f32 the native arm is split-gather
@@ -712,15 +713,6 @@ void col_codelet_apply(const std::complex<T>* in, std::size_t in_inner,
     }
     col_codelet_body<N, T>(in, in_inner, out, out_inner, ncols, scale, Forward);
 }
-
-// The W-row r2c/c2r tile: one forward DFT of N per lane, split planes, out of place. The tile
-// runs the inverse as this forward on swapped planes, so one instance serves both directions.
-template<unsigned N, typename T>
-void tile_codelet_apply(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
-                        xsimd::batch<T>* yre, xsimd::batch<T>* yim) {
-    kernel_batched<N, T, true, xsimd::batch<T>>::apply(xre, xim, 1, yre, yim);
-}
-
 }
 }
 

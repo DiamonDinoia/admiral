@@ -6,5 +6,7 @@
 #include "granule_cube.hpp"
 
 namespace admiral::detail {
-template class nd_runtime_plan<double>;
+
+template class nd_runtime_plan<@T@>;
+
 }

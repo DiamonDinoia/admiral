@@ -962,18 +962,6 @@ struct dif_col_pass_last_staged_invoke_t {
 template<typename T, bool Forward>
 inline constexpr dif_col_pass_last_staged_invoke_t<T, Forward> dif_col_pass_last_staged_invoke{};
 
-template<typename T, bool Forward>
-struct dif_col_pass_fused_invoke_t {
-    template<std::size_t IP>
-    void operator()(std::complex<T>* data, std::size_t axis_stride,
-                    std::size_t l1, std::size_t ido, std::size_t B,
-                    const T* twre, const T* twim, T scale_val) const {
-        dif_col_pass_fused<T, Forward, IP>(data, axis_stride, l1, ido, B, twre, twim, scale_val);
-    }
-};
-template<typename T, bool Forward>
-inline constexpr dif_col_pass_fused_invoke_t<T, Forward> dif_col_pass_fused_invoke{};
-
 // The staged first-pass/fused dispatch twins, on the last-pass pattern: instantiated for every
 // dif radix like the unstaged tables, falling back to the unstaged passes outside
 // dif_staged_radix<IP>. col_dif_execute_ws picks the first-pass table only when the chain

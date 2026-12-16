@@ -27,6 +27,9 @@
 
 #include <admiral/detail/nd_plan.hpp>
 
+// The SoA baselines the candidate cells race, declared only: the bench TU links the library's
+// own explicit instantiations, so the baseline bits are exactly what the engine ships for that N.
+#include "codelet_entry.hpp"
 #include "granule_apply.hpp"
 
 #include <algorithm>
@@ -40,18 +43,6 @@
 #include <limits>
 #include <string>
 #include <vector>
-
-// The SoA baselines the candidate cells race. Forward-declared so the bench TU links the
-// library's own explicit instantiations (one per catalog N) instead of growing its own --
-// the baseline bits are then exactly what the engine ships for that N.
-namespace admiral::detail {
-template<unsigned N, typename T, bool Forward>
-void codelet_apply_many_oop(const std::complex<T>*, std::complex<T>*, std::size_t,
-                            std::size_t, std::size_t, T);
-template<unsigned N, typename T, bool Forward>
-void col_codelet_apply(const std::complex<T>*, std::size_t, std::complex<T>*, std::size_t,
-                       std::size_t, T);
-}  // namespace admiral::detail
 
 namespace {
 

@@ -25,7 +25,7 @@
 #include <admiral/detail/ct_math.hpp>
 #include <admiral/detail/plan.hpp>
 
-// The row-batched c2r entries of the numpy binding (src/inst_real_f.cpp, src/inst_real_d.cpp).
+// The row-batched c2r entries of the numpy binding (src/inst_real.cpp.in).
 extern "C" void admiral_c2r_rows_f32(const std::complex<float>* in, float* out, std::size_t rows,
                                      std::size_t n);
 extern "C" void admiral_c2r_rows_f64(const std::complex<double>* in, double* out,

@@ -488,9 +488,6 @@ template<unsigned N, typename T>
 inline constexpr std::size_t kGranuleCount = granule_pick<N, T>();
 
 template<unsigned N, typename T = double>
-inline constexpr bool kGranuleSplit = kGranuleCount<N, T> >= 2;
-
-template<unsigned N, typename T = double>
 inline constexpr bool kGranuleLine = kGranuleFmaddsub && kGranuleCount<N, T> >= 1;
 
 struct granule_lo_pair {  // [a.lo | b.lo]

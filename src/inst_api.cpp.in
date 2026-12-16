@@ -1,0 +1,35 @@
+#include "cpp_api.hpp"
+
+#ifdef ADM_DISPATCH
+
+namespace admiral::detail {
+
+template const tier_ops<@T@>* tier_entry::operator()(xsimd::default_arch, @T@*) const noexcept;
+
+}
+
+#else
+
+namespace admiral {
+
+template class ADM_API_INST plan<@T@>;
+template class ADM_API_INST axis_plan<@T@>;
+template class ADM_API_INST strides_plan<@T@>;
+template class ADM_API_INST plan_r2c<@T@>;
+template class ADM_API_INST plan_r2r<@T@>;
+template ADM_API_INST void forward<@T@>(span<const std::complex<@T@>>, span<std::complex<@T@>>,
+                                        const options&, std::optional<@T@>);
+template ADM_API_INST void inverse<@T@>(span<const std::complex<@T@>>, span<std::complex<@T@>>,
+                                        const options&, std::optional<@T@>);
+template ADM_API_INST void forward<@T@>(std::complex<@T@>*, span<const std::size_t>,
+                                        const options&, std::optional<@T@>);
+template ADM_API_INST void inverse<@T@>(std::complex<@T@>*, span<const std::size_t>,
+                                        const options&, std::optional<@T@>);
+template ADM_API_INST void forward<@T@>(const @T@*, std::complex<@T@>*, span<const std::size_t>,
+                                        const options&, std::optional<@T@>);
+template ADM_API_INST void inverse<@T@>(std::complex<@T@>*, @T@*, span<const std::size_t>,
+                                        const options&, std::optional<@T@>);
+
+}
+
+#endif

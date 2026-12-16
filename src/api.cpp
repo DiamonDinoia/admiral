@@ -288,71 +288,59 @@ template class ADM_API_INST axis_plan<float>;
 template class ADM_API_INST strides_plan<float>;
 template class ADM_API_INST plan_r2c<float>;
 template class ADM_API_INST plan_r2r<float>;
-
 template ADM_API_INST void forward<float>(span<const std::complex<float>>,
                                           span<std::complex<float>>, const options&,
                                           std::optional<float>);
 template ADM_API_INST void inverse<float>(span<const std::complex<float>>,
                                           span<std::complex<float>>, const options&,
                                           std::optional<float>);
-
 template ADM_API_INST void forward<float>(std::complex<float>*, span<const std::size_t>,
                                           const options&, std::optional<float>);
 template ADM_API_INST void inverse<float>(std::complex<float>*, span<const std::size_t>,
                                           const options&, std::optional<float>);
-
 template ADM_API_INST void forward<float>(const float*, std::complex<float>*,
                                           span<const std::size_t>, const options&,
                                           std::optional<float>);
 template ADM_API_INST void inverse<float>(std::complex<float>*, float*, span<const std::size_t>,
                                           const options&, std::optional<float>);
 
-
 template class ADM_API_INST plan<double>;
 template class ADM_API_INST axis_plan<double>;
 template class ADM_API_INST strides_plan<double>;
 template class ADM_API_INST plan_r2c<double>;
 template class ADM_API_INST plan_r2r<double>;
-
 template ADM_API_INST void forward<double>(span<const std::complex<double>>,
-                                          span<std::complex<double>>, const options&,
-                                          std::optional<double>);
+                                           span<std::complex<double>>, const options&,
+                                           std::optional<double>);
 template ADM_API_INST void inverse<double>(span<const std::complex<double>>,
-                                          span<std::complex<double>>, const options&,
-                                          std::optional<double>);
-
+                                           span<std::complex<double>>, const options&,
+                                           std::optional<double>);
 template ADM_API_INST void forward<double>(std::complex<double>*, span<const std::size_t>,
-                                          const options&, std::optional<double>);
+                                           const options&, std::optional<double>);
 template ADM_API_INST void inverse<double>(std::complex<double>*, span<const std::size_t>,
-                                          const options&, std::optional<double>);
-
+                                           const options&, std::optional<double>);
 template ADM_API_INST void forward<double>(const double*, std::complex<double>*,
-                                          span<const std::size_t>, const options&,
-                                          std::optional<double>);
+                                           span<const std::size_t>, const options&,
+                                           std::optional<double>);
 template ADM_API_INST void inverse<double>(std::complex<double>*, double*, span<const std::size_t>,
-                                          const options&, std::optional<double>);
-
+                                           const options&, std::optional<double>);
 
 template class ADM_API_INST plan<long double>;
 template class ADM_API_INST plan_r2c<long double>;
-
 template ADM_API_INST void forward<long double>(span<const std::complex<long double>>,
                                                 span<std::complex<long double>>, const options&,
                                                 std::optional<long double>);
 template ADM_API_INST void inverse<long double>(span<const std::complex<long double>>,
                                                 span<std::complex<long double>>, const options&,
                                                 std::optional<long double>);
-
 template ADM_API_INST void forward<long double>(std::complex<long double>*, span<const std::size_t>,
                                                 const options&, std::optional<long double>);
 template ADM_API_INST void inverse<long double>(std::complex<long double>*, span<const std::size_t>,
                                                 const options&, std::optional<long double>);
-
 template ADM_API_INST void forward<long double>(const long double*, std::complex<long double>*,
                                                 span<const std::size_t>, const options&,
                                                 std::optional<long double>);
 template ADM_API_INST void inverse<long double>(std::complex<long double>*, long double*,
                                                 span<const std::size_t>, const options&,
                                                 std::optional<long double>);
-
 }

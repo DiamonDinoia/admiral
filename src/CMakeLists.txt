@@ -4,30 +4,43 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/CodeletCatalog.cmake)
 # The ISA-dependent engine. ADM_DISPATCH builds it once at the floor and once more per upper
 # tier. The shared TUs (one snmalloc state, one probe cache, one set of error key functions and
 # the dispatch seam) build only at the floor.
-set(ADM_TIER_SOURCES
-    inst_col_f_fwd.cpp inst_col_f_inv.cpp inst_col_d_fwd.cpp inst_col_d_inv.cpp
-    inst_col_first_f_fwd.cpp inst_col_first_f_inv.cpp inst_col_first_d_fwd.cpp
-    inst_col_first_d_inv.cpp inst_col_mid_f.cpp inst_col_mid_d.cpp
-    inst_dif_f_fwd.cpp inst_dif_f_inv.cpp inst_dif_d_fwd.cpp inst_dif_d_inv.cpp
-    inst_dif_thunks_f.cpp inst_dif_thunks_d.cpp
-    inst_dif_thunks_ip_f.cpp inst_dif_thunks_ip_d.cpp
-    inst_dif_thunks_chip_f.cpp inst_dif_thunks_chip_d.cpp
-    inst_plan_f.cpp inst_plan_d.cpp
-    inst_gt_f.cpp inst_gt_d.cpp
-    inst_nd_f.cpp inst_nd_d.cpp
-    inst_real_f.cpp inst_real_d.cpp
-    inst_api_f.cpp inst_api_d.cpp inst_api_ld.cpp)
-# The first and last pass kernels of the dif chain: one TU for each type, direction and group of
-# dif_tape_groups (dif_driver.hpp). A count below the tuple size fails the link, a count above it
-# fails the compile.
+#
+# The explicit instantiation TUs: inst_<family>.cpp.in becomes inst_<family>_<f|d>.cpp, with @T@
+# float or double and @BITS@ 32 or 64. A family of _adm_by_dir splits by direction, into
+# inst_<family>_<f|d>_<fwd|inv>.cpp with @FWD@ true or false. The dif_group family splits once
+# more, into one TU for each group @IDX@ of dif_tape_groups (dif_driver.hpp): a group count below
+# the tuple size fails the link, a count above it fails the compile.
+set(_adm_types float double)
+set(_adm_bits 32 64)
+set(_adm_fwds true false)
+set(_adm_dirs fwd inv)
+set(_adm_by_dir col col_first dif)
 set(ADM_DIF_GROUPS 8)
 math(EXPR _adm_dif_last_group "${ADM_DIF_GROUPS} - 1")
-foreach(DIF_T float double)
-    foreach(DIF_FWD true false)
-        foreach(DIF_IDX RANGE ${_adm_dif_last_group})
-            set(_adm_dif_src ${CMAKE_CURRENT_BINARY_DIR}/inst_dif_group_${DIF_T}_${DIF_FWD}_${DIF_IDX}.cpp)
-            configure_file(${CMAKE_CURRENT_SOURCE_DIR}/inst_dif_group.cpp.in ${_adm_dif_src} @ONLY)
-            list(APPEND ADM_TIER_SOURCES ${_adm_dif_src})
+set(ADM_TIER_SOURCES "")
+function(adm_inst family name)
+    configure_file(inst_${family}.cpp.in ${name}.cpp @ONLY)
+    set(ADM_TIER_SOURCES ${ADM_TIER_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/${name}.cpp PARENT_SCOPE)
+endfunction()
+foreach(family col col_first col_mid dif dif_thunks dif_thunks_ip dif_thunks_chip plan gt nd real
+               api)
+    foreach(T BITS IN ZIP_LISTS _adm_types _adm_bits)
+        string(SUBSTRING ${T} 0 1 t)
+        if(family IN_LIST _adm_by_dir)
+            foreach(FWD dir IN ZIP_LISTS _adm_fwds _adm_dirs)
+                adm_inst(${family} inst_${family}_${t}_${dir})
+            endforeach()
+        else()
+            adm_inst(${family} inst_${family}_${t})
+        endif()
+    endforeach()
+endforeach()
+list(APPEND ADM_TIER_SOURCES inst_api_ld.cpp)
+foreach(T IN LISTS _adm_types)
+    string(SUBSTRING ${T} 0 1 t)
+    foreach(FWD dir IN ZIP_LISTS _adm_fwds _adm_dirs)
+        foreach(IDX RANGE ${_adm_dif_last_group})
+            adm_inst(dif_group inst_dif_group_${t}_${dir}_${IDX})
         endforeach()
     endforeach()
 endforeach()
@@ -50,21 +63,39 @@ if(ADM_DISPATCH)
         message(FATAL_ERROR "ADM_DISPATCH needs nm and objcopy, llvm or GNU binutils (nm=${ADM_TIER_NM}, objcopy=${ADM_TIER_OBJCOPY})")
     endif()
 endif()
+
+# One copy of the engine: the floor target admiral_engine, or one ADM_DISPATCH tier.
+function(adm_add_engine name)
+    add_library(${name} OBJECT ${ARGN})
+    target_compile_features(${name} PRIVATE cxx_std_${ADM_CXX_STANDARD})
+    target_include_directories(${name} PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${ADM_GENERATED_INCLUDE_DIR})
+    target_link_libraries(${name} PRIVATE xsimd poet::poet snmalloc ${ADM_THREADS_LIB})
+    target_compile_definitions(${name} PRIVATE ADM_BUILDING)
+    # scratch_alloc.cpp reads LD_PRELOAD via std::getenv; Windows CRT deprecates it under every
+    # driver.
+    if(WIN32)
+        target_compile_definitions(${name} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    adm_apply_build_profile(${name})
+endfunction()
 if(ADM_DISPATCH)
-    add_library(admiral_engine OBJECT
+    adm_add_engine(admiral_engine
         ${ADM_TIER_SOURCES} api.cpp errors.cpp scratch_alloc.cpp large_route_probe.cpp)
     target_compile_definitions(admiral_engine PRIVATE ADM_DISPATCH)
 else()
-    add_library(admiral_engine OBJECT
-        ${ADM_TIER_SOURCES} scratch_alloc.cpp large_route_probe.cpp)
+    adm_add_engine(admiral_engine ${ADM_TIER_SOURCES} scratch_alloc.cpp large_route_probe.cpp)
 endif()
+
+include(CheckCXXCompilerFlag)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set(_adm_col_numerics -ffp-contract=on)
     # Overriding -ffast-math here is the whole point of the pin, and newer clangs report it
     # (AppleClang included: its ID is "AppleClang", not "Clang"). Probe for the suppression
     # rather than version-gating so older compilers that do not know it do not choke on it.
-    include(CheckCXXCompilerFlag)
     check_cxx_compiler_flag("-Wno-overriding-option" ADM_HAVE_WNO_OVERRIDING_OPTION)
     if(ADM_HAVE_WNO_OVERRIDING_OPTION)
         list(APPEND _adm_col_numerics -Wno-overriding-option)
@@ -76,11 +107,9 @@ elseif(ADM_USE_FAST_MATH)
     message(WARNING "admiral: no fast-math numerics pin for ${CMAKE_CXX_COMPILER_ID}; "
                     "the column engine may not be bit-stable across data alignments")
 endif()
-set_source_files_properties(
-    inst_col_f_fwd.cpp inst_col_f_inv.cpp inst_col_d_fwd.cpp inst_col_d_inv.cpp
-    inst_col_first_f_fwd.cpp inst_col_first_f_inv.cpp inst_col_first_d_fwd.cpp
-    inst_col_first_d_inv.cpp inst_col_mid_f.cpp inst_col_mid_d.cpp
-    PROPERTIES COMPILE_OPTIONS "${_adm_col_numerics}")
+set(_adm_col_sources ${ADM_TIER_SOURCES})
+list(FILTER _adm_col_sources INCLUDE REGEX "/inst_col_")
+set_source_files_properties(${_adm_col_sources} PROPERTIES COMPILE_OPTIONS "${_adm_col_numerics}")
 
 # The long double engine (dd_fft.hpp) splits values exactly; fast math folds the splits to zero.
 # Contraction keeps the 0.5 ulp bound but moves low-order output bits, and the compilers default
@@ -91,7 +120,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
         -fno-fast-math -ffp-contract=off)
     # Fast math also kept the x87 engine's complex products inline; without it each one calls
     # __mulxc3, and the x87 lines run at half speed.
-    include(CheckCXXCompilerFlag)
     check_cxx_compiler_flag("-fcx-limited-range" ADM_HAVE_CX_LIMITED_RANGE)
     if(ADM_USE_FAST_MATH AND ADM_HAVE_CX_LIMITED_RANGE)
         set_property(SOURCE inst_api_ld.cpp APPEND PROPERTY COMPILE_OPTIONS -fcx-limited-range)
@@ -100,19 +128,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
         set_property(SOURCE inst_api_ld.cpp APPEND PROPERTY COMPILE_OPTIONS -Wno-overriding-option)
     endif()
 endif()
-target_compile_features(admiral_engine PRIVATE cxx_std_${ADM_CXX_STANDARD})
-target_include_directories(admiral_engine PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${ADM_GENERATED_INCLUDE_DIR})
-target_link_libraries(admiral_engine PRIVATE xsimd poet::poet snmalloc ${ADM_THREADS_LIB})
-target_compile_definitions(admiral_engine PRIVATE ADM_BUILDING)
-# scratch_alloc.cpp reads LD_PRELOAD via std::getenv; Windows CRT deprecates it under every driver.
-if(WIN32)
-    target_compile_definitions(admiral_engine PRIVATE _CRT_SECURE_NO_WARNINGS)
-endif()
-adm_apply_build_profile(admiral_engine)
-
 add_library(admiral_codelets STATIC
     ${ADM_CODELET_GENERATED}
     ${CMAKE_CURRENT_BINARY_DIR}/codelet_dispatch.cpp)
@@ -136,16 +151,16 @@ if(NOT WIN32)
     endforeach()
 endif()
 
-# ADM_DISPATCH: the floor is ADM_TARGET_ARCH=${ADM_TIER_FLOOR}. The engine and the codelets build once
-# one more per tier. cmake/rename_tier.cmake then gives every symbol that a tier defines, except
-# the tier entry and @feat.00, the prefix admiral_<tag>_, so no symbol of one tier can bind to
-# another. The rename covers local symbols too: a local COMDAT group signature binds a tier's
-# groups to the floor's by name at link time (check_dispatch.sh (a) pins the prefixed state).
-# The per-source COMPILE_OPTIONS of this file (the col pin and the inst_api_ld strict-FP set)
-# ride the tier copies through CMake's directory-scoped source properties; check (g) asserts
+# ADM_DISPATCH: the floor is ADM_TARGET_ARCH=${ADM_TIER_FLOOR}. The engine and the codelets build
+# once at the floor and once more per tier. cmake/rename_tier.cmake then gives every symbol that a
+# tier defines, except the tier entry and @feat.00, the prefix admiral_<tag>_, so no symbol of one
+# tier can bind to another. The rename covers local symbols too: a local COMDAT group signature
+# binds a tier's groups to the floor's by name at link time (check_dispatch.sh (a) pins the prefixed
+# state). The per-source COMPILE_OPTIONS of this file (the col pin and the inst_api_ld strict-FP
+# set) ride the tier copies through CMake's directory-scoped source properties; check (g) asserts
 # this per tier from compile_commands.json. Tier code keeps master's header statics
-# (thread_pool.hpp, the plan.hpp probe and pool): one tier runs per process, and the probe
-# result is ISA-specific, so each tier holds its own copy.
+# (thread_pool.hpp, the plan.hpp probe and pool): one tier runs per process, and the probe result is
+# ISA-specific, so each tier holds its own copy.
 set(ADM_TIER_OBJECTS "")
 if(ADM_DISPATCH)
     if(MSVC)
@@ -157,20 +172,9 @@ if(ADM_DISPATCH)
          CONTENT "$<JOIN:$<TARGET_OBJECTS:admiral_engine>,\n>\n$<JOIN:$<TARGET_OBJECTS:admiral_codelets>,\n>\n")
     foreach(tag ${ADM_TIER_TAGS})
         set(eng admiral_engine_${tag})
-        add_library(${eng} OBJECT
-            ${ADM_TIER_SOURCES} ${ADM_CODELET_GENERATED}
-            ${CMAKE_CURRENT_BINARY_DIR}/codelet_dispatch.cpp)
-        target_compile_features(${eng} PRIVATE cxx_std_${ADM_CXX_STANDARD})
-        target_include_directories(${eng} PRIVATE
-            ${PROJECT_SOURCE_DIR}/include
-            ${CMAKE_CURRENT_SOURCE_DIR}
-            ${ADM_GENERATED_INCLUDE_DIR})
-        target_link_libraries(${eng} PRIVATE xsimd poet::poet snmalloc ${ADM_THREADS_LIB})
-        target_compile_definitions(${eng} PRIVATE ADM_BUILDING ADM_DISPATCH ADM_STATIC_DEFINE)
-        if(WIN32)
-            target_compile_definitions(${eng} PRIVATE _CRT_SECURE_NO_WARNINGS)
-        endif()
-        adm_apply_build_profile(${eng})
+        adm_add_engine(${eng} ${ADM_TIER_SOURCES} ${ADM_CODELET_GENERATED}
+                       ${CMAKE_CURRENT_BINARY_DIR}/codelet_dispatch.cpp)
+        target_compile_definitions(${eng} PRIVATE ADM_DISPATCH ADM_STATIC_DEFINE)
         # The tier flag library comes after the profile, so its -march wins over the floor's.
         add_library(admiral_tier_${tag}_flags INTERFACE)
         target_compile_options(admiral_tier_${tag}_flags INTERFACE ${_adm_tier_flag_${tag}})

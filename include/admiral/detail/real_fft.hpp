@@ -568,7 +568,7 @@ dif_buf<std::complex<T>> real_adm_plan<T>::fill_recombine_tw(std::size_t N, bool
 }
 
 // The row-batched entries for bindings (admiral_r2c_rows_f32/f64 and
-// admiral_c2r_rows_f32/f64) live in src/inst_real_f.cpp and src/inst_real_d.cpp.
+// admiral_c2r_rows_f32/f64) live in src/inst_real.cpp.in.
 // A binding that cannot include this header declares the entries itself and links
 // them from the library.
 

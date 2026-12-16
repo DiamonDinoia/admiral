@@ -36,11 +36,6 @@ namespace admiral {
 namespace detail {
 
 template<typename T>
-[[nodiscard]] std::optional<T> as_optional(const T* p) {
-    return p ? std::optional<T>{*p} : std::nullopt;
-}
-
-template<typename T>
 inline std::size_t split_batch_threads(std::size_t requested, std::size_t total,
                                        std::size_t lines, std::size_t len,
                                        std::unique_ptr<thread_pool>& pool, bool pin,

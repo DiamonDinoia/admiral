@@ -142,7 +142,7 @@ void dif_tape_step_first_chip(const T*, const T*, T* dr, T* di,
 // The first and last pass kernels split into groups. Each (T, Forward, group) compiles in its own
 // TU (src/inst_dif_group.cpp.in), because one TU with all of them does not fit in the memory
 // of a 4 GiB build machine. A chiplet group keeps the primes that share a Rader butterfly clone,
-// as inst_dif_thunks_ip_f.cpp does.
+// as src/inst_dif_thunks_ip.cpp.in does.
 template<bool Chip, std::size_t... Rs>
 struct dif_group {};
 

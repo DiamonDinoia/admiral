@@ -353,28 +353,6 @@ template<typename T, std::size_t Wc = xsimd::batch<T>::size>
     }
 }
 
-template<std::size_t M0, typename T, typename Batch = xsimd::batch<T>>
-ADM_ALWAYS_INLINE void aos_interleave_suffix(T* ADM_RESTRICT dst, Batch re, Batch im) {
-    constexpr std::size_t W = Batch::size;
-    static_assert(M0 >= 1 && M0 < W);
-    using arch = typename Batch::arch_type;
-    constexpr std::size_t r0 = 2 * M0;
-    if constexpr (r0 >= W) {
-        struct sfx {
-            static constexpr bool get(std::size_t i, std::size_t) { return i + W >= r0; }
-        };
-        xsimd::zip_hi(re, im).store(dst + W, xsimd::make_batch_bool_constant<T, sfx, arch>(),
-                                    xsimd::unaligned_mode{});
-    } else {
-        struct sfx {
-            static constexpr bool get(std::size_t i, std::size_t) { return i >= r0; }
-        };
-        xsimd::zip_lo(re, im).store(dst, xsimd::make_batch_bool_constant<T, sfx, arch>(),
-                                    xsimd::unaligned_mode{});
-        xsimd::zip_hi(re, im).store_unaligned(dst + W);
-    }
-}
-
 template<typename T>
 struct aos_prefix_masks {
     xsimd::batch_bool<T> lo, hi;

@@ -58,12 +58,8 @@ adm_status guarded(F&& body) {
         return ADM_ERROR_OUT_OF_MEMORY;
     } catch (const admiral::size_error&) {
         return ADM_ERROR_INVALID_SIZE;
-    } catch (const admiral::error&) {
-        return ADM_ERROR_INTERNAL;
     } catch (const std::length_error&) {
         return ADM_ERROR_INVALID_SIZE;
-    } catch (const std::exception&) {
-        return ADM_ERROR_INTERNAL;
     } catch (...) {
         return ADM_ERROR_INTERNAL;
     }
@@ -216,8 +212,6 @@ adm_status make_plan(adm_plan* plan, const size_t* shape, size_t ndim, const adm
                           adm_error_string(ADM_ERROR_OUT_OF_MEMORY));
     } catch (const admiral::size_error& e) {
         return plan_error(plan, ADM_ERROR_INVALID_SIZE, e.what());
-    } catch (const admiral::error& e) {
-        return plan_error(plan, ADM_ERROR_INTERNAL, e.what());
     } catch (const std::length_error& e) {
         return plan_error(plan, ADM_ERROR_INVALID_SIZE, e.what());
     } catch (const std::exception& e) {

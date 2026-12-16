@@ -1,0 +1,11 @@
+#include "admiral/detail/dif_driver.hpp"
+
+namespace admiral::detail {
+
+template void iterative_dif_execute_ws<@T@, @FWD@>(
+    const std::complex<@T@>*, std::complex<@T@>*, std::size_t, @T@*, @T@*, @T@*, @T@*,
+    const dif_twiddle_set<@T@>&, @T@, std::size_t);
+
+template void dif_build_tape<@T@, @FWD@>(dif_twiddle_set<@T@>&, std::size_t);
+
+}

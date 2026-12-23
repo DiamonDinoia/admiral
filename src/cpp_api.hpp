@@ -41,7 +41,8 @@ inline std::size_t split_batch_threads(std::size_t requested, std::size_t total,
                 ? resolve_nthreads(requested)
                 : batch_thread_width(total, w, 1,
                                      price_build ? sat_elems(total, sizeof(std::complex<T>)) : 0);
-        if (nthreads > 1) pool = std::make_unique<thread_pool>(nthreads, pin);
+        if (nthreads > 1)
+            pool = std::make_unique<thread_pool>(nthreads, pin, price_build);
         return 1;
     }
     return requested;
@@ -85,6 +86,50 @@ private:
     mutable std::mutex mtx;
 };
 
+// One plan half that follows the state of its pool. The first run has no pool, so it builds
+// the cold form (pool_price::cold). A later run shows that the plan is reused: it asks the cold
+// form for a warm form of another width or route, builds it if so, and each run after it takes
+// that form. Only a reused plan pays the question, which routes the plan again. The two
+// forms can take different routes, so the first run and the later runs can differ in the last
+// bits. `staged` false (a set width, or a measured effort) builds the warm form only. The
+// cold form lives as long as the plan: a caller can still run on it, and a cold form with a
+// pool keeps its idle workers. These sleep before the warm build starts its own pool
+// (thread_pool::rest). A warm build that throws leaves the next run to try it again.
+template<typename T>
+class staged_slot {
+public:
+    // The form that each later run takes, else null. The hot path of lazy_dir() calls this.
+    [[nodiscard]] const T* try_get() const { return last.load(std::memory_order_acquire); }
+
+    // The cold form, if built: its scratch arena serves the other forms.
+    [[nodiscard]] const T* built() const { return cold.try_get(); }
+
+    // make(pool_price) builds one form.
+    template<typename F>
+    ADM_NOINLINE const T& get(bool staged, F&& make) const {
+        const T* c = cold.try_get();
+        if (c == nullptr) {
+            c = &cold.get([&] { return make(staged ? pool_price::cold : pool_price::warm); });
+            if (staged)
+                return *c;
+            last.store(c, std::memory_order_release);
+            return *c;
+        }
+        const T* form = c;
+        if (c->wants_warm())
+            form = &warm.get([&] {
+                c->rest();
+                return make(pool_price::warm);
+            });
+        last.store(form, std::memory_order_release);
+        return *form;
+    }
+
+private:
+    lazy_slot<T> cold, warm;
+    mutable std::atomic<const T*> last{nullptr};
+};
+
 template<typename T>
 struct plan_body final : plan_state<T> {
     std::vector<std::size_t> shape;
@@ -97,15 +142,18 @@ struct plan_body final : plan_state<T> {
     // direction, so an eager build would pay for the unused twin. The deferred build fills
     // the same tables, so outputs stay bit-identical.
     const nd_runtime_plan<T>& lazy_dir(bool is_forward) const {
-        const lazy_slot<nd_runtime_plan<T>>& sl = is_forward ? fwd : inv;
+        const staged_slot<nd_runtime_plan<T>>& sl = is_forward ? fwd : inv;
         // The hot path takes the built half with no builder materialised: the builder's
         // capture frame costs stores on every call and only the first call needs it.
         if (const nd_runtime_plan<T>* p = sl.try_get()) return *p;
-        return sl.get([&] {
-            // The other direction, if built, lends its scratch arena.
-            const nd_runtime_plan<T>* twin = (is_forward ? inv : fwd).try_get();
+        const bool staged = nthreads == 0 && eff != admiral::effort::measure;
+        return sl.get(staged, [&](pool_price pp) {
+            // The cold form, or the other direction, if built, lends its scratch arena.
+            const nd_runtime_plan<T>* twin = sl.built();
+            if (twin == nullptr)
+                twin = (is_forward ? inv : fwd).built();
             return nd_runtime_plan<T>(shape, is_forward, nthreads, eff, pin_threads, nullptr, true,
-                                      twin ? twin->ws_arena() : nullptr);
+                                      twin ? twin->ws_arena() : nullptr, pp);
         });
     }
 
@@ -130,7 +178,7 @@ struct plan_body final : plan_state<T> {
     }
 
 private:
-    mutable lazy_slot<nd_runtime_plan<T>> fwd, inv;
+    mutable staged_slot<nd_runtime_plan<T>> fwd, inv;
 };
 
 template<typename T>
@@ -233,7 +281,8 @@ struct strides_body final : strides_state<T> {
                 *total, batch_work<T>{2, double(n) * line_work_cyc<T>(len_)}, 1,
                 opts.eff == admiral::effort::fast ? sat_elems(*total, sizeof(std::complex<T>)) : 0);
             if (n1 > 1 && n1 != pool->size())
-                pool = std::make_unique<thread_pool>(n1, opts.pin_threads);
+                pool = std::make_unique<thread_pool>(n1, opts.pin_threads,
+                                                     opts.eff == admiral::effort::fast);
         }
     }
 
@@ -433,7 +482,7 @@ void one_shot_1d(const std::complex<T>* in, std::complex<T>* out, std::size_t n,
                  const admiral::options& opts, T fct) {
     if constexpr (is_simd_precision_v<T>)
         plan_impl<T>(n, is_forward, opts.nthreads, nullptr, admiral::effort::estimate,
-                     opts.pin_threads)
+                     opts.pin_threads, nullptr, pool_price::cold)
             .execute(in, out, fct);
     else
         plan_body<T>(span<const std::size_t>(&n, 1), one_shot_options(opts))
@@ -445,7 +494,7 @@ void one_shot_nd(std::complex<T>* data, span<const std::size_t> shape, bool is_f
                  const admiral::options& opts, T fct) {
     if constexpr (is_simd_precision_v<T>)
         nd_runtime_plan<T>(shape, is_forward, opts.nthreads, admiral::effort::estimate,
-                           opts.pin_threads)
+                           opts.pin_threads, nullptr, true, nullptr, pool_price::cold)
             .execute(data, fct);
     else
         plan_body<T>(shape, one_shot_options(opts)).run(is_forward, data, fct);

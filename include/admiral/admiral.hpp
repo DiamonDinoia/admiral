@@ -48,6 +48,12 @@ enum class effort { estimate, measure, fast };
 struct options {
     // `0` auto: serial below 2^15 elements, else the power-of-two width minimising modelled work
     // plus wake cost, capped at the allowed physical cores. `1` forces serial, `n` forces `n`.
+    // With `0` and `estimate` or `fast`, the first transform of a direction of a float or double
+    // `plan<T>` has no pool, so it threads only if the start and the join of the pool pay in that
+    // one transform. The second transform shows that the plan is reused and takes the width of
+    // a pool that is there. The two can take different routes, so their results can differ in
+    // the last bits. The complex one-shot functions price their pool as a first transform does.
+    // The other plan types price it that way under `fast` only.
     std::size_t nthreads = 0;
     effort eff = effort::estimate;
     // Pin pool workers one-per-physical-core over the ambient mask. Linux-only; a no-op elsewhere.

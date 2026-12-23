@@ -89,8 +89,8 @@ A one-shot builds a plan, runs it once and frees it. `fct` works as in a plan. T
 
 | Field | Default | Description |
 |-------|---------|---------|
-| `nthreads` | `0` | Worker threads. `0` selects automatically, `1` forces serial, `n` forces `n`. |
-| `eff` | `effort::estimate` | Route selection of the plan classes. `measure` times each route whose model cost is within 4 times (`ln 4`) of the route that `estimate` picks, and keeps the fastest. It races most sizes up to 512. One-shots always use `estimate`. |
+| `nthreads` | `0` | Worker threads. `0` selects automatically, `1` forces serial, `n` forces `n`. With `0` and effort `estimate` or `fast`, the first transform of a direction of a `float` or `double` `plan<T>` threads only if the start and the join of the pool pay in that one transform. The second transform takes the width of a reused pool. The two can take different routes, so their results can differ in the last bits. The complex one-shot functions price their pool as a first transform does. The other plan types do so under `fast` only. |
+| `eff` | `effort::estimate` | Route selection of the plan classes. `measure` times the route that `estimate` picks against the other routes and radix chains that can run the length, and keeps the fastest. One-shots always use `estimate`. |
 | `pin_threads` | `false` | Binds each pool worker to one physical core. Linux only. |
 
 ## Errors

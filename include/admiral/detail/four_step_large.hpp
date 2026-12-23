@@ -620,6 +620,44 @@ void fsl_ws_s2(const std::complex<T>* ws, std::complex<T>* out, std::size_t n1,
                   static_cast<const std::complex<T>*>(nullptr), 1, 0, pool);
 }
 
+// w^(i step / den) for i < n, rounded as sincos_turns rounds. Where sincos_turns runs the long
+// double fold, entry b + l is the long double product of the anchor at b (every B entries) and
+// the seed at l < B: 2 sqrt(n) folds in place of n, each entry within one T ulp of sincos_turns.
+template<typename T, bool Forward>
+void twist_row(std::size_t step, std::size_t den, std::size_t n, std::complex<T>* out) {
+    const auto entry = [](double sn, double cs) {
+        return std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
+    };
+    if (!kWideLongDouble || portable_trig::pow2_circle_ok(den) || !ld_full_precision()) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto [sn, cs] = portable_trig::sincos_turns<Forward>(i * step, den);
+            out[i] = entry(sn, cs);
+        }
+        return;
+    }
+    using LD = long double;
+    const auto fold = [&](std::size_t i) {
+        std::size_t num = i * step % den;
+        if constexpr (Forward) {
+            if (num != 0)
+                num = den - num;
+        }
+        return sincos_turns_fold<LD>(false, num, den);
+    };
+    const std::size_t B = static_cast<std::size_t>(std::sqrt(static_cast<double>(n))) + 1;
+    std::vector<ct_sincos_v<LD>> seed(B);
+    for (std::size_t l = 0; l < B; ++l)
+        seed[l] = fold(l);
+    for (std::size_t b = 0; b < n; b += B) {
+        const ct_sincos_v<LD> a = fold(b);
+        for (std::size_t i = b; i < std::min(n, b + B); ++i) {
+            const ct_sincos_v<LD>& s = seed[i - b];
+            out[i] = entry(static_cast<double>(a.c * s.s + a.s * s.c),
+                           static_cast<double>(a.c * s.c - a.s * s.s));
+        }
+    }
+}
+
 template<typename T>
 struct four_step_large_plan {
     std::size_t n1 = 0, n2 = 0;
@@ -638,16 +676,11 @@ struct four_step_large_plan {
         twist_M = detail::bit_ceil(static_cast<std::size_t>(std::sqrt(static_cast<double>(N))) + 1);
         twist_logM = static_cast<std::size_t>(detail::countr_zero(twist_M));
         lotab.resize(twist_M);
-        for (std::size_t j = 0; j < twist_M; ++j) {
-            const auto [sn, cs] = portable_trig::sincos_turns(j, N, fwd);
-            lotab[j] = std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
-        }
-        const std::size_t nhi = ((N - 1) >> twist_logM) + 1;
-        hitab.resize(nhi);
-        for (std::size_t h = 0; h < nhi; ++h) {
-            const auto [sn, cs] = portable_trig::sincos_turns(h * twist_M, N, fwd);
-            hitab[h] = std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
-        }
+        hitab.resize(((N - 1) >> twist_logM) + 1);
+        with_direction(fwd, [&](auto forward) {
+            twist_row<T, forward>(1, N, lotab.size(), lotab.data());
+            twist_row<T, forward>(twist_M, N, hitab.size(), hitab.data());
+        });
     }
 
     // Between the two passes the buffer is transposed back: defer_rot (n2 % n1 == 0,
@@ -664,9 +697,9 @@ struct four_step_large_plan {
     }
 
     void execute(const std::complex<T>* in, std::complex<T>* out, T fct,
-                 thread_pool* pool = nullptr) const {
+                 thread_pool* pool = nullptr, std::complex<T>* ws = nullptr) const {
         if (fsl_ws_engaged(pool)) {
-            execute_ws(in, out, fct, pool);
+            execute_ws(in, out, fct, pool, ws);
             return;
         }
         const std::size_t N = n1 * n2;
@@ -716,14 +749,16 @@ struct four_step_large_plan {
         }
     }
 
+    // ext: N elements of workspace, else null and the call allocates its own.
     void execute_ws(const std::complex<T>* in, std::complex<T>* out, T fct,
-                    thread_pool* pool = nullptr) const {
+                    thread_pool* pool = nullptr, std::complex<T>* ext = nullptr) const {
         const std::size_t N = n1 * n2;
         const bool default_scale = (fct == default_transform_fct<T>(is_forward, N));
         const T p2_scale = (!is_forward && default_scale) ? inv_extent<T>(n2) : T(1);
         const T row_scale = default_scale ? (is_forward ? T(1) : inv_extent<T>(n1)) : fct;
-        auto ws_buf = make_aligned_buffer<std::complex<T>>(N);
-        std::complex<T>* const ws = ws_buf.get();
+        const auto own = ext != nullptr ? aligned_buffer<std::complex<T>>{}
+                                        : make_aligned_buffer<std::complex<T>>(N);
+        std::complex<T>* const ws = ext != nullptr ? ext : own.get();
         fsl_ws_s1<T>(in, ws, n1, n2, is_forward, dtw_n2, p2_scale, hitab.data(),
                      lotab.data(), twist_M, twist_logM, pool);
         fsl_ws_s2<T>(ws, out, n1, n2, is_forward, dtw_n1, row_scale, pool);

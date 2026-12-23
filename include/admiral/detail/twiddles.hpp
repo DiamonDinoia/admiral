@@ -1151,30 +1151,22 @@ template<typename T>
             const std::size_t ip1 = planned[p];
             const std::size_t ido_p = pass_ido[p];
             if (sched_st[p] == dif_fuse::f2head) {
-                // The pair's tables are never built: each packed chunk is a W-entry window of
-                // the row the plain passes would have held, written straight into the final
-                // layout (the window's seed/anchor decomposition mirrors the row's own at the
-                // chunk boundary, so entries sit in the same ulp class as the plain rows).
+                // The pair's tables are never built: each row the plain passes would have
+                // held goes straight into the final layout, chunk ac of row k at
+                // ((ac * (ip - 1) + k - 1) * 2 + {0, 1}) * W for its re and im halves.
                 const std::size_t ip2 = planned[p + 1u];
-                const std::size_t ido2_p = ido_p / ip2;
                 T* const packed = s.packed_pair[p].data();
-                std::size_t off = 0;
-                const std::size_t n_chunks1 = ido_p / W;
-                for (std::size_t ac = 0; ac < n_chunks1; ++ac) {
-                    for (std::size_t k = 1; k < ip1; ++k) {
-                        geom_twiddle_row<T, true>(k * lp, N, W, packed + off, packed + off + W,
-                                                  memo, ac * W);
-                        off += 2 * W;
-                    }
-                }
-                const std::size_t n_chunks2 = ido2_p / W;
-                for (std::size_t ac = 0; ac < n_chunks2; ++ac) {
-                    for (std::size_t k2 = 1; k2 < ip2; ++k2) {
-                        geom_twiddle_row<T, true>(k2 * lp * ip1, N, W, packed + off,
-                                                  packed + off + W, memo, ac * W);
-                        off += 2 * W;
-                    }
-                }
+                const std::size_t n1 = ido_p / W * W;
+                for (std::size_t k = 1; k < ip1; ++k)
+                    geom_twiddle_row<T, true>(k * lp, N, n1, packed + (k - 1) * 2 * W,
+                                              packed + (k - 1) * 2 * W + W, memo,
+                                              (ip1 - 1) * 2 * W);
+                T* const packed2 = packed + n1 * (ip1 - 1) * 2;
+                const std::size_t n2 = ido_p / ip2 / W * W;
+                for (std::size_t k2 = 1; k2 < ip2; ++k2)
+                    geom_twiddle_row<T, true>(k2 * lp * ip1, N, n2, packed2 + (k2 - 1) * 2 * W,
+                                              packed2 + (k2 - 1) * 2 * W + W, memo,
+                                              (ip2 - 1) * 2 * W);
             }
             lp *= ip1;
         }

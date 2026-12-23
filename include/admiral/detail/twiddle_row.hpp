@@ -23,6 +23,12 @@ ADM_ALWAYS_INLINE void cmul_ip(B& are, B& aim, const B& bre, const B& bim) {
     are = re;
 }
 
+// The slot of entry i of a row whose W-entry blocks start bs entries apart.
+template<std::size_t W>
+[[nodiscard]] constexpr std::size_t row_slot(std::size_t i, std::size_t bs) noexcept {
+    return i + i / W * (bs - W);
+}
+
 // get_two's per-entry value off the row view: reduce, divisor scale and the build check
 // ran once at row_view, and each seed/anchor lookup below is one wrapped-free table read,
 // bit-identical to get_two (same branches in the fold). The lookups stay independent of
@@ -69,18 +75,20 @@ ADM_ALWAYS_INLINE std::pair<double, double> fill_entry(std::size_t idx, std::siz
     return portable_trig::sincos_turns<Forward>(idx, den, memo);
 }
 
-// Writes a row of w^j entries: one(i, c, s) the entry i, block(i, are, aim) the batch at i.
+// Writes a row of w^j entries, its W-entry blocks bs entries apart: one(i, c, s) the entry i,
+// block(i, are, aim) the batch at i.
 template<typename T>
 struct split_sink {
     T* re;
     T* im;
+    std::size_t bs = xsimd::batch<T>::size;
     void one(std::size_t i, double c, double s) const {
-        re[i] = static_cast<T>(c);
-        im[i] = static_cast<T>(s);
+        re[row_slot<xsimd::batch<T>::size>(i, bs)] = static_cast<T>(c);
+        im[row_slot<xsimd::batch<T>::size>(i, bs)] = static_cast<T>(s);
     }
     void block(std::size_t i, const xsimd::batch<T>& are, const xsimd::batch<T>& aim) const {
-        are.store_unaligned(re + i);
-        aim.store_unaligned(im + i);
+        are.store_unaligned(re + row_slot<xsimd::batch<T>::size>(i, bs));
+        aim.store_unaligned(im + row_slot<xsimd::batch<T>::size>(i, bs));
     }
 };
 
@@ -96,14 +104,13 @@ struct packed_sink {
     }
 };
 
-// Row j = i0..i0+n-1 of w^j, entry(j) = (cos, sin) in double: W seeds w^0..w^(W-1), then one
-// anchor w^(i0+b*W) per block of W entries, times the seeds, then a scalar tail. The window
-// offset rides the anchor leg only: putting it on both legs would shift every entry by i0
-// twice. The anchor is cast to T before the vector product, which keeps float rows at the
-// exact bits the scalar fill carried. A row shorter than direct_below is all tail.
+// Row w^j for j < n, entry(j) = (cos, sin) in double: W seeds w^0..w^(W-1), then one anchor
+// w^(b*W) per block of W entries, times the seeds, then a scalar tail. The anchor is cast to T
+// before the vector product, which keeps float rows at the exact bits the scalar fill carried.
+// A row shorter than direct_below is all tail.
 template<typename T, class Entry, class Sink>
-ADM_ALWAYS_INLINE void seeded_row(std::size_t n, std::size_t i0, std::size_t direct_below,
-                                  Entry&& entry, const Sink& sink) {
+ADM_ALWAYS_INLINE void seeded_row(std::size_t n, std::size_t direct_below, Entry&& entry,
+                                  const Sink& sink) {
     using B = xsimd::batch<T>;
     constexpr std::size_t W = B::size;
     std::size_t blocks = 0;
@@ -118,14 +125,14 @@ ADM_ALWAYS_INLINE void seeded_row(std::size_t n, std::size_t i0, std::size_t dir
         const B sim = B::load_aligned(seed_im);
         blocks = n / W;
         for (std::size_t b = 0; b < blocks; ++b) {
-            const auto [a_re, a_im] = entry(i0 + b * W);
+            const auto [a_re, a_im] = entry(b * W);
             B are = sre, aim = sim;
             cmul_ip(are, aim, B(static_cast<T>(a_re)), B(static_cast<T>(a_im)));
             sink.block(b * W, are, aim);
         }
     }
     for (std::size_t i = blocks * W; i < n; ++i) {
-        const auto [c, s] = entry(i0 + i);
+        const auto [c, s] = entry(i);
         sink.one(i, c, s);
     }
 }
@@ -134,15 +141,13 @@ ADM_ALWAYS_INLINE void seeded_row(std::size_t n, std::size_t i0, std::size_t dir
 // circle state and a row of only such entries never builds a view.
 template<typename T, bool Forward, class Sink>
 ADM_ALWAYS_INLINE void geom_row_small(portable_trig::turns_memo* memo, std::size_t step,
-                                      std::size_t den, std::size_t n, std::size_t i0,
-                                      const Sink& sink) {
+                                      std::size_t den, std::size_t n, const Sink& sink) {
     static_assert(xsimd::batch<T>::size >= 2,
                   "a row shorter than one batch needs two or more lanes");
     portable_trig::turns_memo::two_row_view v{};
     bool have = false;
     for (std::size_t i = 0; i < n; ++i) {
-        const std::size_t idx = i0 + i;
-        if (idx == 0) {
+        if (i == 0) {
             sink.one(i, 1.0, 0.0);
             continue;
         }
@@ -150,39 +155,36 @@ ADM_ALWAYS_INLINE void geom_row_small(portable_trig::turns_memo* memo, std::size
             v = memo->row_view(step, den);
             have = true;
         }
-        const auto [c, s] = geom_table_entry<Forward>(memo, v, idx);
+        const auto [c, s] = geom_table_entry<Forward>(memo, v, i);
         sink.one(i, c, s);
     }
 }
 
-// One row of w^(step*(i0+i)/den) from the row view; the fold runs in double.
+// One row of w^(step*i/den) from the row view; the fold runs in double.
 template<typename T, bool Forward, class Sink>
 ADM_ALWAYS_INLINE void geom_row_batched(portable_trig::turns_memo* memo, std::size_t step,
-                                        std::size_t den, std::size_t n, std::size_t i0,
-                                        const Sink& sink) {
+                                        std::size_t den, std::size_t n, const Sink& sink) {
     if (n < xsimd::batch<T>::size) {
-        geom_row_small<T, Forward>(memo, step, den, n, i0, sink);
+        geom_row_small<T, Forward>(memo, step, den, n, sink);
         return;
     }
     const auto v = memo->row_view(step, den);
-    seeded_row<T>(
-        n, i0, 0, [&](std::size_t j) { return geom_table_entry<Forward>(memo, v, j); }, sink);
+    seeded_row<T>(n, 0, [&](std::size_t j) { return geom_table_entry<Forward>(memo, v, j); }, sink);
 }
 
 // The same row without a row view: one sincos_turns per entry. The circle class is decided
 // once per fill (pow2_circle_ok) because the mode probe is not free and cannot change within
-// a fill. The circle is a pure index->value map holding no -0, so a one-block row from
-// i0 == 0 is its seeds bit for bit: the tail reads it straight, where the seed path would
-// reload its own scalar stores as a vector, which cannot store-forward.
+// a fill. The circle is a pure index->value map holding no -0, so a one-block row is its seeds
+// bit for bit: the tail reads it straight, where the seed path would reload its own scalar
+// stores as a vector, which cannot store-forward.
 template<typename T, bool Forward, class Sink>
 ADM_ALWAYS_INLINE void geom_row_exact(std::size_t step, std::size_t den, std::size_t n,
-                                      std::size_t i0, portable_trig::turns_memo* memo,
-                                      const Sink& sink) {
+                                      portable_trig::turns_memo* memo, const Sink& sink) {
     constexpr std::size_t W = xsimd::batch<T>::size;
     const auto fill = [&](auto circle) {
         constexpr bool Circle = decltype(circle)::value;
         seeded_row<T>(
-            n, i0, Circle && i0 == 0 ? 2 * W : W,
+            n, Circle ? 2 * W : W,
             [&](std::size_t j) {
                 const auto [sn, cs] = fill_entry<Forward, Circle>(step * j, den, memo);
                 return std::pair<double, double>{cs, sn};
@@ -197,10 +199,11 @@ ADM_ALWAYS_INLINE void geom_row_exact(std::size_t step, std::size_t den, std::si
 
 // One call per pass block; each row keeps the full wrapper routing (memo fold, baked
 // circle, or fallback) exactly as a per-row build would.
+// bs: the distance in entries from one W-entry block of the row to the next.
 template<typename T, bool Forward>
-void geom_twiddle_row(std::size_t step, std::size_t den, std::size_t n,
-                      T* ADM_RESTRICT re, T* ADM_RESTRICT im,
-                      portable_trig::turns_memo* memo = nullptr, std::size_t i0 = 0);
+void geom_twiddle_row(std::size_t step, std::size_t den, std::size_t n, T* ADM_RESTRICT re,
+                      T* ADM_RESTRICT im, portable_trig::turns_memo* memo = nullptr,
+                      std::size_t bs = xsimd::batch<T>::size);
 
 template<typename T, bool Forward>
 void geom_rows_batched(portable_trig::turns_memo* memo, std::size_t l1, std::size_t den,
@@ -250,14 +253,13 @@ void turns_fill(std::size_t den, bool forward, std::size_t n, Idx idx, std::comp
 }
 
 template<typename T, bool Forward>
-void geom_twiddle_row(std::size_t step, std::size_t den, std::size_t n,
-                      T* ADM_RESTRICT re, T* ADM_RESTRICT im,
-                      portable_trig::turns_memo* memo, std::size_t i0) {
-    const split_sink<T> sink{re, im};
+void geom_twiddle_row(std::size_t step, std::size_t den, std::size_t n, T* ADM_RESTRICT re,
+                      T* ADM_RESTRICT im, portable_trig::turns_memo* memo, std::size_t bs) {
+    const split_sink<T> sink{re, im, bs};
     if (geom_batched_ok(den, memo))
-        geom_row_batched<T, Forward>(memo, step, den, n, i0, sink);
+        geom_row_batched<T, Forward>(memo, step, den, n, sink);
     else
-        geom_row_exact<T, Forward>(step, den, n, i0, memo, sink);
+        geom_row_exact<T, Forward>(step, den, n, memo, sink);
 }
 
 // Same geometry into interleaved storage, for tables held as complex<T>: one sincos call per
@@ -268,9 +270,9 @@ void geom_twiddle_row_packed(std::size_t step, std::size_t den, std::size_t n,
                              portable_trig::turns_memo* memo = nullptr) {
     const packed_sink<T> sink{out};
     if (geom_batched_ok(den, memo))
-        geom_row_batched<T, Forward>(memo, step, den, n, 0, sink);
+        geom_row_batched<T, Forward>(memo, step, den, n, sink);
     else
-        geom_row_exact<T, Forward>(step, den, n, 0, memo, sink);
+        geom_row_exact<T, Forward>(step, den, n, memo, sink);
 }
 
 }

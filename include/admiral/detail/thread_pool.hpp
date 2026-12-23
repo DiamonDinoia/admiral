@@ -16,13 +16,14 @@
 
 #if ADM_THREADS
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <exception>
 #include <fstream>
-#include <istream>
 #include <functional>
+#include <istream>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -42,12 +43,25 @@ namespace detail {
 
 // Elements. measured: Rome, Icelake, Genoa, 2026-09.
 inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
+// The largest rank-2 c2c transform whose pool, when wider than a NUMA node, takes the nearest
+// nodes. A larger one takes the nodes of every allowed cpu, still with the L3 map.
+// Bytes. measured: EPYC 7742, 32 threads, data in the node of the caller, 2026-12. Time with the
+// nearest nodes over the time with every node: 2-D c2c of 384 MiB and 512 MiB 1.25-1.35. Over the
+// time with no L3 map: 2-D c2c of 256 MiB 0.79-0.85, 3-D c2c of 512 MiB 0.62, r2c 2-D of 512 MiB
+// 0.95-0.96. EPYC 9474F with no L3 map: c2c of 8192^2 with 64 and 96 threads 1.77-1.81.
+inline constexpr std::size_t kNearNodes2dMaxBytes = std::size_t{1} << 28;
 
 [[nodiscard]] inline std::size_t sat_elems(std::size_t a, std::size_t b) noexcept {
     return b != 0 && a > std::numeric_limits<std::size_t>::max() / b
                ? std::numeric_limits<std::size_t>::max()
                : a * b;
 }
+
+// How a plan prices its pool. cold: the plan has no pool and can run one time only, so the price
+// of the pool has its start, its cold first dispatch and its join. warm: the plan runs again, so
+// the pool is free. by_effort: cold under effort::fast, for an owner that does not follow the
+// state of its pool.
+enum class pool_price { by_effort, cold, warm };
 
 // effort::fast builds the plan, and so its pool, for each transform. A transform whose bytes
 // fits_l2_half keeps in and out in the caller's L2 when serial, so a per-call pool, which starts
@@ -56,6 +70,14 @@ inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
 [[nodiscard]] inline bool per_call_pool_pays(std::size_t bytes) {
     return !fits_l2_half(bytes);
 }
+
+// The price of each worker in the width of a pool that lives for one 1-D large transform, on top
+// of the warm law. Such a pool costs 20 to 25 us more for each worker in one transform, but the
+// warm law omits the cold streaming of that transform, which falls faster with nt. A price from 6
+// to 15 us keeps the width of each threaded cell within 1.08 of the best forced width on three
+// hosts. With no price the Xeon takes 32 workers, at up to 1.78 of the best.
+// Cycles, 10 us. measured: Xeon 8362, EPYC 7742, EPYC 9474F, full node, 2026-12-13.
+inline constexpr double kPerCallWorkerCyc = 27e3;
 
 #if ADM_THREADS
 
@@ -264,6 +286,178 @@ struct cpu_domain {
 #endif
 }
 
+// The NUMA distance from node `from` to each online node, indexed by node id (sysfs); empty when
+// unknown.
+[[nodiscard]] inline std::vector<int> node_distances([[maybe_unused]] long long from) {
+    std::vector<int> d;
+#if defined(__linux__)
+    std::vector<long long> ids;
+    std::ifstream online("/sys/devices/system/node/online");
+    (void)cpulist_visit(online, [&](long long k) { ids.push_back(k); });
+    std::ifstream f("/sys/devices/system/node/node" + std::to_string(from) + "/distance");
+    for (const long long id : ids) {
+        int x = 0;
+        if (id < 0 || !(f >> x))
+            return {};
+        const auto i = static_cast<std::size_t>(id);
+        if (i >= d.size())
+            d.resize(i + 1, -1);
+        d[i] = x;
+    }
+#endif
+    return d;
+}
+
+// The nearest NUMA nodes to cpu `me` that hold n cores, by `dist` (from the node of me), then by
+// id: cores counts their physical cores, cpus holds `me` and the first row cpu of each other core.
+// cores is 0 when a node or its distance is unknown, or when the rows hold fewer than n cores.
+// A pool wider than one node, left to the kernel, takes cpus over the whole host while the data of
+// the caller sits in its node: f64 4096^2 with 32 workers on rome (8 nodes) takes 1.31x the time
+// of the two nearest nodes, f64 2048^2 with 64 on icelake (2 nodes) 1.11x.
+[[nodiscard]] inline cpu_domain nearest_nodes([[maybe_unused]] span<const pool_topo_row> rows,
+                                              [[maybe_unused]] long long me,
+                                              [[maybe_unused]] std::size_t n,
+                                              [[maybe_unused]] const std::vector<int>& dist) {
+    cpu_domain d;
+#if defined(__linux__)
+    CPU_ZERO(&d.cpus);
+    const pool_topo_row* mine = nullptr;
+    std::vector<long long> nodes;
+    for (const pool_topo_row& r : rows) {
+        if (r.node < 0 || static_cast<std::size_t>(r.node) >= dist.size() ||
+            dist[static_cast<std::size_t>(r.node)] < 0)
+            return cpu_domain{};
+        if (static_cast<long long>(r.cpu) == me)
+            mine = &r;
+        if (std::find(nodes.begin(), nodes.end(), r.node) == nodes.end())
+            nodes.push_back(r.node);
+    }
+    if (mine == nullptr)
+        return d;
+    std::sort(nodes.begin(), nodes.end(), [&](long long a, long long b) {
+        const auto key = [&](long long k) {
+            return std::make_pair(k != mine->node, dist[static_cast<std::size_t>(k)]);
+        };
+        return key(a) != key(b) ? key(a) < key(b) : a < b;
+    });
+    std::vector<std::pair<long long, long long>> taken; // (socket, core)
+    for (const long long k : nodes) {
+        if (taken.size() >= n)
+            break;
+        for (const pool_topo_row& r : rows) {
+            if (r.node != k)
+                continue;
+            const auto core = std::make_pair(r.socket, r.core);
+            if (r.core < 0 || std::find(taken.begin(), taken.end(), core) != taken.end())
+                continue;
+            taken.push_back(core);
+            const std::size_t cpu = r.socket == mine->socket && r.core == mine->core
+                                        ? static_cast<std::size_t>(me)
+                                        : r.cpu;
+            if (cpu < CPU_SETSIZE)
+                CPU_SET(cpu, &d.cpus);
+        }
+    }
+    if (taken.size() >= n)
+        d.cores = taken.size();
+#endif
+    return d;
+}
+
+[[nodiscard]] inline cpu_domain caller_nodes([[maybe_unused]] std::size_t n) {
+#if defined(__linux__)
+    const long long me = sched_getcpu();
+    for (const pool_topo_row& r : topology_rows())
+        if (static_cast<long long>(r.cpu) == me && r.node >= 0)
+            return nearest_nodes(topology_rows(), me, n, node_distances(r.node));
+#endif
+    return {};
+}
+
+#if defined(__linux__)
+// The cpus of the L3 of each worker (pool tids 0 to nthreads-2) of a pool confined to `dom` (a
+// node, or the nearest nodes): each L3 of dom takes a contiguous range of chunks, in proportion to
+// its cores, and the L3 of `me` the last range, as the caller runs chunk nthreads-1. The kernel
+// starts the workers round-robin over the L3s, so chunk k and chunk k+1 share no L3, and a
+// spinning worker does not move: 1.28x the time of this map at 2^20 on Rome, 1.50x at 2048^2 on
+// Genoa (measured 2026-12-13). Empty when dom holds one L3, or when an L3 or `me` is unknown.
+[[nodiscard]] inline std::vector<cpu_set_t> pool_worker_l3s(span<const pool_topo_row> rows,
+                                                            const cpu_domain& dom, long long me,
+                                                            std::size_t nthreads) {
+    std::vector<long long> ids;
+    long long mine = -1;
+    for (const pool_topo_row& r : rows) {
+        if (r.cpu >= CPU_SETSIZE || !CPU_ISSET(r.cpu, &dom.cpus))
+            continue;
+        if (r.l3 < 0)
+            return {};
+        if (static_cast<long long>(r.cpu) == me)
+            mine = r.l3;
+        if (std::find(ids.begin(), ids.end(), r.l3) == ids.end())
+            ids.push_back(r.l3);
+    }
+    if (ids.size() < 2 || mine < 0)
+        return {};
+    std::sort(ids.begin(), ids.end());
+    const auto last = std::find(ids.begin(), ids.end(), mine);
+    std::rotate(last, last + 1, ids.end());
+    std::vector<cpu_set_t> sets(ids.size());
+    std::vector<std::size_t> cores(ids.size(), 0);
+    for (cpu_set_t& s : sets)
+        CPU_ZERO(&s);
+    std::size_t total = 0;
+    for (const pool_topo_row& r : rows) {
+        if (r.cpu >= CPU_SETSIZE || !CPU_ISSET(r.cpu, &dom.cpus))
+            continue;
+        const auto g =
+            static_cast<std::size_t>(std::find(ids.begin(), ids.end(), r.l3) - ids.begin());
+        CPU_SET(r.cpu, &sets[g]);
+        ++cores[g];
+        ++total;
+    }
+    // L3 g holds the chunks k with nthreads * C(g) / total <= k < nthreads * C(g+1) / total, where
+    // C(g) counts the cores of the L3s before g: at most its own cores while nthreads <= total.
+    std::vector<cpu_set_t> out;
+    out.reserve(nthreads - 1);
+    std::size_t g = 0, cum = cores[0];
+    for (std::size_t k = 0; k + 1 < nthreads; ++k) {
+        while (k >= nthreads * cum / total)
+            cum += cores[++g];
+        out.push_back(sets[g]);
+    }
+    return out;
+}
+
+// The cpu where each worker of pool_worker_l3s starts: the lowest cpu of its L3 set (the domain
+// holds one cpu per core) that neither the caller `me` nor an earlier worker takes; -1 when none is
+// left. A running thread that takes the mask of an L3 moves to a cpu that the kernel picks, and
+// two workers of one L3 then share a cpu for the life of a per-call pool: 785 yields per call and
+// 1.82x the time at 2^20 f64 on Genoa (measured 2026-12-13). A worker starts on its cpu, then takes
+// its L3.
+[[nodiscard]] inline std::vector<long long> pool_worker_starts(span<const pool_topo_row> rows,
+                                                               const std::vector<cpu_set_t>& l3s,
+                                                               long long me) {
+    cpu_set_t taken;
+    CPU_ZERO(&taken);
+    if (me >= 0 && me < CPU_SETSIZE)
+        CPU_SET(static_cast<std::size_t>(me), &taken);
+    std::vector<long long> out;
+    out.reserve(l3s.size());
+    for (const cpu_set_t& s : l3s) {
+        long long pick = -1;
+        for (const pool_topo_row& r : rows) {
+            if (r.cpu >= CPU_SETSIZE || !CPU_ISSET(r.cpu, &s) || CPU_ISSET(r.cpu, &taken))
+                continue;
+            CPU_SET(r.cpu, &taken);
+            pick = static_cast<long long>(r.cpu);
+            break;
+        }
+        out.push_back(pick);
+    }
+    return out;
+}
+#endif
+
 // A new thread copies the mask of its creator, and the kernel searches that whole mask for an
 // idle cpu at each start. A pool of 2 to 4 threads costs more per worker under 96 and 128 cpus
 // than under one L3 (EPYC 9474F, 7742). So the caller takes the mask of `dom`
@@ -326,29 +520,34 @@ struct wake_family_row {
     std::size_t C0;
     std::size_t knee[3][2];
     std::size_t gateMB[3];
+    // Cores. measured: the best forced width of a per-call c2c f64 of 2^20 points (16 MiB) on the
+    // three hosts, 2026-12-12. These cores saturate the memory of one NUMA node.
+    std::size_t mem_cores;
     double dhat[12][6];
 };
 
 [[nodiscard]] inline const wake_family_row& wake_family_for(std::size_t P, std::size_t C0) {
-    // Cycles. measured: SPR, 2026-12-12. Each entry is the ns wake law times 2.70 cycles per ns.
-    // No count replaces it. The ns table is a fit of measured wake times, not a count of
-    // instructions, and the clock of a host changes the cycles of one ns.
+    // Cycles. measured: ns times 2.70, the clock of SPR in cycles per ns, 2026-12-12. The Xeon 8362
+    // and EPYC 9474F rows, gaps 0 to 1 ms: the mean cost of an empty dispatch of the pool that
+    // spins kSpinTime, 2026-12-13. The EPYC 7742 row and each 10 ms gap (the cold price of a
+    // per-call pool): the wake law of a pool that sleeps. A width above the cpus of the host takes
+    // the widest measured row.
     static constexpr wake_family_row rows[3] = {
-        {64, 32, {{32, 32}, {32, 64}, {32, 64}}, {48, 48, 48}, {
-            {1127.52, 5913.81, 8773.11, 121418.73, 188371.17, 192150.63},
-            {1780.38, 8977.77, 10898.82, 225251.82, 232131.69, 255419.73},
-            {2330.64, 11585.43, 181357.11, 279526.14, 291574.62, 284208.21},
-            {2685.42, 12682.17, 152008.11, 328500.9, 311981.76, 329645.16},
-            {3469.77, 13638.51, 272303.64, 397577.97, 369924.57, 365739.57},
-            {4246.02, 523596.42, 544952.07, 575434.53, 404504.55, 395457.39},
-            {179129.34, 704462.13, 527232.78, 747363.78, 534656.16, 468439.74},
-            {7098.84, 7042.14, 771640.29, 817033.5, 615821.13, 537654.24},
-            {944240.22, 954314.19, 972909.09, 961285.05, 771407.82, 865375.92},
-            {1292470.02, 1259964.72, 1267283.07, 1247453.73, 1070779.23, 1177218.9},
-            {1292470.02, 1259964.72, 1267283.07, 1247453.73, 1070779.23, 1177218.9},
-            {1292470.02, 1259964.72, 1267283.07, 1247453.73, 1070779.23, 1177218.9},
+        {64, 32, {{32, 32}, {32, 64}, {32, 64}}, {48, 48, 48}, 16, {
+            {1321.33, 1019.00, 1062.67, 992.67, 1373.67, 192150.63},
+            {1999.33, 1676.33, 1599.33, 1513.00, 4474.33, 255419.73},
+            {2564.00, 2182.67, 2036.33, 1960.33, 8744.33, 284208.21},
+            {3025.33, 2700.00, 2487.33, 2402.00, 16542.00, 329645.16},
+            {4076.67, 3893.33, 3514.00, 3381.00, 33743.33, 365739.57},
+            {5197.67, 4971.33, 4537.33, 4270.33, 82629.67, 395457.39},
+            {7482.00, 7187.00, 6551.33, 6049.33, 559307.33, 468439.74},
+            {11992.67, 10138.33, 11498.00, 9534.00, 872483.33, 537654.24},
+            {136565.67, 145033.33, 126355.33, 175562.00, 1025838.67, 865375.92},
+            {47013.67, 41242.00, 42665.00, 42885.33, 1188313.00, 1177218.9},
+            {47013.67, 41242.00, 42665.00, 42885.33, 1188313.00, 1177218.9},
+            {47013.67, 41242.00, 42665.00, 42885.33, 1188313.00, 1177218.9},
         }},
-        {128, 64, {{16, 32}, {16, 32}, {16, 32}}, {64, 256, 256}, {
+        {128, 64, {{16, 32}, {16, 32}, {16, 32}}, {64, 256, 256}, 8, {
             {2282.85, 2306.61, 12582.81, 15081.39, 33123.33, 80738.37},
             {3298.86, 3240.54, 16192.17, 19559.88, 41257.62, 88561.08},
             {3433.32, 3272.94, 17534.07, 22142.97, 51622.11, 93749.67},
@@ -362,19 +561,19 @@ struct wake_family_row {
             {120714.57, 362452.86, 446030.55, 573232.41, 564923.7, 1758674.7},
             {754779.6, 786839.94, 783603.18, 776538.9, 786370.68, 2187392.04},
         }},
-        {96, 48, {{32, 32}, {32, 64}, {32, 64}}, {512, 512, 512}, {
-            {2169.72, 1982.88, 14856.21, 17628.84, 19872.54, 57511.08},
-            {3550.23, 3391.47, 20162.79, 22900.86, 24765.75, 64745.46},
-            {4574.34, 4471.2, 27005.4, 28693.44, 32469.93, 71275.14},
-            {5449.41, 5431.86, 34147.71, 38061.09, 37574.01, 77152.23},
-            {5402.16, 5361.39, 47154.42, 46458.9, 50066.1, 85475.25},
-            {5655.42, 5828.22, 58908.33, 55479.87, 58265.46, 96100.83},
-            {6638.49, 6362.82, 81127.98, 76059.54, 78464.43, 110439.45},
-            {7475.49, 7299.18, 110892.51, 97079.31, 100906.83, 129229.02},
-            {8740.44, 8114.58, 206311.86, 195516.72, 169385.58, 179013.78},
-            {199093.68, 12943.26, 322850.07, 381411.45, 383844.42, 370954.89},
-            {706915.08, 626240.16, 639765.27, 742786.47, 800771.67, 719099.1},
-            {706915.08, 626240.16, 639765.27, 742786.47, 800771.67, 719099.1},
+        {96, 48, {{32, 32}, {32, 64}, {32, 64}}, {512, 512, 512}, 16, {
+            {1652.67, 1988.67, 1754.67, 2016.67, 2900.33, 57511.08},
+            {4537.33, 3087.00, 2749.67, 3244.00, 11513.00, 64745.46},
+            {4408.00, 3219.67, 2672.67, 3290.33, 16035.67, 71275.14},
+            {6053.00, 5607.67, 5356.00, 5320.67, 33498.00, 77152.23},
+            {7035.33, 6247.67, 6092.33, 5835.33, 46739.00, 85475.25},
+            {9030.00, 7276.00, 6788.00, 6932.00, 61787.67, 96100.83},
+            {7294.33, 5760.33, 5690.00, 5466.33, 67851.67, 110439.45},
+            {9851.00, 8032.33, 7735.00, 8036.33, 95954.33, 129229.02},
+            {12508.67, 9820.00, 10208.67, 11426.33, 135652.00, 179013.78},
+            {185942.33, 157799.33, 152623.67, 172192.33, 391969.00, 370954.89},
+            {332923.67, 302630.33, 309566.33, 322129.67, 639162.00, 719099.1},
+            {332923.67, 302630.33, 309566.33, 322129.67, 639162.00, 719099.1},
         }},
     };
     // A row holds the wake times of one host: P threads, C0 cores per socket. An affinity mask
@@ -405,6 +604,13 @@ struct wake_family_row {
     return std::max(row[5], 0.0);
 }
 
+// The destructor of a pool of nt threads stops and joins nt - 1 workers. Fitted constants, in the
+// cycles of the wake table: 14.7 us for the first worker and 2.65 us for each more, the least-
+// squares line of the medians 13, 21, 32 and 51 us at nt = 2, 4, 8 and 16 (Xeon w5-3435X).
+[[nodiscard]] constexpr double pool_join_cyc(std::size_t nt) {
+    return nt <= 1 ? 0.0 : 39.7e3 + 7.15e3 * static_cast<double>(nt - 2);
+}
+
 // Bytes of less than the L3 sit in the L3 of the caller that wrote them: the second pass of an
 // n-D transform runs in place on the output of the first. More bytes sit in the memory of the
 // NUMA node of the caller, which touched them first. A worker outside that L3, or that node, gets
@@ -416,15 +622,34 @@ struct wake_family_row {
     return c != 0 ? std::min(P, c) : P;
 }
 
+// bytes: one buffer of a per-call 1-D large route. The route streams the buffer through its
+// workspace, so the L3 does not keep it for the next pass: the L3 domain of the caller holds
+// it only while each core of that domain holds its slice in its L2. A larger buffer streams from
+// memory, and more cores add bandwidth up to the cores that saturate the memory of the NUMA node
+// of the caller (wake_family_row::mem_cores).
+[[nodiscard]] inline std::size_t large_route_pool_cap(std::size_t bytes, std::size_t P) {
+    const std::size_t l3 = caller_domain(&pool_topo_row::l3).cores;
+    if (l3 != 0 && bytes < l3 * cpu_cache().l2)
+        return std::min(P, l3);
+    const std::size_t node = caller_domain(&pool_topo_row::node).cores;
+    const std::size_t mem = wake_family_for(resolve_nthreads(0), host_cores_per_socket()).mem_cores;
+    return std::min({P, node != 0 ? node : P, mem});
+}
+
 // priced_bytes: 0 for a reused pool, else the bytes of a transform under effort::fast. Its pool
 // threads only when per_call_pool_pays, takes at most per_call_pool_cap workers, and starts its
 // nt - 1 workers one after another, each on an idle core: each start costs one cold wake of one
 // worker, the nt = 2 row of the wake table at its longest gap. Its first dispatch follows the
 // plan build on new workers (stacks not yet faulted in, no data in their L2), so it costs the
-// cold dispatch of nt workers, row nt at the longest gap, in place of a warm one.
+// cold dispatch of nt workers, row nt at the longest gap, in place of a warm one. Its end joins
+// the workers: pool_join_cyc.
+// serial_cyc: the time of the route that runs without threads, if not work_cyc.
+// worker_cyc: a price for each worker on top of the law (kPerCallWorkerCyc).
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t n, std::size_t total,
                                                   std::size_t dispatch_k, double work_cyc,
-                                                  unsigned cls, std::size_t priced_bytes) {
+                                                  unsigned cls, std::size_t priced_bytes,
+                                                  double serial_cyc = 0.0,
+                                                  double worker_cyc = 0.0) {
     if (n != 0) return n;
     if (total < kThreadMinElems || dispatch_k == 0)
         return 1;
@@ -442,7 +667,7 @@ struct wake_family_row {
                       static_cast<double>(fam.gateMB[cls_i]) * 1e6;
     const std::size_t knee = fam.knee[cls_i][deep];
     std::size_t best = 1;
-    double best_t = work_cyc;
+    double best_t = serial_cyc != 0.0 ? serial_cyc : work_cyc;
     for (std::size_t nt = 2; nt <= Pmax; nt <<= 1) {
         const double work = work_cyc / static_cast<double>(std::min(nt, knee));
         const double gh = work / static_cast<double>(dispatch_k);
@@ -456,8 +681,9 @@ struct wake_family_row {
             dh = dhat_cyc(fam, nt, gap);
         }
         const double first_cyc = priced_bytes != 0 ? dhat_cyc(fam, nt, cold_gap) : dh;
+        const double join_cyc = priced_bytes != 0 ? pool_join_cyc(nt) : 0.0;
         if (const double t = work + static_cast<double>(dispatch_k - 1) * dh + first_cyc +
-                             static_cast<double>(nt - 1) * spawn_cyc;
+                             static_cast<double>(nt - 1) * (spawn_cyc + worker_cyc) + join_cyc;
             t < best_t) {
             best_t = t;
             best = nt;
@@ -466,31 +692,70 @@ struct wake_family_row {
     return best;
 }
 
-// Iterations. measured: Rome, 2026-12-22. 1024 sleeps between calls 30 us apart.
-inline constexpr std::uint32_t kSpinIters = 2048;
+// An idle worker spins this long for the next dispatch, then sleeps on the condition variable. A
+// sleeping worker can take hundreds of microseconds to wake, and the caller waits for it. The
+// workers that are done keep spinning through that wait: if they slept too, the next dispatch
+// would wait for them, and the one after for the workers that slept during it. The budget is a
+// time, not a count of pauses: one pause takes 10 to 20 ns from host to host.
+inline constexpr std::chrono::microseconds kSpinTime{1000};
+// The budget when the pool workers awake in the process are as many as the cpus of a pool or more
+// (other busy plans, a width above the cpus). There a spinner takes the cpu of a thread with work,
+// and a crowded pool does not yield: with yields, 15 to 19 of 140 reused cells took two modes, 1
+// without (measured on 4 and 6 cpus, 2026-12-13).
+inline constexpr std::chrono::microseconds kCrowdedSpinTime{40};
+
+// The pool workers awake in the process, over all pools: spinning, or in a chunk. A worker asleep
+// on its condition variable takes no cpu and leaves the count, so an idle pool, such as the cold
+// form that a staged plan keeps, does not crowd a busy one. Each image that hides this function (a
+// shared library, a consumer built with -fvisibility=hidden) has its own copy: a pool counts on
+// the copy of the image that built it, also where another image joins it.
+[[nodiscard]] inline std::atomic<std::size_t>& awake_pool_workers() noexcept {
+    static std::atomic<std::size_t> n{0};
+    return n;
+}
 
 class thread_pool {
 public:
     // `pin` (options::pin_threads) pins each spawned worker to one physical core. Else a pool
     // that fits in the cores of the L3 of the caller keeps its workers in that L3, where the data
     // of the caller is, and else one that fits in the NUMA node of the caller keeps them in that
-    // node, where its memory is. The calling thread (chunk nt-1) keeps its cpu and its mask.
-    explicit thread_pool(std::size_t nthreads, bool pin = false)
-        : nthreads_(std::max(nthreads, std::size_t{1})) {
+    // node, where its memory is, and else, in a host of several nodes, the nearest nodes that
+    // hold it (nearest_nodes), unless `near_nodes` is false: then the nodes of every allowed cpu.
+    // The calling thread (chunk nt-1) keeps its cpu and its mask. In a domain of several L3s, each
+    // worker then takes the L3 of its chunks (pool_worker_l3s), unless the pool is `cold` (it
+    // lives for one transform): a move of each worker pays only over many dispatches, and costs
+    // fft 2^20 1.42x (f64) and 1.63x (f32) the time per call on Genoa (measured 2026-12-13).
+    explicit thread_pool(std::size_t nthreads, bool pin = false, [[maybe_unused]] bool cold = false,
+                         bool near_nodes = true)
+        : nthreads_(std::max(nthreads, std::size_t{1})), awake_(awake_pool_workers()) {
         cpu_domain dom{};
         if (!pin && nthreads_ >= 2) {
             dom = caller_domain(&pool_topo_row::l3);
             if (nthreads_ > dom.cores) dom = caller_domain(&pool_topo_row::node);
+            if (dom.cores != 0 && nthreads_ > dom.cores)
+                dom = caller_nodes(near_nodes ? nthreads_ : resolve_nthreads(0));
         }
         if (nthreads_ > dom.cores) dom.cores = 0;
+        cpus_ = dom.cores != 0 ? dom.cores : resolve_nthreads(0);
+#if defined(__linux__)
+        const long long me = sched_getcpu();
+        if (dom.cores != 0 && !cold)
+            l3s_ = pool_worker_l3s(topology_rows(), dom, me, nthreads_);
+        starts_ = pool_worker_starts(topology_rows(), l3s_, me);
+#endif
         const spawn_mask narrow(dom);
         try {
-            for (std::size_t tid = 0; tid + 1 < nthreads_; ++tid)
+            for (std::size_t tid = 0; tid + 1 < nthreads_; ++tid) {
+                // Before the worker runs: the worker leaves the count when it sleeps.
+                awake_.fetch_add(1, std::memory_order_relaxed);
                 workers_.emplace_back([this, tid, pin] {
                     if (pin) pool_pin_worker(tid, nthreads_);
+                    enter_l3(tid);
                     worker_loop(tid);
                 });
+            }
         } catch (...) {
+            awake_.fetch_sub(1, std::memory_order_relaxed); // the worker that did not start
             stop_and_join();
             throw;
         }
@@ -502,6 +767,19 @@ public:
     thread_pool& operator=(const thread_pool&) = delete;
 
     [[nodiscard]] std::size_t size() const noexcept { return nthreads_; }
+
+    // The idle workers sleep now, not at the end of their spin. Returns once each worker waits on
+    // cv_: a worker counts itself under mtx_, and only its wait releases mtx_ after the count. A
+    // dispatch in flight ends first, and its workers then sleep within kSpinTime. The kernel
+    // starts a new thread on an idle cpu: a staged plan rests its cold pool before it starts the
+    // warm pool, else two warm workers can share one cpu, and the kernel kept them there for
+    // 5 ms (measured: Xeon 8362, 1.7x the time per forward).
+    void rest() noexcept {
+        rest_.store(true, std::memory_order_relaxed);
+        while (asleep_.load(std::memory_order_acquire) != workers_.size())
+            std::this_thread::yield();
+        std::lock_guard lk(mtx_);
+    }
 
     template<typename F, std::enable_if_t<is_chunk_body_v<F>, int> = 0>
     void parallel_for(std::size_t n, F&& body) {
@@ -525,13 +803,19 @@ public:
         // before run_chunk dies, so job_ is never read past its referent's lifetime.
         job_ = std::cref(run_chunk);
         pending_.store(nt, std::memory_order_relaxed);
+        rest_.store(false, std::memory_order_relaxed);
         epoch_.fetch_add(1, std::memory_order_release);
         { std::lock_guard lk(mtx_); }
         cv_.notify_all();
 
         run_chunk(nt - 1);
         pending_.fetch_sub(1, std::memory_order_acq_rel);
-        while (pending_.load(std::memory_order_acquire) != 0) cpu_relax();
+        const bool crowded = awake_.load(std::memory_order_relaxed) >= cpus_;
+        for (std::uint32_t spins = 1; pending_.load(std::memory_order_acquire) != 0; ++spins)
+            if (crowded || spins % 64 != 0)
+                cpu_relax();
+            else
+                std::this_thread::yield();
         if (first_exc_) std::rethrow_exception(first_exc_);
     }
 
@@ -540,22 +824,51 @@ private:
         { std::lock_guard lk(mtx_); stopping_.store(true, std::memory_order_release); }
         cv_.notify_all();
         for (auto& w : workers_) w.join();
+        awake_.fetch_sub(workers_.size(), std::memory_order_relaxed);
+    }
+
+    // The worker moves to its start cpu, then takes its L3 (pool_worker_starts). Fail-soft: a
+    // rejected mask leaves the worker where it is.
+    void enter_l3([[maybe_unused]] std::size_t tid) const noexcept {
+#if defined(__linux__)
+        if (tid >= l3s_.size())
+            return;
+        if (starts_[tid] >= 0) {
+            cpu_set_t one;
+            CPU_ZERO(&one);
+            CPU_SET(static_cast<std::size_t>(starts_[tid]), &one);
+            (void)sched_setaffinity(0, sizeof one, &one);
+        }
+        (void)sched_setaffinity(0, sizeof l3s_[tid], &l3s_[tid]);
+#endif
     }
 
     void worker_loop(std::size_t tid) {
         std::uint64_t seen = 0;
         for (;;) {
+            const bool crowded = awake_.load(std::memory_order_relaxed) >= cpus_;
+            const auto spin_end =
+                std::chrono::steady_clock::now() + (crowded ? kCrowdedSpinTime : kSpinTime);
             std::uint32_t spins = 0;
             while (epoch_.load(std::memory_order_acquire) == seen) {
                 if (stopping_.load(std::memory_order_acquire)) return;
-                if (++spins < kSpinIters) {
+                // Each 64 pauses: the clock, and a yield, so a thread with work on this cpu runs.
+                if (++spins % 64 != 0) {
                     cpu_relax();
+                } else if (!rest_.load(std::memory_order_relaxed) &&
+                           std::chrono::steady_clock::now() < spin_end) {
+                    if (!crowded)
+                        std::this_thread::yield();
                 } else {
+                    awake_.fetch_sub(1, std::memory_order_relaxed);
                     std::unique_lock lk(mtx_);
+                    asleep_.fetch_add(1, std::memory_order_release);
                     cv_.wait(lk, [&] {
                         return epoch_.load(std::memory_order_acquire) != seen
                             || stopping_.load(std::memory_order_acquire);
                     });
+                    asleep_.fetch_sub(1, std::memory_order_relaxed);
+                    awake_.fetch_add(1, std::memory_order_relaxed);
                     break;
                 }
             }
@@ -567,11 +880,19 @@ private:
     }
 
     std::size_t nthreads_;
+    std::size_t cpus_ = 1; // the cpus the workers may take: their domain, else the process mask
+    std::atomic<std::size_t>& awake_;
+#if defined(__linux__)
+    std::vector<cpu_set_t> l3s_;    // the L3 of each worker; empty: the worker keeps its domain
+    std::vector<long long> starts_; // the start cpu of each worker of l3s_, -1: none
+#endif
     std::vector<std::thread> workers_;
 
     alignas(kCacheLine) std::function<void(std::size_t)> job_;
     std::atomic<std::uint64_t> epoch_{0};
     std::atomic<bool> stopping_{false};
+    std::atomic<bool> rest_{false};      // set by rest(), cleared by each dispatch
+    std::atomic<std::size_t> asleep_{0}; // the workers of this pool in the wait on cv_
 
     alignas(kCacheLine) std::atomic<std::uint64_t> pending_{0};
 
@@ -588,15 +909,19 @@ private:
 
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t) noexcept { return 1; }
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t, std::size_t, std::size_t, double,
-                                                  unsigned, std::size_t) noexcept { return 1; }
-[[nodiscard]] inline std::size_t per_call_pool_cap(std::size_t, std::size_t P) noexcept {
+                                                  unsigned, std::size_t, double = 0.0,
+                                                  double = 0.0) noexcept {
+    return 1;
+}
+[[nodiscard]] inline std::size_t large_route_pool_cap(std::size_t, std::size_t P) noexcept {
     return P;
 }
 
 class thread_pool {
 public:
-    explicit thread_pool(std::size_t, bool = false) {}
+    explicit thread_pool(std::size_t, bool = false, bool = false, bool = true) {}
     [[nodiscard]] std::size_t size() const noexcept { return 1; }
+    void rest() noexcept {}
     template<typename F, std::enable_if_t<is_chunk_body_v<F>, int> = 0>
     void parallel_for(std::size_t n, F&& body) {
         body(std::size_t{0}, n, std::size_t{0});

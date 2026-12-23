@@ -112,14 +112,11 @@ inline constexpr std::size_t kE2Len64MinL3PerCoreBytes = std::size_t{2} << 20;
 }
 
 template<typename T>
-[[nodiscard]] inline nd_axis_state<T> make_nd_axis_state(std::size_t length, std::size_t inner,
-                                                         bool is_forward, bool innermost,
-                                                         std::size_t nthreads = 1,
-                                                         admiral::effort eff =
-                                                             admiral::effort::estimate,
-                                                         bool pin = false,
-                                                         portable_trig::turns_memo* memo = nullptr,
-                                                         bool col_ok = true) {
+[[nodiscard]] inline nd_axis_state<T>
+make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool innermost,
+                   std::size_t nthreads = 1, admiral::effort eff = admiral::effort::estimate,
+                   bool pin = false, portable_trig::turns_memo* memo = nullptr, bool col_ok = true,
+                   pool_price pp = pool_price::by_effort) {
     nd_axis_state<T> st;
     st.length = length;
     st.pitch = transpose_pitch<T>(length);
@@ -129,7 +126,7 @@ template<typename T>
         memo = &*local_memo;
     }
     if (length <= 1) {
-        st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo);
+        st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo, pp);
         return st;
     }
     // col_ok=false: the caller always dispatches by line strides (strides_plan with
@@ -157,7 +154,7 @@ template<typename T>
         }
         st.dtw = build_dif_twiddle_set<T>(length, ov, false, memo, is_forward, !is_forward);
     }
-    st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo);
+    st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo, pp);
     return st;
 }
 
@@ -639,6 +636,8 @@ class nd_runtime_plan {
         bool fast_run_s = false;
         // default_transform_fct of the whole plan: the factor the axes apply with no extra pass.
         T def_fct = T(1);
+        // A cold pool price on the batch pool, whose warm width differs.
+        bool batch_warm = false;
     } m;
 
 public:
@@ -648,7 +647,24 @@ public:
     nd_runtime_plan(span<const std::size_t> shape, bool is_forward, std::size_t nthreads = 1,
                     admiral::effort eff = admiral::effort::estimate, bool pin = false,
                     portable_trig::turns_memo* memo = nullptr, bool allow_fast2d = true,
-                    std::shared_ptr<nd_ws_arena<T>> ws_share = nullptr);
+                    std::shared_ptr<nd_ws_arena<T>> ws_share = nullptr,
+                    pool_price pp = pool_price::by_effort);
+    // True for a plan with a cold pool price whose warm form has another width or route. The
+    // axis plans route again for it, so the caller asks it only at a second run.
+    [[nodiscard]] bool wants_warm() const {
+        return m.batch_warm ||
+               std::any_of(m.axes.begin(), m.axes.end(), [](const nd_axis_state<T>& a) {
+                   return a.plan && a.plan->wants_warm();
+               });
+    }
+    // Puts the idle workers of each pool of the plan to sleep (thread_pool::rest).
+    void rest() const {
+        if (m.pool)
+            m.pool->rest();
+        for (const nd_axis_state<T>& a : m.axes)
+            if (a.plan)
+                a.plan->rest();
+    }
     // Inline, so that a caller reaches the fast1d codelet with no call between.
     void execute(std::complex<T>* data, T fct = T(1)) const {
         if (m.fast_run)
@@ -748,7 +764,7 @@ template<typename T>
 nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forward,
                                     std::size_t nthreads, admiral::effort eff, bool pin,
                                     portable_trig::turns_memo* memo, bool allow_fast2d,
-                                    std::shared_ptr<nd_ws_arena<T>> ws_share) {
+                                    std::shared_ptr<nd_ws_arena<T>> ws_share, pool_price pp) {
     m.shape.assign(shape.begin(), shape.end());
     m.is_forward = is_forward;
     const auto total = extent_product(m.shape);
@@ -760,17 +776,22 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
         const std::size_t units = m.total / d;
         batch_threadable |= units >= 2 && m.total >= kThreadMinElems && d > 1;
     }
+    bool cold_pool = false;
     if (nthreads == 0 && batch_threadable) {
         batch_work<T> w;
         for (const std::size_t d : m.shape)
             if (d > 1)
                 w.add(double(m.total / d), d);
-        nthreads = batch_thread_width(
-            m.total, w, m.shape.size(),
-            eff == admiral::effort::fast ? sat_elems(m.total, sizeof(std::complex<T>)) : 0);
+        cold_pool = is_cold(pp, eff);
+        nthreads = batch_thread_width(m.total, w, m.shape.size(),
+                                      cold_pool ? sat_elems(m.total, sizeof(std::complex<T>)) : 0);
+        m.batch_warm =
+            pp == pool_price::cold && batch_thread_width(m.total, w, m.shape.size(), 0) != nthreads;
     }
     if (nthreads > 1 && batch_threadable)
-        m.pool = std::make_unique<thread_pool>(nthreads, pin);
+        m.pool = std::make_unique<thread_pool>(
+            nthreads, pin, cold_pool,
+            m.shape.size() != 2 || m.total <= kNearNodes2dMaxBytes / sizeof(std::complex<T>));
     // Run the last two axes plane by plane when the plane fits L2 and the array does not: below
     // that the unfused chain is cache-resident end to end, above it the plane itself spills L2.
     // Bytes. derived: the plane fits the L2 and the array does not.
@@ -793,7 +814,7 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
         const bool threads_above = units >= 2 && m.total >= kThreadMinElems;
         const std::size_t axis_threads = threads_above ? 1 : nthreads;
         m.axes[d] = make_nd_axis_state<T>(m.shape[d], inner, is_forward, innermost, axis_threads,
-                                          eff, pin, memo);
+                                          eff, pin, memo, true, pp);
         // Every non-innermost axis always dispatches through apply_lines_strided with this same
         // (len=m.shape[d], inner, nruns) triple on every future execute(): inner is this loop's
         // running product regardless of fuse_planes (fusing only ever changes which axes share
@@ -873,6 +894,14 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
     std::size_t need = 0;
     for (const auto& st : m.axes) need = std::max(need, nd_ws_need(st));
     need *= pool_size(m.pool.get());
+    // A 1-D plan on the threaded large route takes its workspace from the arena. A workspace
+    // freed per execute is released to the OS, and each release interrupts each cpu of a
+    // spinning pool for a TLB shootdown.
+    if (m.shape.size() == 1) {
+        const std::optional<plan_impl<T>>& p0 = m.axes[0].plan;
+        if (p0)
+            need = std::max(need, 2 * p0->ws_elems());
+    }
     if (need != 0 && ws_share != nullptr && ws_share->elems >= need) {
         m.ws = std::move(ws_share);
     } else if (need != 0) {
@@ -899,7 +928,8 @@ void nd_runtime_plan<T>::execute_routes(std::complex<T>* data, T fct) const {
     if (ndim == 1) {
         const nd_axis_state<T>& ax0 = m.axes[0];
         if (ax0.plan) {
-            ax0.plan->execute(data, data, {fct});
+            const nd_ws_lease<T> ws(m.ws.get());
+            ax0.plan->execute(data, data, fct, reinterpret_cast<std::complex<T>*>(ws.get()));
             return;
         }
     }
@@ -951,7 +981,8 @@ void nd_runtime_plan<T>::execute_routes(const std::complex<T>* src, std::complex
     if (m.shape.size() == 1) {
         const nd_axis_state<T>& ax0 = m.axes[0];
         if (ax0.plan) {
-            ax0.plan->execute(src, dst, {fct});
+            const nd_ws_lease<T> ws(m.ws.get());
+            ax0.plan->execute(src, dst, fct, reinterpret_cast<std::complex<T>*>(ws.get()));
             return;
         }
     }

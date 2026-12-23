@@ -1,9 +1,9 @@
 #pragma once
 
 // The public members, one definition for both builds. The including file sits inside
-// namespace admiral and declares ops<T>() first. Under ADM_DISPATCH it is the tier table of
-// api_tier.hpp. Without it, it is direct_ops of cpp_api.hpp. Either way ops<T>() supplies
-// the state factories and the one-shots, which run the engine plan of this build.
+// namespace admiral and declares ops<T>() first: the tier_ops table of the picked tier under
+// ADM_DISPATCH, else engine_ops of cpp_api.hpp. It supplies the state factories and the
+// one-shots, which run the engine plan of this build.
 
 template<typename T>
 plan<T>::plan(span<const std::size_t> shape, const options& opts) : m{ops<T>().plan(shape, opts)} {}

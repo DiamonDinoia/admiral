@@ -1,15 +1,10 @@
 #pragma once
 
-// The engine half of the public API. Under ADM_DISPATCH this header carries one engine tier:
-// the states derive from the abstract bases of api_tier.hpp and the tier entry builds the
-// dispatch table. Without ADM_DISPATCH it carries the concrete states and the public
-// API itself, so an OFF build keeps its codegen and exports.
+// The engine half of the public API: the states behind the abstract bases of api_tier.hpp and the
+// table engine_ops of their factories. ADM_DISPATCH builds it once per tier, and tier_entry
+// returns the table of its tier. Without ADM_DISPATCH the public members use the table directly.
 
-#ifdef ADM_DISPATCH
 #include "api_tier.hpp"
-#else
-#include "admiral/admiral.hpp"
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -91,7 +86,7 @@ private:
 };
 
 template<typename T>
-struct plan_body {
+struct plan_body final : plan_state<T> {
     std::vector<std::size_t> shape;
     std::size_t total = 0;
     std::size_t nthreads;
@@ -125,11 +120,12 @@ struct plan_body {
         total = *elems;
     }
 
-    [[nodiscard]] std::size_t size() const noexcept { return total; }
-    void run(bool is_forward, std::complex<T>* data, T fct) const {
+    [[nodiscard]] std::size_t size() const noexcept override { return total; }
+    void run(bool is_forward, std::complex<T>* data, T fct) const override {
         lazy_dir(is_forward).execute(data, fct);
     }
-    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst, T fct) const {
+    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst,
+             T fct) const override {
         lazy_dir(is_forward).execute(src, dst, fct);
     }
 
@@ -138,7 +134,7 @@ private:
 };
 
 template<typename T>
-struct axis_body {
+struct axis_body final : axis_state<T> {
     std::vector<std::size_t> shape;
     std::vector<std::size_t> stride;
     std::vector<std::size_t> bd;
@@ -174,11 +170,11 @@ struct axis_body {
     }
 
     void execute(std::complex<T>* data, span<const std::size_t> lo, span<const std::size_t> hi,
-                 T fct) const;
+                 T fct) const override;
 };
 
 template<typename T>
-struct strides_body {
+struct strides_body final : strides_state<T> {
     std::size_t axis_threads;
     admiral::effort eff;
     bool pin_threads;
@@ -250,9 +246,10 @@ private:
     mutable lazy_slot<nd_axis_state<T>> fwd, inv;
 
 public:
-    [[nodiscard]] std::size_t size() const noexcept { return len * nbatch; }
+    [[nodiscard]] std::size_t size() const noexcept override { return len * nbatch; }
 
-    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst, T fct) const {
+    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst,
+             T fct) const override {
         const nd_axis_state<T>& st = lazy_dir(is_forward);
         if (src == dst && (in_stride != out_stride || in_dist != out_dist)) ADM_UNLIKELY
             throw size_error("strides_plan: in place requires matching in/out strides");
@@ -326,26 +323,49 @@ public:
 };
 
 template<typename T>
-struct real_body : nd_real_plan<T> {
+struct real_body final : real_state<T>, nd_real_plan<T> {
+    using engine = nd_real_plan<T>;
     real_body(span<const std::size_t> shape, const admiral::options& opts)
-        : nd_real_plan<T>{shape, opts.nthreads, opts.eff, opts.pin_threads} {}
+        : engine{shape, opts.nthreads, opts.eff, opts.pin_threads} {}
+
+    [[nodiscard]] std::size_t real_size() const noexcept override { return engine::real_size(); }
+    [[nodiscard]] std::size_t cplx_size() const noexcept override { return engine::cplx_size(); }
+    void forward(const T* in, std::complex<T>* out, T fct) const override {
+        engine::forward(in, out, fct);
+    }
+    void inverse(std::complex<T>* spec, T* out, T fct) const override {
+        engine::inverse(spec, out, fct);
+    }
+    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                      std::size_t howmany, T fct) const override {
+        engine::forward_many(in, idist, out, odist, howmany, fct);
+    }
+    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
+                      std::size_t howmany, T fct) const override {
+        engine::inverse_many(spec, idist, out, odist, howmany, fct);
+    }
 };
 
 template<typename T>
-struct r2r_body : r2r_plan<T> {
+struct r2r_body final : r2r_state<T>, r2r_plan<T> {
+    using engine = r2r_plan<T>;
     r2r_body(std::size_t N, r2r_kind kind, std::size_t rows, const admiral::options& opts)
-        : r2r_plan<T>{
-              N,
-              kind,
-              rows,
-              opts.eff,
-              opts.nthreads != 0
-                  ? resolve_nthreads(opts.nthreads)
-                  : batch_thread_width(
-                        sat_elems(N, rows), batch_work<T>{1, double(rows) * line_work_cyc<T>(N)}, 1,
-                        opts.eff == admiral::effort::fast ? sat_elems(sat_elems(N, rows), sizeof(T))
-                                                          : 0),
-              opts.pin_threads} {}
+        : engine{N,
+                 kind,
+                 rows,
+                 opts.eff,
+                 opts.nthreads != 0
+                     ? resolve_nthreads(opts.nthreads)
+                     : batch_thread_width(sat_elems(N, rows),
+                                          batch_work<T>{1, double(rows) * line_work_cyc<T>(N)}, 1,
+                                          opts.eff == admiral::effort::fast
+                                              ? sat_elems(sat_elems(N, rows), sizeof(T))
+                                              : 0),
+                 opts.pin_threads} {}
+
+    [[nodiscard]] std::size_t size() const noexcept override { return engine::size(); }
+    void forward(const T* in, T* out, T fct) const override { engine::forward(in, out, fct); }
+    void inverse(const T* in, T* out, T fct) const override { engine::inverse(in, out, fct); }
 };
 
 template<typename T>
@@ -401,117 +421,9 @@ void axis_body<T>::execute(std::complex<T>* data, span<const std::size_t> lo,
                            [&](std::size_t r) { return base_of(r) + c_lo; });
 }
 
-#ifdef ADM_DISPATCH
-
-// One tier state: the virtual interface of api_tier.hpp over the shared body.
-template<typename T>
-struct plan_state_impl final : plan_state<T>, plan_body<T> {
-    using plan_body<T>::plan_body;
-    [[nodiscard]] std::size_t size() const noexcept override { return plan_body<T>::size(); }
-    void run(bool is_forward, std::complex<T>* data, T fct) const override {
-        plan_body<T>::run(is_forward, data, fct);
-    }
-    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst,
-             T fct) const override {
-        plan_body<T>::run(is_forward, src, dst, fct);
-    }
-};
-
-template<typename T>
-struct axis_state_impl final : axis_state<T>, axis_body<T> {
-    using axis_body<T>::axis_body;
-    void execute(std::complex<T>* data, span<const std::size_t> lo, span<const std::size_t> hi,
-                 T fct) const override {
-        axis_body<T>::execute(data, lo, hi, fct);
-    }
-};
-
-template<typename T>
-struct strides_state_impl final : strides_state<T>, strides_body<T> {
-    using strides_body<T>::strides_body;
-    [[nodiscard]] std::size_t size() const noexcept override { return strides_body<T>::size(); }
-    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst,
-             T fct) const override {
-        strides_body<T>::run(is_forward, src, dst, fct);
-    }
-};
-
-template<typename T>
-struct real_state_impl final : real_state<T>, real_body<T> {
-    using real_body<T>::real_body;
-    void forward(const T* in, std::complex<T>* out, T fct) const override {
-        real_body<T>::forward(in, out, fct);
-    }
-    void inverse(std::complex<T>* spec, T* out, T fct) const override {
-        real_body<T>::inverse(spec, out, fct);
-    }
-    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, T fct) const override {
-        real_body<T>::forward_many(in, idist, out, odist, howmany, fct);
-    }
-    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, T fct) const override {
-        real_body<T>::inverse_many(spec, idist, out, odist, howmany, fct);
-    }
-    [[nodiscard]] std::size_t real_size() const noexcept override {
-        return real_body<T>::real_size();
-    }
-    [[nodiscard]] std::size_t cplx_size() const noexcept override {
-        return real_body<T>::cplx_size();
-    }
-};
-
-template<typename T>
-struct r2r_state_impl final : r2r_state<T>, r2r_body<T> {
-    using r2r_body<T>::r2r_body;
-    [[nodiscard]] std::size_t size() const noexcept override { return r2r_body<T>::size(); }
-    void forward(const T* in, T* out, T fct) const override { r2r_body<T>::forward(in, out, fct); }
-    void inverse(const T* in, T* out, T fct) const override { r2r_body<T>::inverse(in, out, fct); }
-};
-
-#else // !ADM_DISPATCH: the states are the bodies
-
-template<typename T>
-struct plan_state : plan_body<T> {
-    using plan_body<T>::plan_body;
-};
-template<typename T>
-struct axis_state : axis_body<T> {
-    using axis_body<T>::axis_body;
-};
-
-template<typename T>
-struct strides_state : strides_body<T> {
-    using strides_body<T>::strides_body;
-};
-
-template<typename T>
-struct real_state : real_body<T> {
-    using real_body<T>::real_body;
-};
-
-template<typename T>
-struct r2r_state : r2r_body<T> {
-    using r2r_body<T>::r2r_body;
-};
-
-#endif // ADM_DISPATCH
-
 // The one-shots build the engine plan on the stack and route with effort::estimate. A public plan
 // adds a heap state to each call, the complex one also a shape vector and a lock, and at small n
 // these cost more than the transform.
-#ifdef ADM_DISPATCH
-template<typename T>
-using c2c_state = plan_state_impl<T>;
-template<typename T>
-using r2c_state = real_state_impl<T>;
-#else
-template<typename T>
-using c2c_state = plan_state<T>;
-template<typename T>
-using r2c_state = real_state<T>;
-#endif
-
 inline admiral::options one_shot_options(admiral::options opts) {
     opts.eff = admiral::effort::estimate;
     return opts;
@@ -525,7 +437,7 @@ void one_shot_1d(const std::complex<T>* in, std::complex<T>* out, std::size_t n,
                      opts.pin_threads)
             .execute(in, out, fct);
     else
-        c2c_state<T>(span<const std::size_t>(&n, 1), one_shot_options(opts))
+        plan_body<T>(span<const std::size_t>(&n, 1), one_shot_options(opts))
             .run(is_forward, in, out, fct);
 }
 
@@ -537,90 +449,55 @@ void one_shot_nd(std::complex<T>* data, span<const std::size_t> shape, bool is_f
                            opts.pin_threads)
             .execute(data, fct);
     else
-        c2c_state<T>(shape, one_shot_options(opts)).run(is_forward, data, fct);
+        plan_body<T>(shape, one_shot_options(opts)).run(is_forward, data, fct);
 }
 
 template<typename T>
 void one_shot_r2c(const T* in, std::complex<T>* out, span<const std::size_t> shape,
                   const admiral::options& opts, T fct) {
-    r2c_state<T>(shape, one_shot_options(opts)).forward(in, out, fct);
+    real_body<T>(shape, one_shot_options(opts)).forward(in, out, fct);
 }
 
 template<typename T>
 void one_shot_c2r(std::complex<T>* spec, T* out, span<const std::size_t> shape,
                   const admiral::options& opts, T fct) {
-    r2c_state<T>(shape, one_shot_options(opts)).inverse(spec, out, fct);
+    real_body<T>(shape, one_shot_options(opts)).inverse(spec, out, fct);
 }
-}
 
-#ifdef ADM_DISPATCH
-
-namespace detail {
-
-template<class Base, class Impl, class... A>
+template<class Base, class Body, class... A>
 std::unique_ptr<Base> make_state(A... a) {
-    return std::make_unique<Impl>(a...);
+    return std::make_unique<Body>(a...);
 }
+
+template<typename T>
+constexpr tier_ops<T> make_engine_ops() {
+    using S = span<const std::size_t>;
+    using std::size_t;
+    tier_ops<T> t{};
+    t.plan = &make_state<plan_state<T>, plan_body<T>, S, const options&>;
+    t.real = &make_state<real_state<T>, real_body<T>, S, const options&>;
+    if constexpr (is_simd_precision_v<T>) {
+        t.axis = &make_state<axis_state<T>, axis_body<T>, S, size_t, bool, const options&>;
+        t.strides = &make_state<strides_state<T>, strides_body<T>, size_t, size_t, size_t, size_t,
+                                size_t, size_t, const options&>;
+        t.r2r = &make_state<r2r_state<T>, r2r_body<T>, size_t, r2r_kind, size_t, const options&>;
+    }
+    t.one_1d = &one_shot_1d<T>;
+    t.one_nd = &one_shot_nd<T>;
+    t.one_r2c = &one_shot_r2c<T>;
+    t.one_c2r = &one_shot_c2r<T>;
+    return t;
+}
+
+template<typename T>
+inline constexpr tier_ops<T> engine_ops = make_engine_ops<T>();
 
 template<class Arch, typename T>
 const tier_ops<T>* tier_entry::operator()(Arch, T*) const noexcept {
-    static const tier_ops<T> ops = [] {
-        using S = span<const std::size_t>;
-        using std::size_t;
-        tier_ops<T> t{};
-        t.plan = &make_state<plan_state<T>, plan_state_impl<T>, S, const options&>;
-        t.real = &make_state<real_state<T>, real_state_impl<T>, S, const options&>;
-        if constexpr (is_simd_precision_v<T>) {
-            t.axis = &make_state<axis_state<T>, axis_state_impl<T>, S, size_t, bool,
-                                 const options&>;
-            t.strides = &make_state<strides_state<T>, strides_state_impl<T>, size_t, size_t,
-                                    size_t, size_t, size_t, size_t, const options&>;
-            t.r2r = &make_state<r2r_state<T>, r2r_state_impl<T>, size_t, r2r_kind, size_t,
-                                const options&>;
-        }
-        t.one_1d = &one_shot_1d<T>;
-        t.one_nd = &one_shot_nd<T>;
-        t.one_r2c = &one_shot_r2c<T>;
-        t.one_c2r = &one_shot_c2r<T>;
-        return t;
-    }();
-    return &ops;
+    return &engine_ops<T>;
 }
 
 }
-
-#else  // !ADM_DISPATCH: the public API definitions
-
-// Makes one State from the constructor arguments.
-template<class State>
-struct maker {
-    template<class... A>
-    auto operator()(A&&... a) const {
-        return std::make_unique<State>(std::forward<A>(a)...);
-    }
-};
-
-// The calls of api_members.hpp bound straight to this build's states.
-template<typename T>
-struct direct_ops {
-    static constexpr maker<detail::plan_state<T>> plan{};
-    static constexpr maker<detail::real_state<T>> real{};
-    static constexpr maker<detail::axis_state<T>> axis{};
-    static constexpr maker<detail::strides_state<T>> strides{};
-    static constexpr maker<detail::r2r_state<T>> r2r{};
-    static constexpr auto one_1d = &detail::one_shot_1d<T>;
-    static constexpr auto one_nd = &detail::one_shot_nd<T>;
-    static constexpr auto one_r2c = &detail::one_shot_r2c<T>;
-    static constexpr auto one_c2r = &detail::one_shot_c2r<T>;
-};
-
-template<typename T>
-direct_ops<T> ops() {
-    return {};
-}
-
-#endif  // ADM_DISPATCH
-
 }
 
 #include "admiral/detail/undef_macros.hpp"

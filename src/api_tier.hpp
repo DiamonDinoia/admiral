@@ -1,8 +1,9 @@
 #pragma once
 
-// The seam between the public API (api.cpp, built once at the floor ISA) and one engine tier
-// (cpp_api.hpp, built once per ISA tier). The public classes hold these bases; each tier
-// derives its own states from them, so a plan runs the tier that built it.
+// The seam between the public API (api_members.hpp) and the engine (cpp_api.hpp). The public
+// classes hold these bases and the engine derives its states from them. Under ADM_DISPATCH the
+// API builds once at the floor ISA and the engine once per ISA tier, so a plan runs the tier
+// that built it.
 
 #include "admiral/admiral.hpp"
 
@@ -61,7 +62,7 @@ struct r2r_state {
     virtual void inverse(const T* in, T* out, T fct) const = 0;
 };
 
-// One tier's entry points. axis, strides and r2r stay null for long double.
+// The entry points of one engine build. axis, strides and r2r stay null for long double.
 template<typename T>
 struct tier_ops {
     std::unique_ptr<plan_state<T>> (*plan)(span<const std::size_t>, const options&);
@@ -78,9 +79,9 @@ struct tier_ops {
     void (*one_c2r)(std::complex<T>*, T*, span<const std::size_t>, const options&, T);
 };
 
-// Called by the run-time dispatch mechanism of xsimd once per precision with the best available
-// Arch. Each tier TU defines it for its own xsimd::default_arch only, so the Arch in the mangled
-// name keeps the tiers apart.
+// The rest is for ADM_DISPATCH. xsimd's run-time dispatch calls this once per precision with the
+// best available Arch. Each tier TU defines it for its own xsimd::default_arch only, so the Arch
+// in the mangled name keeps the tiers apart.
 struct tier_entry {
     template<class Arch, typename T>
     const tier_ops<T>* operator()(Arch, T*) const noexcept;

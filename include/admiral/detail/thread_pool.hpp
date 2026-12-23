@@ -312,8 +312,8 @@ struct cpu_domain {
 // id: cores counts their physical cores, cpus holds `me` and the first row cpu of each other core.
 // cores is 0 when a node or its distance is unknown, or when the rows hold fewer than n cores.
 // A pool wider than one node, left to the kernel, takes cpus over the whole host while the data of
-// the caller sits in its node: f64 4096^2 with 32 workers on rome (8 nodes) takes 1.31x the time
-// of the two nearest nodes, f64 2048^2 with 64 on icelake (2 nodes) 1.11x.
+// the caller sits in its node. Ratio to the time of the nearest nodes. measured: Rome (8 nodes),
+// Icelake (2 nodes), 2026-12-13: 1.31 at f64 4096^2 with 32 workers, 1.11 at 2048^2 with 64.
 [[nodiscard]] inline cpu_domain nearest_nodes([[maybe_unused]] span<const pool_topo_row> rows,
                                               [[maybe_unused]] long long me,
                                               [[maybe_unused]] std::size_t n,
@@ -606,7 +606,8 @@ struct wake_family_row {
 
 // The destructor of a pool of nt threads stops and joins nt - 1 workers. Fitted constants, in the
 // cycles of the wake table: 14.7 us for the first worker and 2.65 us for each more, the least-
-// squares line of the medians 13, 21, 32 and 51 us at nt = 2, 4, 8 and 16 (Xeon w5-3435X).
+// squares line of the medians 13, 21, 32 and 51 us at nt = 2, 4, 8 and 16. measured: SPR,
+// 2026-12-12.
 [[nodiscard]] constexpr double pool_join_cyc(std::size_t nt) {
     return nt <= 1 ? 0.0 : 39.7e3 + 7.15e3 * static_cast<double>(nt - 2);
 }
@@ -645,11 +646,13 @@ struct wake_family_row {
 // the workers: pool_join_cyc.
 // serial_cyc: the time of the route that runs without threads, if not work_cyc.
 // worker_cyc: a price for each worker on top of the law (kPerCallWorkerCyc).
+// first_items: 0, or the work items of the first of two passes of about equal work, if they can
+// be fewer than the workers. A worker without an item has no work in that pass.
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t n, std::size_t total,
                                                   std::size_t dispatch_k, double work_cyc,
                                                   unsigned cls, std::size_t priced_bytes,
-                                                  double serial_cyc = 0.0,
-                                                  double worker_cyc = 0.0) {
+                                                  double serial_cyc = 0.0, double worker_cyc = 0.0,
+                                                  std::size_t first_items = 0) {
     if (n != 0) return n;
     if (total < kThreadMinElems || dispatch_k == 0)
         return 1;
@@ -669,7 +672,10 @@ struct wake_family_row {
     std::size_t best = 1;
     double best_t = serial_cyc != 0.0 ? serial_cyc : work_cyc;
     for (std::size_t nt = 2; nt <= Pmax; nt <<= 1) {
-        const double work = work_cyc / static_cast<double>(std::min(nt, knee));
+        const std::size_t busy = std::min(nt, knee);
+        const std::size_t first_busy = first_items != 0 ? std::min(busy, first_items) : busy;
+        const double work = 0.5 * (work_cyc / static_cast<double>(first_busy) +
+                                   work_cyc / static_cast<double>(busy));
         const double gh = work / static_cast<double>(dispatch_k);
         const bool pocket = gh < kPocketOnsetCyc && nt >= C0 / 2;
         double gap = pocket ? std::max(gh, kPocketTierCyc) : gh;
@@ -696,7 +702,8 @@ struct wake_family_row {
 // sleeping worker can take hundreds of microseconds to wake, and the caller waits for it. The
 // workers that are done keep spinning through that wait: if they slept too, the next dispatch
 // would wait for them, and the one after for the workers that slept during it. The budget is a
-// time, not a count of pauses: one pause takes 10 to 20 ns from host to host.
+// time, not a count of pauses: one pause takes 10 to 20 ns from host to host. measured: Genoa,
+// 2026-12-13. 40 us loses 9% to 10% at 2^18 to 2^20 (f64).
 inline constexpr std::chrono::microseconds kSpinTime{1000};
 // The budget when the pool workers awake in the process are as many as the cpus of a pool or more
 // (other busy plans, a width above the cpus). There a spinner takes the cpu of a thread with work,
@@ -909,8 +916,8 @@ private:
 
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t) noexcept { return 1; }
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t, std::size_t, std::size_t, double,
-                                                  unsigned, std::size_t, double = 0.0,
-                                                  double = 0.0) noexcept {
+                                                  unsigned, std::size_t, double = 0.0, double = 0.0,
+                                                  std::size_t = 0) noexcept {
     return 1;
 }
 [[nodiscard]] inline std::size_t large_route_pool_cap(std::size_t, std::size_t P) noexcept {

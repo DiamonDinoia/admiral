@@ -257,9 +257,18 @@ public:
                           : line_work_cyc<T>(size);
     }
 
+    // The width of the large route on a reused pool. Its first pass has one work item for each W
+    // rows of n1, so at f32 2^17 with 16 lanes it has work for 16 threads only.
+    static std::size_t large_width(std::size_t size, double worker_cyc = 0.0) {
+        constexpr std::size_t W = xsimd::batch<T>::size;
+        return resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0, 0.0,
+                                worker_cyc, (large_plan_split<T>(size).n1 + W - 1) / W);
+    }
+
     // The large work that the verdict of a cold pool prices against the line work. A buffer of
     // less than the L2 keeps the line route in its L2, and there the transposes and the workspace
-    // of the large route cost about as much as its leaves: twice large_work_cyc.
+    // of the large route cost about as much as its leaves. Ratio. measured: Rome, Genoa, Icelake,
+    // 2026-12-13: 1.3 to 3.7 times the work of the line route, where large_work_cyc gives 1.13.
     static double cold_work_cyc(std::size_t size) {
         const bool in_l2 = size * sizeof(std::complex<T>) < cpu_cache().l2;
         return (in_l2 ? 2.0 : 1.0) * large_work_cyc(size);
@@ -297,8 +306,7 @@ private:
         // kPerCallWorkerCyc for each worker. The priced law gives too narrow a width: the cold
         // streaming of a first transform, which the in-cache work model omits, falls with nt
         // faster than the price of the pool grows. The cap takes one buffer.
-        std::size_t nt = resolve_nthreads(0, size, kLargeDispatches, large_work_cyc(size), 0, 0,
-                                          0.0, cold ? kPerCallWorkerCyc : 0.0);
+        std::size_t nt = large_width(size, cold ? kPerCallWorkerCyc : 0.0);
         if (cold) {
             const std::size_t bytes = size * sizeof(std::complex<T>);
             nt = resolve_nthreads(0, size, kLargeDispatches, cold_work_cyc(size), 0, bytes,
@@ -474,7 +482,7 @@ private:
     }
 
     // Runs the serial dif-vs-four_step_large ladder on this host. The probe is bounded by
-    // construction (3 rungs, <= 4 timed rounds per arm per rung, one warmup each). Public as
+    // construction (3 rungs, kLargeRouteProbeRuns runs per arm per rung). Public as
     // the probe's test entry point; the lazy path goes through large_route_serial_bytes.
 public:
     ADM_NOINLINE static std::size_t probe_large_route_serial();
@@ -710,7 +718,10 @@ plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthre
 
     if (nc < 2 && !race_chains) return pick;
 
-    std::vector<std::complex<T>> in(size), out(size);
+    // dif_execute_in_place takes two scratch buffers where out is span_align aligned, else four,
+    // and the fastest chain differs between the two forms. The race times the first form.
+    std::vector<std::complex<T>, xsimd::aligned_allocator<std::complex<T>, span_align<T>>> in(size),
+        out(size);
     for (std::size_t i = 0; i < size; ++i)
         in[i] = {T(0.5 * int(i % 7) - 1), T(0.25 * int(i % 5) - 0.5)};
 
@@ -821,10 +832,8 @@ ADM_ALWAYS_INLINE void plan_impl<T>::race_dif_chains(std::size_t size, bool is_f
 // chain on this host. Input: none, the ladder follows sizeof(T). Output: the line in bytes.
 // Needed by large_route_serial_bytes, which runs it once per process and precision.
 // The walk starts at the lowest rung, the cheapest one, and stops at the first rung that
-// four_step wins. Per rung: build both forced plans once, one untimed warmup and one timed run
-// per arm, plus one more run, min per arm, when the ratio lands inside
-// 1 +- kLargeRouteProbeAmbigTol. An arm that throws leaves the ladder to dif.
-// Measured on Rome and Icelake, 2026-12-22: 1, 2, 3 and 5 runs find the same line.
+// four_step wins. Per rung: build both forced plans once, then kLargeRouteProbeRuns runs per arm,
+// min per arm. An arm that throws leaves the ladder to dif.
 template<typename T>
 std::size_t plan_impl<T>::probe_large_route_serial() {
     constexpr std::size_t elem = sizeof(std::complex<T>);
@@ -835,6 +844,9 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
         // The arms run unnormalized in place on buf, and two forward passes scale the data by n,
         // so nonzero data overflows float after about a dozen passes: the flags reach the caller
         // (numpy warns). Zeros stay zero, and the kernels run the same instructions.
+        // glibc does not align buf to span_align, so the dif arm touches five buffers. In place on
+        // an aligned one it touches three, less than a call out of place, and wins rungs that such
+        // a call loses. measured: Rome, 2026-12-23, f64 2^19.
         std::vector<std::complex<T>> buf(n);
         plan_impl<T> dif(n, true, route_kind::iterative_dif, 1);
         plan_impl<T> fs(n, true, route_kind::four_step_large, 1);
@@ -843,10 +855,8 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
             p.execute(buf.data(), buf.data());
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         };
-        time(dif);
-        time(fs);
         double bd = time(dif), bf = time(fs);
-        if (std::abs(bf / bd - 1.0) <= detail::kLargeRouteProbeAmbigTol) {
+        for (int run = 1; run < detail::kLargeRouteProbeRuns; ++run) {
             bd = (std::min)(bd, time(dif));
             bf = (std::min)(bf, time(fs));
         }

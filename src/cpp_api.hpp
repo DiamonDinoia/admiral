@@ -94,7 +94,8 @@ private:
 // bits. `staged` false (a set width, or a measured effort) builds the warm form only. The
 // cold form lives as long as the plan: a caller can still run on it, and a cold form with a
 // pool keeps its idle workers. These sleep before the warm build starts its own pool
-// (thread_pool::rest). A warm build that throws leaves the next run to try it again.
+// (thread_pool::rest). If the warm build throws (no thread or no memory left), the plan keeps the
+// cold form.
 template<typename T>
 class staged_slot {
 public:
@@ -117,10 +118,13 @@ public:
         }
         const T* form = c;
         if (c->wants_warm())
-            form = &warm.get([&] {
-                c->rest();
-                return make(pool_price::warm);
-            });
+            try {
+                form = &warm.get([&] {
+                    c->rest();
+                    return make(pool_price::warm);
+                });
+            } catch (...) {
+            }
         last.store(form, std::memory_order_release);
         return *form;
     }
@@ -139,8 +143,7 @@ struct plan_body final : plan_state<T> {
     bool pin_threads;
 
     // Both halves build on first use, not in the constructor: one numpy call runs one
-    // direction, so an eager build would pay for the unused twin. The deferred build fills
-    // the same tables, so outputs stay bit-identical.
+    // direction, so an eager build would pay for the unused twin.
     const nd_runtime_plan<T>& lazy_dir(bool is_forward) const {
         const staged_slot<nd_runtime_plan<T>>& sl = is_forward ? fwd : inv;
         // The hot path takes the built half with no builder materialised: the builder's

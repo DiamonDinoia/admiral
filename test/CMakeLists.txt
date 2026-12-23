@@ -162,6 +162,11 @@ function(adm_add_test name source)
         else()
             catch_discover_tests(${name} ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 90)
         endif()
+    elseif(name STREQUAL "test_threads" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # The [spin] cases time the workers against the clock, so no other test runs beside them.
+        # Only Linux has them, and a discovery that finds no case fails.
+        catch_discover_tests(${name} ADD_TAGS_AS_LABELS TEST_SPEC "~[spin]")
+        catch_discover_tests(${name} ADD_TAGS_AS_LABELS TEST_SPEC "[spin]" PROPERTIES RUN_SERIAL TRUE)
     else()
         catch_discover_tests(${name} ADD_TAGS_AS_LABELS)
     endif()

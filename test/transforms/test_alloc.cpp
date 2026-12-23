@@ -16,11 +16,16 @@
 #include "utils/reference.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <functional>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -30,6 +35,9 @@
 
 // MSVC spells the noinline attribute differently, and an over-aligned block there must go back
 // through `_aligned_free`.
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 #if defined(_MSC_VER)
 #include <malloc.h>
 #define COUNTED_NOINLINE __declspec(noinline)
@@ -177,6 +185,142 @@ TEST_CASE("nd plans reach zero steady-state scratch allocations", "[alloc][scrat
         }
     }
 }
+
+// A sanitizer keeps a freed block out of use.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define ADM_TEST_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define ADM_TEST_SANITIZED 1
+#endif
+#endif
+
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) &&                         \
+    !defined(ADM_TEST_SANITIZED)
+// A block that loses its pages faults all of them again in each call: the bytes of the last call
+// show that the pages stay. A block on 2 MiB pages makes the streams of a dif pass fall into few
+// sets of L2. The kernel shows MADV_NOHUGEPAGE as the flag "nh" of the mapping.
+TEST_CASE("a scratch block between the snmalloc bands keeps its pages, and they are small",
+          "[alloc][scratch]") {
+    using namespace admiral::detail;
+    const auto small_pages = [](std::uintptr_t a) {
+        std::ifstream maps("/proc/self/smaps");
+        bool here = false;
+        for (std::string line; std::getline(maps, line);) {
+            unsigned long long lo = 0, hi = 0;
+            if (std::sscanf(line.c_str(), "%llx-%llx ", &lo, &hi) == 2)
+                here = lo <= a && a < hi;
+            else if (here && line.rfind("VmFlags:", 0) == 0)
+                return line.find(" nh") != std::string::npos;
+        }
+        return false;
+    };
+    // A static object can run a transform at exit, after the spare blocks of this thread are gone:
+    // a block that is not mapped ends the process with a signal.
+    static const struct at_exit {
+        ~at_exit() {
+            void* const p = scratch_alloc(std::size_t{600} << 10, 64);
+            std::memset(p, 1, std::size_t{600} << 10);
+            scratch_free(p, 64);
+        }
+    } use_at_exit;
+    // Fill the allocator with spare blocks that fit none of the sizes below.
+    void* other[12];
+    for (void*& p : other)
+        p = scratch_alloc(std::size_t{4} << 20, 64);
+    for (void* p : other)
+        scratch_free(p, 64);
+    // A kernel without huge pages and an emulator do not show the flag.
+    const std::size_t len = std::size_t{1} << 20;
+    void* const m =
+        ::mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(m != MAP_FAILED);
+    ::madvise(m, len, MADV_NOHUGEPAGE);
+    const bool visible = small_pages(reinterpret_cast<std::uintptr_t>(m));
+    ::munmap(m, len);
+    if (!visible)
+        std::printf("scratch pages: the kernel shows no page flag, so this part decides nothing\n");
+    for (const std::size_t kib : {std::size_t{600}, std::size_t{1100}, std::size_t{8192 + 16}}) {
+        CAPTURE(kib);
+        for (int call = 0; call < 4; ++call) {
+            // Two live blocks: a transform can hold one for its route and one for its leaf.
+            unsigned char* pair[2];
+            for (unsigned char*& p : pair) {
+                p = static_cast<unsigned char*>(scratch_alloc(kib << 10, 64));
+                const auto a = reinterpret_cast<std::uintptr_t>(p);
+                REQUIRE(a % 64 == 0);
+                CHECK(small_pages(a) == visible);
+                if (call > 0)
+                    CHECK(std::count(p, p + (kib << 10), 0xa5) ==
+                          static_cast<std::ptrdiff_t>(kib << 10));
+                std::memset(p, 0xa5, kib << 10);
+            }
+            for (unsigned char* const p : pair)
+                scratch_free(p, 64);
+        }
+    }
+}
+
+#if ADM_THREADS
+// The pool of a plan ends with the plan, so blocks that outlive their thread would pile up.
+TEST_CASE("a thread that ends unmaps its spare scratch blocks", "[alloc][scratch][threads]") {
+    const auto resident_kib = [] {
+        std::ifstream status("/proc/self/status");
+        for (std::string line; std::getline(status, line);)
+            if (line.rfind("VmRSS:", 0) == 0)
+                return std::stol(line.substr(6));
+        return 0L;
+    };
+    constexpr std::size_t block = std::size_t{8} << 20;
+    long before = 0;
+    for (int t = 0; t < 21; ++t) {
+        if (t == 1)
+            before = resident_kib(); // the first thread can leave a stack and an arena
+        std::thread([] {
+            void* const p = admiral::detail::scratch_alloc(block, 64);
+            std::memset(p, 1, block);
+            admiral::detail::scratch_free(p, 64);
+        }).join();
+    }
+    REQUIRE(before > 0);
+    CHECK(resident_kib() - before < static_cast<long>(2 * block >> 10)); // 160 MiB if all stay
+}
+#endif
+#endif
+
+#if ADM_THREADS
+// More blocks at a time than the allocator keeps, on more than one thread: no two live blocks
+// can share memory.
+TEST_CASE("live scratch blocks between the snmalloc bands are apart", "[alloc][scratch]") {
+    using namespace admiral::detail;
+    const auto worker = [](unsigned char tag, std::atomic<int>& bad) {
+        for (std::size_t round = 0; round < 20; ++round) {
+            std::array<std::pair<unsigned char*, std::size_t>, 12> live;
+            for (std::size_t i = 0; i < live.size(); ++i) {
+                const std::size_t bytes = (std::size_t{600} + 300 * ((i + round) % 5)) << 10;
+                live[i] = {static_cast<unsigned char*>(scratch_alloc(bytes, 64)), bytes};
+                for (std::size_t at = 0; at < bytes; at += 4096)
+                    live[i].first[at] = static_cast<unsigned char>(tag + i);
+                live[i].first[bytes - 1] = static_cast<unsigned char>(tag + i);
+            }
+            for (std::size_t i = 0; i < live.size(); ++i) {
+                const auto [p, bytes] = live[i];
+                for (std::size_t at = 0; at < bytes; at += 4096)
+                    bad += p[at] != static_cast<unsigned char>(tag + i);
+                bad += p[bytes - 1] != static_cast<unsigned char>(tag + i);
+                scratch_free(p, 64);
+            }
+        }
+    };
+    std::atomic<int> bad{0};
+    std::vector<std::thread> threads;
+    for (unsigned char t = 0; t < 4; ++t)
+        threads.emplace_back(worker, static_cast<unsigned char>(1 + 50 * t), std::ref(bad));
+    for (std::thread& t : threads)
+        t.join();
+    CHECK(bad == 0);
+}
+#endif
 
 // A plan_impl on the threaded large route allocates its N-element workspace in each execute. A
 // 1-D plan takes that workspace from the arena of its nd plan, in place, out of place and in the

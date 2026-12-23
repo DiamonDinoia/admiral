@@ -599,7 +599,9 @@ TEMPLATE_TEST_CASE("effort::measure races the large route serially past the cost
     CAPTURE(est_ns, est_route, exec_ns, meas_ns, meas_route);
 
     REQUIRE(est_route == "four_step_large");  // the regime the case is about
-    REQUIRE(meas_ns > est_ns + 2.0 * exec_ns);
+    // The race runs the elected route twice at least, and a build without a race runs nothing.
+    // One transform is the bar, because the speed of a shared runner changes between the samples.
+    REQUIRE(meas_ns > est_ns + exec_ns);
 }
 
 TEST_CASE("plan construction sweeps n = 2..4096 and the gate sizes", "[plan][sweep]") {

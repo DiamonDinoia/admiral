@@ -44,11 +44,16 @@
 
 #include <cstdlib>
 #include <cstring>
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 #endif
 
 #include <atomic>
 #include <cstddef>
 #include <new>
+#include <utility>
 
 namespace admiral {
 namespace detail {
@@ -88,6 +93,58 @@ bool use_system_alloc() noexcept {
 // free that runs before any snmalloc allocation must not ask. The flag only ever goes false to
 // true, and it is set before the pointer escapes, so every snmalloc pointer sees it set.
 std::atomic<bool> g_snmalloc_live{false};
+
+#if defined(__linux__)
+// The blocks between the snmalloc bands are mappings of 4 KiB pages. A dif pass reads streams at
+// power-of-two strides. On a 2 MiB page the streams of one pass fall into few sets of L2, and a
+// transform takes up to 2.1 times as long (measured: EPYC 7742, f32 2^18, 2026-12-23). The
+// kernel spreads 4 KiB pages over the sets.
+// A free block waits in its thread for the next call, which then faults no page. The first word of
+// a mapping is its length.
+struct spare_blocks {
+    std::size_t* block[4];
+    bool closed;
+};
+// No destructor: a plan of static storage frees its tables after the thread_local objects of the
+// main thread are gone.
+thread_local spare_blocks t_spare{};
+
+struct spare_unmapper {
+    ~spare_unmapper() {
+        t_spare.closed = true;
+        for (std::size_t*& spare : t_spare.block)
+            if (std::size_t* const m = std::exchange(spare, nullptr))
+                ::munmap(m, *m);
+    }
+};
+
+void unmap_or_keep(std::size_t* m) noexcept {
+    static thread_local spare_unmapper at_thread_exit;
+    if (!t_spare.closed) {
+        // The new block goes first and the oldest one leaves, so sizes that no call asks for
+        // any more do not stay.
+        for (std::size_t*& spare : t_spare.block) {
+            std::swap(m, spare);
+            if (m == nullptr)
+                return;
+        }
+    }
+    ::munmap(m, *m);
+}
+
+// A spare block of len to 2 * len bytes, else a new mapping.
+std::size_t* map_block(std::size_t len) {
+    for (std::size_t*& spare : t_spare.block)
+        if (spare != nullptr && *spare >= len && *spare / 2 <= len)
+            return std::exchange(spare, nullptr);
+    void* const m =
+        ::mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (m == MAP_FAILED)
+        throw std::bad_alloc();
+    ::madvise(m, len, MADV_NOHUGEPAGE);
+    return new (m) std::size_t(len);
+}
+#endif
 #endif
 }  // namespace
 
@@ -101,16 +158,26 @@ inline constexpr std::size_t kSnmallocSmallMaxBytes = std::size_t{512} << 10;
 void* scratch_alloc(std::size_t bytes, std::size_t align) {
     g_scratch_allocs.fetch_add(1, std::memory_order_relaxed);
 #ifndef ADM_SCRATCH_SYSTEM_ALLOC
-    if (!use_system_alloc() && (bytes >= kSnmallocMinBytes || bytes <= kSnmallocSmallMaxBytes)) {
-        void* p = snmalloc::libc::memalign(align, bytes);
-        if (p != nullptr) g_snmalloc_live.store(true, std::memory_order_release);
+    if (!use_system_alloc()) {
+        if (bytes >= kSnmallocMinBytes || bytes <= kSnmallocSmallMaxBytes) {
+            void* p = snmalloc::libc::memalign(align, bytes);
+            if (p != nullptr)
+                g_snmalloc_live.store(true, std::memory_order_release);
+            return p;
+        }
+#if defined(__linux__)
+        // The word below the block keeps the start of the mapping.
+        std::size_t* const raw = map_block(bytes + align);
+        void* const p = reinterpret_cast<char*>(raw) + align;
+        static_cast<void**>(p)[-1] = raw;
         return p;
+#endif
     }
 #endif
     return ::operator new[](bytes, std::align_val_t{align});
 }
 
-// The alignment comes back in because an over-aligned ::operator new[] must be paired with the
+// The alignment comes back in because the over-aligned ::operator new[] must be paired with the
 // over-aligned ::operator delete[]. It is a compile-time constant at every call site.
 void scratch_free(void* p, std::size_t align) noexcept {
 #ifndef ADM_SCRATCH_SYSTEM_ALLOC
@@ -120,6 +187,12 @@ void scratch_free(void* p, std::size_t align) noexcept {
         snmalloc::libc::free(p);
         return;
     }
+#if defined(__linux__)
+    if (p != nullptr && !use_system_alloc()) {
+        unmap_or_keep(static_cast<std::size_t**>(p)[-1]);
+        return;
+    }
+#endif
 #endif
     ::operator delete[](p, std::align_val_t{align});
 }

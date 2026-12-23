@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -34,6 +33,8 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <sched.h>
+#include <sys/resource.h>
+#include <system_error>
 #endif
 
 namespace {
@@ -46,6 +47,7 @@ std::string shape_str(const std::vector<std::size_t>& s) {
 
 constexpr std::size_t kNthreads = 4;
 
+#if defined(__linux__)
 // The large-route pool cap from its definition, for one buffer of `bytes`: the cores of the L3
 // of the caller while each holds its slice in its L2, else the cores of the NUMA node of the
 // caller, at most the memory cores of the host row.
@@ -63,7 +65,6 @@ std::size_t large_route_cap_replica(std::size_t bytes, std::size_t P) {
     return std::min({P, node != 0 ? node : P, mem});
 }
 
-    #if defined(__linux__)
 // A pinned pool worker's Cpus_allowed_list is one number; the ambient mask, or an
 // incidental non-pool thread another library spawned, is wider or unreadable.
 std::vector<int> live_tids() {
@@ -71,8 +72,9 @@ std::vector<int> live_tids() {
     DIR* d = opendir("/proc/self/task");
     if (d == nullptr) return tids;
     while (dirent* e = readdir(d))
-        if (std::isdigit(static_cast<unsigned char>(e->d_name[0])))
-            tids.push_back(std::atoi(e->d_name));
+        // "." and ".." read 0, and so does a thread that ends.
+        if (const int tid = std::atoi(e->d_name); tid != 0)
+            tids.push_back(tid);
     closedir(d);
     std::sort(tids.begin(), tids.end());
     return tids;
@@ -331,6 +333,10 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
                 resolve_nthreads(0, big, 1, 1e8, 1, 0));
         REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 0.0, kPerCallWorkerCyc) <=
                 resolve_nthreads(0, big, 1, 1e8, 1, 0));
+        // One item in the first pass keeps half of the work on one thread, so no width beats a
+        // serial time of 0.45 of the work. Without the limit four threads do.
+        REQUIRE(resolve_nthreads(0, big, 1, 1e8, 1, 0, 0.45e8, 0.0, 1) == 1);
+        REQUIRE((P < 4 || resolve_nthreads(0, big, 1, 1e8, 1, 0, 0.45e8) > 1));
     }
 
     for (std::size_t lg = 15; lg < 34; ++lg)
@@ -444,9 +450,7 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     }
 
     const auto fsl_pick = [&](std::size_t lg) {
-        using PI = admiral::detail::plan_impl<double>;
-        const std::size_t n = std::size_t{1} << lg;
-        return resolve_nthreads(0, n, PI::kLargeDispatches, PI::large_work_cyc(n), 0, 0);
+        return admiral::detail::plan_impl<double>::large_width(std::size_t{1} << lg);
     };
     const auto sq2_pick = [&](std::size_t e) {
         const std::size_t n = std::size_t{1} << e;
@@ -462,6 +466,9 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     if (P == 64 && C0 == 32) {
         REQUIRE(fsl_pick(17) == 32);
         REQUIRE(fsl_pick(20) == 32);
+        // f32 2^17 = 256 x 512: with 16 lanes the first pass has 16 work items.
+        REQUIRE(admiral::detail::plan_impl<float>::large_width(std::size_t{1} << 17) ==
+                (xsimd::batch<float>::size == 16 ? 16 : 32));
         REQUIRE(sq2_pick(10) == 32);
         REQUIRE(sq2_pick(11) == 64);
     }
@@ -501,8 +508,7 @@ TEST_CASE("auto large-route width under effort::fast: the law, capped per buffer
                                                  admiral::detail::line_work_cyc<double>(n)) > 1;
     };
     const auto warm_law = [](std::size_t n, double worker_cyc) {
-        return admiral::detail::resolve_nthreads(0, n, PI::kLargeDispatches, PI::large_work_cyc(n),
-                                                 0, 0, 0.0, worker_cyc);
+        return PI::large_width(n, worker_cyc);
     };
     std::vector<std::size_t> sizes{N / 2, N, 2 * N};
     for (std::size_t c = std::size_t{1} << 15; c <= std::size_t{1} << 22; c <<= 1) {
@@ -800,7 +806,7 @@ TEST_CASE("rest puts the idle workers to sleep at once, and a dispatch ends the 
     // worker sleeps, long before that. The next dispatch clears the rest: its workers spin again.
     using clk = std::chrono::steady_clock;
     using admiral::detail::awake_pool_workers;
-    constexpr std::chrono::microseconds awake{800}, lag{200};
+    constexpr std::chrono::microseconds lag{200};
     if (admiral::detail::resolve_nthreads(0) < 4)
         SKIP("under 4 cpus a pool of 4 is crowded");
     admiral::detail::thread_pool pool(4);
@@ -818,19 +824,19 @@ TEST_CASE("rest puts the idle workers to sleep at once, and a dispatch ends the 
     }
     INFO("best rest " << best_us << " us");
     REQUIRE(best_us < 400.0); // well before the end of the spin: the workers obey the rest
-    pool.parallel_for(4, empty);
-    const auto t1 = clk::now();
-    while (clk::now() - t1 < lag) {
+    std::size_t spinning = 0;
+    for (int k = 0; k < 20 && spinning < 3; ++k) { // a loaded host can wake a worker after the lag
+        pool.rest();
+        pool.parallel_for(4, empty);
+        const auto t1 = clk::now();
+        while (clk::now() - t1 < lag) {
+        }
+        spinning = std::max(spinning, awake_pool_workers().load());
     }
-    const std::size_t spinning = awake_pool_workers().load();
-    const bool in_spin = clk::now() - t1 + lag < awake;
-    if (in_spin)
-        REQUIRE(spinning == 3); // the dispatch cleared the rest
-    std::printf("rest: 3 workers asleep %.0f us after rest(), best of 5; after the next dispatch "
-                "%zu of 3 spin at %.0f us%s\n",
-                best_us, spinning,
-                std::chrono::duration<double, std::micro>(clk::now() - t1).count(),
-                in_spin ? "" : " (preempted: no verdict)");
+    REQUIRE(spinning == 3); // the dispatch cleared the rest
+    std::printf("rest: 3 workers asleep %.0f us after rest(), best of 5; %zu of 3 spin %d us after "
+                "the next dispatch\n",
+                best_us, spinning, static_cast<int>(lag.count()));
 }
 
 TEST_CASE("cold large-route verdict: the priced law against the line work, per length",
@@ -914,15 +920,12 @@ TEST_CASE("a plan follows the state of its pool: cold first run, warm later runs
         // dispatch build this file computes the law of the floor tier, and plan<double> runs the
         // tier of the host. Their widths differ, so there the length is one that the half-L2 guard
         // keeps serial in each tier, and the width of run 2 is checked against no law.
-        #ifdef ADM_DISPATCH
+#ifdef ADM_DISPATCH
     constexpr bool same_tier = false;
-        #else
+#else
     constexpr bool same_tier = true;
-        #endif
-    const auto free_nt = [](std::size_t c) {
-        return admiral::detail::resolve_nthreads(0, c, PI::kLargeDispatches, PI::large_work_cyc(c),
-                                                 0, 0);
-    };
+#endif
+    const auto free_nt = [](std::size_t c) { return PI::large_width(c); };
     const auto warm_large = [](std::size_t c) {
         return PI(c, true, 0, nullptr, admiral::effort::estimate, false, nullptr, pool_price::warm)
                    .route() == PI::route_kind::four_step_large;
@@ -1032,6 +1035,36 @@ TEST_CASE("a plan follows the state of its pool: cold first run, warm later runs
         p.forward(in.data(), out.data());
         REQUIRE(spawned_since(before) == warm_nt - 1);
     }
+    // The user has no thread left at run 1, so the warm pool does not start: the plan keeps its
+    // cold form.
+    {
+        const admiral::plan<double> p(n, admiral::options{});
+        p.forward(in.data(), out.data());
+        std::fill(out.begin(), out.end(), std::complex<double>{});
+        rlimit limit{};
+        REQUIRE(getrlimit(RLIMIT_NPROC, &limit) == 0);
+        const rlimit none{1, limit.rlim_max};
+        REQUIRE(setrlimit(RLIMIT_NPROC, &none) == 0);
+        bool refused = false, ran = false;
+        try {
+            std::thread([] {}).join();
+        } catch (const std::system_error&) {
+            refused = true;
+        }
+        try {
+            p.forward(in.data(), out.data());
+            ran = true;
+        } catch (const std::exception&) {
+        }
+        REQUIRE(setrlimit(RLIMIT_NPROC, &limit) == 0);
+        if (!refused)
+            std::printf("staged: this user has no thread limit, so the refused pool is untested\n");
+        REQUIRE(ran);
+        double err = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+            err = std::max(err, std::abs(out[i] - ref[i]));
+        REQUIRE(err <= 1e-12 * scale);
+    }
 }
 
 TEST_CASE("a staged plan rests its cold pool before it starts the warm pool",
@@ -1121,7 +1154,7 @@ TEST_CASE("a staged plan rests its cold pool before it starts the warm pool",
                 "within the cold spin\n",
                 tested[1], tested[2], in_spin);
 }
-    #endif // __linux__
+#endif // __linux__
 
 TEST_CASE("pool pinning: mapping, and the pin flag pins spawned workers only",
           "[threads][poolpin]") {
@@ -1600,7 +1633,7 @@ TEST_CASE("options::pin_threads reaches the r2c/c2r one-shot pool", "[threads][p
     admiral::inverse(spec.data(), out.data(), admiral::span<const std::size_t>(shape), opts);
     REQUIRE(pin_witnesses.load(std::memory_order_relaxed) > before_inv);
 }
-    #endif // __linux__
+#endif // __linux__
 
 // ---------------------------------------------------------------------------
 // Concurrent-execute safety: two threads on ONE plan with separate buffers

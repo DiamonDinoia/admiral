@@ -427,14 +427,13 @@ inline constexpr std::size_t kLargeRouteProbeLadderF32[] = {std::size_t{8} << 20
 inline constexpr std::size_t kLargeRouteProbeLadderCount = 3;
 
 // Side rule. A rung keeps the dif side unless four_step CLEARLY wins: a ratio within
-// 1 +- kLargeRouteProbeTieTol is a tie, and a tie goes dif-side. The probe re-samples once any
-// rung whose first-pass ratio lands inside the wider kLargeRouteProbeAmbigTol band,
-// min-accumulated: a single timed sample on a wandering-clock host can mis-read the ratio, and
-// the re-sample round pulls it back to the per-arm min.
+// 1 +- kLargeRouteProbeTieTol is a tie, and a tie goes dif-side.
 // Ratio. measured: Rome, Icelake, Genoa, 2026-09.
 inline constexpr double kLargeRouteProbeTieTol = 0.05;
-// Ratio. measured: Rome, Icelake, Genoa, 2026-09.
-inline constexpr double kLargeRouteProbeAmbigTol = 0.10;
+// Runs per arm of a rung. In a fresh process the first run of the dif arm faults the pages of its
+// scratch, and with a malloc that moves the block the second run does too.
+// Runs. measured: Rome, Icelake, Genoa, 2026-12-23, 20 fresh processes for each count.
+inline constexpr int kLargeRouteProbeRuns = 3;
 
 [[nodiscard]] constexpr bool large_route_rung_dif_side(double fs_over_dif) {
     return fs_over_dif > 1.0 - kLargeRouteProbeTieTol;
@@ -622,7 +621,8 @@ void fsl_ws_s2(const std::complex<T>* ws, std::complex<T>* out, std::size_t n1,
 
 // w^(i step / den) for i < n, rounded as sincos_turns rounds. Where sincos_turns runs the long
 // double fold, entry b + l is the long double product of the anchor at b (every B entries) and
-// the seed at l < B: 2 sqrt(n) folds in place of n, each entry within one T ulp of sincos_turns.
+// the seed at l < B: 2 sqrt(n) folds in place of n, each entry within 0.26 epsilon of T from the
+// exact value (absolute; a correctly rounded entry: 0.25).
 template<typename T, bool Forward>
 void twist_row(std::size_t step, std::size_t den, std::size_t n, std::complex<T>* out) {
     const auto entry = [](double sn, double cs) {

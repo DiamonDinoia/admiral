@@ -24,7 +24,7 @@ static_assert(smallest_radix(25) == 5);
 static_assert(smallest_radix(49) == 7);
 static_assert(smallest_radix(121) == 11);
 static_assert(smallest_radix(13) == 13);
-static_assert(codelet_radix(32) == 8);
+static_assert(codelet_radix(32) == 4);
 static_assert(codelet_radix(60) == 5);
 static_assert(codelet_radix(16) == 4);
 
@@ -359,7 +359,7 @@ TEST_CASE("ct_math helpers evaluate at runtime too", "[coverage][ct_math]") {
     REQUIRE(rt(121) == 11);
 
     auto cr = [](std::size_t n) { volatile std::size_t v = n; return codelet_radix(v); };
-    REQUIRE(cr(32) == 8);
+    REQUIRE(cr(32) == 4);
     REQUIRE(cr(60) == 5);
     REQUIRE(cr(16) == 4);
 

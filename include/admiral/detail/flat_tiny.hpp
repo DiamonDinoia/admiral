@@ -40,7 +40,7 @@ template<unsigned N, typename V>
     if constexpr (N == 4 || N == 8) return B == 8u && (W == 2u || W == 4u);
     else return false;
 }
-// Admission. measured: CPU not recorded, date not recorded.
+// Admission. measured: SPR, Rome, Icelake, 2026-12-22.
 template<unsigned N, typename V>
 inline constexpr bool kFlatTiny =
     XSIMD_TARGET_X86 != 0 && (N & (N - 1u)) == 0u && ft_shape<N, V>() &&

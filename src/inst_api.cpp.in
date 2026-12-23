@@ -13,9 +13,10 @@ namespace admiral {
 
 namespace {
 
+// "!= 0" in a nested #if: a bare 1 repeats the text of the enclosing #if, which clang-tidy reports.
 template<typename T>
 const detail::tier_ops<T>& ops() {
-#if @ADM_API_ENGINE@
+#if @ADM_API_ENGINE@ != 0
     return detail::engine_ops<T>;
 #else
     return *detail::tier_slot<T>();
@@ -28,7 +29,6 @@ const detail::tier_ops<T>& ops() {
 
 template class ADM_API_INST plan<@T@>;
 template class ADM_API_INST plan_r2c<@T@>;
-// "!= 0": a bare 1 repeats the text of the enclosing #if, which clang-tidy reports.
 #if @ADM_T_SIMD@ != 0
 template class ADM_API_INST axis_plan<@T@>;
 template class ADM_API_INST strides_plan<@T@>;

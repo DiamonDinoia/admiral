@@ -7,7 +7,7 @@
 A C++20 FFT library, buildable at C++17. It has complex and real transforms of any size, in 1-D and N-D, for `float`, `double` and `long double`, with optional multithreading. One compiled engine serves three interfaces: C++, C and a drop-in FFTW subset.
 
 - Any size and rank. Compiled codelets cover sizes 2 to 64, and 65, 85, 100, 120, 143 and 360. Sanitizer builds compile only 2 to 16 and 45. Primes and awkward composites use the same engine as powers of two.
-- Each plan picks its route. `effort::estimate` uses a fitted cost model. A serial plan above 2 MiB of complex f64 data (4 MiB for f32) also runs a timing probe, once per process. The probe answer picks the large route up to 32 MiB (64 MiB for f32). `effort::measure` also times the close candidates at plan time. There are no wisdom files.
+- Each plan picks its route. `effort::estimate` uses a cost model. A serial plan above 2 MiB of complex f64 data (4 MiB for f32) also runs a timing probe, once per process. The probe answer picks the large route up to 32 MiB (64 MiB for f32). `effort::measure` also times the close candidates at plan time. There are no wisdom files.
 - FFTW code recompiles against `<admiral/fftw3.h>` with the same calls and flags.
 - Plans run serially below 2^15 elements. With `nthreads = 0`, the pool width grows with the transform size.
 

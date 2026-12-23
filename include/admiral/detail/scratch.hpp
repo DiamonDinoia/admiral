@@ -26,7 +26,7 @@ inline constexpr std::size_t kThreadStack = 512 * 1024;
 #endif
 
 // Stack the caller keeps for its own frames: numpy's thread calls need less than this.
-// Bytes. guess: no receipt.
+// Bytes. derived: half of the smallest kThreadStack.
 inline constexpr std::size_t kCallerStack = 32 * 1024;
 
 inline constexpr std::size_t SBO_PAD = 16;

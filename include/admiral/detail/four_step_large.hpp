@@ -9,7 +9,6 @@
 #include "cache.hpp"
 #include "cxx_compat.hpp"
 #include "dif_driver.hpp"
-#include "four_step.hpp"
 #include "math.hpp"
 #include "portable_trig.hpp"
 #include "scratch.hpp"
@@ -31,10 +30,9 @@ namespace detail {
 // Rows. derived: a B x B panel holds both tiles of a pair in L1.
 constexpr std::size_t four_step_tblock = 32;
 
-// Where the streaming transpose starts to pay, in multiples of L3. The sign of the gain flips
-// between 1.36x and 2.71x of L3, and 2 is the geometric middle of that bracket. Re-derive it
-// on any host class before trusting it there.
-// Ratio. measured: Xeon w5-3435X (SPR), date not recorded.
+// Where the streaming transpose starts to pay, in multiples of L3.
+// Ratio. measured: SPR, Rome, Icelake, Genoa, 2026-12-23. The gain starts at 1 on Rome and Genoa,
+// at 1.3 on Icelake and at 5 on SPR, where 1.4 loses 13%.
 constexpr std::size_t kFourStepStreamL3Mult = 2;
 
 // dst[c * ld_d + r] = src[r * ld_s + c] for the W x W complex tile; strides in complex
@@ -349,7 +347,11 @@ ADM_NOINLINE void four_step_twist_dft_transpose_fused(
     fsl_fused_run<1>(out, n1, n2, m, is_forward, dtw, p2_scale, hitab, lotab, twist_M, twist_logM);
 }
 
-using large_split = four_step_split;
+struct large_split {
+    std::size_t n1 = 0;
+    std::size_t n2 = 0;
+    [[nodiscard]] constexpr bool valid() const { return n1 != 0 && n2 != 0; }
+};
 
 [[nodiscard]] constexpr bool large_leaf_ok(std::size_t f) {
     return f > 1 && is_11_smooth(f);
@@ -407,20 +409,8 @@ inline constexpr std::size_t kLargeRouteThreadKneeF32Nt = 8;
 //
 // No constant key reads the spread of the serial crossover across hosts. So the serial line is
 // MEASURED where it runs: a lazily engaged probe (plan_impl<T>::probe_large_route_serial)
-// races forced dif and four_step_large serial plans on a short ladder around the prior and
-// caches the crossover once per process and precision. The two constants below are the
-// ladder's starting prior AND the whole answer when the probe throws.
-#if defined(__aarch64__) && defined(__APPLE__)
-// Bytes. measured: Apple M2 Pro, date not recorded.
-inline constexpr std::size_t kLargeRouteSerialF64Bytes = std::size_t{16} << 20;
-// Bytes. measured: Apple M2 Pro, date not recorded.
-inline constexpr std::size_t kLargeRouteSerialF32Bytes = std::size_t{8} << 20;
-#else
-// Bytes. guess: the live probe replaces this prior.
-inline constexpr std::size_t kLargeRouteSerialF64Bytes = std::size_t{12} << 20;
-// Bytes. guess: the live probe replaces this prior.
-inline constexpr std::size_t kLargeRouteSerialF32Bytes = (std::size_t{16} << 20) - 1;
-#endif
+// races forced dif and four_step_large serial plans on a short ladder and caches the crossover
+// once per process and precision.
 
 // Ladders. Two adjacent rungs cover each class bracket, and pow2 gives both forced plans for
 // free (large split and fused serial shape).
@@ -450,35 +440,16 @@ inline constexpr double kLargeRouteProbeAmbigTol = 0.10;
     return fs_over_dif > 1.0 - kLargeRouteProbeTieTol;
 }
 
-// floor(sqrt(lo * hi)). Ladder rungs are <= 32 MiB as shipped, so lo * hi <= 2^50 and the
-// division-form corrections below cannot wrap.
-[[nodiscard]] constexpr std::size_t large_route_geo_mid(std::size_t lo, std::size_t hi) {
-    if (lo > hi) { const std::size_t t = lo; lo = hi; hi = t; }
-    // unsigned long long, not uint64_t: on LP64 uint64_t IS size_t, and gcc <= 12's
-    // -Wuseless-cast then rejects the return cast as identity. ull is always a distinct type
-    // from size_t, so the cast stays a real conversion everywhere (a narrowing on 32-bit).
-    const unsigned long long x = static_cast<unsigned long long>(lo) * hi;  // 64 bit: product of byte counts
-    unsigned long long r = hi;  // >= sqrt(x) because lo <= hi; the iterates decrease monotonically
-    while (r > x / r) r = (r + x / r) / 2;
-    while (r + 1 <= x / (r + 1)) ++r;
-    return static_cast<std::size_t>(r);
-}
-
-// Byte line from one walked ladder segment: ladder_bytes ascending, dif_side per visited
-// rung, and the walk (probe_large_route_serial) guarantees the segment holds the sign
-// change or reaches a ladder edge. Answers:
-//   every rung dif-side     -> 2 * top        (dif holds the ladder: one octave above)
-//   every rung four_step    -> bottom / 2     (four_step holds the ladder)
-//   else                    -> geo-mid of the adjacent (dif-side, four_step-side) pair
-[[nodiscard]] constexpr std::size_t
-large_route_serial_from_ladder(const std::size_t* ladder_bytes, const bool* dif_side,
-                               std::size_t count) {
-    for (std::size_t i = 0; i < count; ++i) {
-        if (dif_side[i]) continue;
-        return i == 0 ? ladder_bytes[0] / 2
-                      : large_route_geo_mid(ladder_bytes[i - 1], ladder_bytes[i]);
-    }
-    return 2 * ladder_bytes[count - 1];
+// Byte line from first_fs, the lowest rung that four_step wins (kLargeRouteProbeLadderCount when
+// dif holds the ladder). Between two rungs it is their geometric mean, else one octave outside.
+[[nodiscard]] constexpr std::size_t large_route_serial_line(const std::size_t* ladder_bytes,
+                                                            std::size_t first_fs) {
+    if (first_fs == 0)
+        return ladder_bytes[0] / 2;
+    if (first_fs == kLargeRouteProbeLadderCount)
+        return 2 * ladder_bytes[first_fs - 1];
+    constexpr double kInvSqrt2 = 0.70710678118654752440; // each rung is twice the one below it
+    return static_cast<std::size_t>(static_cast<double>(ladder_bytes[first_fs]) * kInvSqrt2);
 }
 
 // Bytes. derived: ladder[0] / 2, the lowest probe answer.
@@ -490,14 +461,10 @@ large_route_serial_from_ladder(const std::size_t* ladder_bytes, const bool* dif_
            2;
 }
 
-[[nodiscard]] constexpr std::size_t large_route_serial_fallback(std::size_t elem_bytes) {
-    return elem_bytes == 16 ? kLargeRouteSerialF64Bytes : kLargeRouteSerialF32Bytes;
-}
-
 // --- determinism seam (tests) ---
 // The probed line is process state, so a test pin must never read it: the resolver
 // consults an injected answer FIRST. Tests call set_large_route_serial_override before
-// touching the large band and clear it (0) after; the probed-or-fallback answer then
+// touching the large band and clear it (0) after; the probed answer then
 // governs again. Single-threaded test use only -- the library itself only ever reads.
 // These are declared, NOT defined inline: the storage must exist exactly once per
 // process (src/large_route_probe.cpp), because a header-local static splits into two

@@ -19,13 +19,11 @@ set -uo pipefail
 repo=${1:?usage: receipt_coupling_check.sh <repo> [<range>]}
 range=${2:-HEAD~1..HEAD}
 
-# base_cost_model.hpp is GENERATED, and a coefficients move IS a constants move;
 # nd_plan.hpp is header-level over-coupled by design (its named constants share the
 # header with the route gates they were fitted against).
 constants=(
     include/admiral/detail/four_step_large.hpp
     include/admiral/detail/granule_codelet.hpp
-    include/admiral/detail/base_cost_model.hpp
     include/admiral/detail/math.hpp
     include/admiral/detail/nd_plan.hpp
 )

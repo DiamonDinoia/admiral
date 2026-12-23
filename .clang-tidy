@@ -27,7 +27,7 @@ Checks:
   - 'bugprone-infinite-loop'
   - '-bugprone-integer-division'
   # OFF: fires on intentional ceiling-integer-division idioms in cost models
-  # (base_cost_model.hpp, twiddles.hpp); every instance is deliberate.
+  # (math.hpp, twiddles.hpp); every instance is deliberate.
   - 'bugprone-misplaced-operator-in-strlen-in-alloc'
   - 'bugprone-misplaced-widening-cast'
   - 'bugprone-move-forwarding-reference'

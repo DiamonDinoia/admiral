@@ -4,8 +4,8 @@
 // Batch census: the pool width of the batch plans (nd, real, scalar, batch, strides slab, r2r)
 // under nthreads == 0, for a list of shapes, against its own golden table.
 // Regenerate the goldens: ADM_CENSUS_WRITE=<dir> test_route_census writes both tables to <dir>.
-// The route golden is per architecture and compiler. A host without its golden (not x86_64)
-// skips the compare and prints the reason.
+// The route golden is per architecture. A host without its golden (not x86_64) skips the compare
+// and prints the reason.
 // Every route decision is read from the plan that the planner built (route_census_access), not
 // recomputed from the size.
 //
@@ -15,7 +15,7 @@
 // ADM_PIN_VIEW=<name> picks another cache view of pin_host.cpp, one process each (the planner
 // reads the caches once). A view other than base runs the kLarge sizes only, the sizes that
 // read the caches, and lists a configuration only where it differs from nt 1 estimate. It has
-// its own golden route_census.<arch>-<compiler>.<name>.w<N>.txt.
+// its own golden route_census.<arch>.<name>.w<N>.txt.
 // Positive controls: ADM_CENSUS_POISON_ROUTE and ADM_CENSUS_POISON_BATCH move one input of a
 // census, so its golden compare must fail (ctest test_route_census_poison_*).
 // For the batch census, pin_host.cpp also answers the cpu mask and the topology of the thread
@@ -26,9 +26,7 @@
 
 #include <admiral/admiral.hpp>
 #include <admiral/detail/bluestein.hpp>
-#include <admiral/detail/build_id.hpp>
 #include <admiral/detail/cache.hpp>
-#include <admiral/detail/four_step.hpp>
 #include <admiral/detail/four_step_large.hpp>
 #include <admiral/detail/rader.hpp>
 #include <admiral/detail/thread_pool.hpp>
@@ -40,6 +38,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -55,10 +54,6 @@ namespace admiral::detail {
 // The pools and the route state of the plans are private. plan_impl, nd_runtime_plan,
 // nd_real_plan, r2r_plan, bluestein_plan and rader_plan name this struct as their friend.
 struct route_census_access {
-    static std::string split_text(const four_step_split& sp) {
-        return std::to_string(sp.n1) + "x" + std::to_string(sp.n2);
-    }
-
     // The route of a built plan with what its state holds: the dif chain, the split, the Rader
     // inner kind, the Bluestein pad and inner route. A large plan holds a pool when nt > 1 asks for
     // one.
@@ -74,19 +69,13 @@ struct route_census_access {
                     s += " dif=";
                     for (std::size_t i = 0; i < st.tw.radices.size(); ++i)
                         s += (i ? "," : "") + std::to_string(st.tw.radices[i]);
-                } else if constexpr (std::is_same_v<S, typename P::four_step_state>) {
-                    s += " split=" + split_text(st.split);
                 } else if constexpr (std::is_same_v<S, typename P::four_step_large_box>) {
                     s += " split=" + std::to_string(st->n1) + "x" + std::to_string(st->n2);
                     // A serial build (ADM_THREADS 0) holds a pool object of width 1.
                     if (p.m.pool)
                         used = nt;
                 } else if constexpr (std::is_same_v<S, typename P::rader_box>) {
-                    const auto& r = st->m;
-                    s += r.inner == rader_inner_kind::codelet ? " inner=codelet"
-                         : r.inner == rader_inner_kind::iterative_dif
-                             ? " inner=dif"
-                             : " inner=four_step " + split_text(r.inner_split);
+                    s += st->m.inner_tw.radices.empty() ? " inner=codelet" : " inner=dif";
                 } else if constexpr (std::is_same_v<S, typename P::bluestein_box>) {
                     const auto& b = st->m;
                     s += " pad=" + std::to_string(b.padded_size);
@@ -310,6 +299,15 @@ std::vector<std::string> lines_of(const std::string& text) {
     return v;
 }
 
+constexpr std::string_view build_arch =
+#if defined(__x86_64__)
+    "x86_64";
+#elif defined(__aarch64__)
+    "aarch64";
+#else
+    "other";
+#endif
+
 // Compares a census with its golden <name>.w<register bytes>.txt line by line. Under
 // ADM_CENSUS_WRITE=<dir> it writes the census to that file in <dir>.
 void check_golden(const std::string& got, const std::string& name) {
@@ -371,11 +369,9 @@ TEST_CASE("route census equals the golden table", "[plan][census]") {
     const std::string got = census();
     // An empty table is a bug: the sweep of the base view, or both precisions of kLarge.
     REQUIRE(lines_of(got).size() > (view_name() == "base" ? 4096 : 2 * std::size(kLarge)));
-    // The cost model of the lengths up to 512 has a clang feature (base_cost_model.hpp). Its
-    // routes differ between gcc and clang, so each compiler has its own golden.
     const std::string view = view_name();
-    check_golden(got, "route_census." + std::string(build_arch) + "-" +
-                          std::string(build_compiler) + (view == "base" ? "" : "." + view));
+    check_golden(got,
+                 "route_census." + std::string(build_arch) + (view == "base" ? "" : "." + view));
 }
 
 // The L1D is 48 KiB in the base view and 32 KiB in the view l2_512k, and ctest runs this case in

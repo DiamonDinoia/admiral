@@ -178,13 +178,15 @@ TEST_CASE("nd plans reach zero steady-state scratch allocations", "[alloc][scrat
 
 // The inverse half of a plan takes the scratch arena of the built forward half. Its build then
 // makes one scratch allocation less than the build of an inverse half that comes first. Each case
-// has an arena: its edge doubles from 64 (3-D) or 512 (2-D) until the plan has more than half
-// the L2 of this host. A plan of half the L2 or less can have no arena: when the scratch of its
-// run would push it out of L2, its col_dif tile keeps the scratch in L1, inside the SBO.
+// has an arena: its edge doubles until the plan has more than half the L2 of this host. The
+// edges with 4 threads start higher, because each worker then takes narrower tiles, and a tile
+// scratch that fits the SBO needs no arena. A plan of half the L2 or less can have no arena: when
+// the scratch of its run would push it out of L2, its col_dif tile keeps the scratch in L1, inside
+// the SBO.
 TEST_CASE("the two directions of an nd plan share one scratch arena", "[alloc][scratch]") {
     const std::size_t half_l2 = admiral::detail::cpu_cache().l2 / 2;
     std::vector<std::pair<std::vector<std::size_t>, std::size_t>> cases = {
-        {{64, 64, 64}, 1}, {{64, 64, 64}, 4}, {{512, 512}, 1}, {{512, 512}, 4}};
+        {{64, 64, 64}, 1}, {{128, 128, 128}, 4}, {{512, 512}, 1}, {{1024, 1024}, 4}};
     for (auto& [shape, nt] : cases) {
         std::size_t n = 1;
         for (const auto e : shape) n *= e;
@@ -207,16 +209,21 @@ TEST_CASE("the two directions of an nd plan share one scratch arena", "[alloc][s
     }
 }
 
-// effort::fast adds the plan build to the long double route choice. At 301 = 7 * 43 the dd
+// effort::fast adds the plan build to the long double route choice. At some lengths the dd
 // engine runs Bluestein faster, but the Bluestein build costs more than one run saves, so the two
 // efforts build different routes. The allocation count of the build identifies the route.
 TEST_CASE("long double effort::fast reaches the dd route choice", "[alloc][longdouble]") {
     using E = admiral::detail::dd_c2c<long double>;
-    constexpr std::size_t n = 301;
+    if (!admiral::detail::kDdLongDouble)
+        SKIP("long double does not run the dd engine here");
     const std::size_t l2 = admiral::detail::cpu_cache().l2;
-    if (!admiral::detail::kDdLongDouble || E::route(n, l2).pad == 0 ||
-        E::route(n, l2, true).pad != 0)
-        SKIP("the dd route of 301 is the same at both efforts here");
+    // The first odd length above the x87 codelets with two routes. The r2c of an odd length runs
+    // the c2c of that length.
+    std::size_t n = admiral::detail::kX87MaxLen + 2;
+    while (n < 4096 && (E::route(n, l2).pad == 0 || E::route(n, l2, true).pad != 0))
+        n += 2;
+    INFO("n=" << n);
+    REQUIRE(n < 4096);
     const auto builds = [](const auto& make) {
         const long before = g_alloc_count.load(std::memory_order_relaxed);
         make();

@@ -422,9 +422,8 @@ void print_header(const Cfg& cfg, const std::vector<unsigned>& anchors, std::siz
 #endif
     );
     std::fprintf(stderr,
-                 "# cache: L1d=%zu L2=%zu L3=%zu (l3_cores=%zu logical, l3_phys_cores=%zu"
-                 " physical, L3/physical-core=%zu)\n",
-                 c.l1d, c.l2, c.l3, c.l3_cores, c.l3_phys_cores,
+                 "# cache: L1d=%zu L2=%zu L3=%zu (l3_phys_cores=%zu, L3/physical-core=%zu)\n",
+                 c.l1d, c.l2, c.l3, c.l3_phys_cores,
                  c.l3_phys_cores != 0 ? c.l3 / c.l3_phys_cores : std::size_t{0});
     // The line four_step_stream_ok consumes, printed so a re-derivation reads what the
     // engine reads: bytes >= kFourStepStreamL3Mult * L3, plus the two arch-alignment terms

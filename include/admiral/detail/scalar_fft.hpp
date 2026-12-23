@@ -27,9 +27,6 @@
 namespace admiral {
 namespace detail {
 
-// Elements. guess: no sweep.
-inline constexpr std::size_t kDirectMax = 37;
-
 template<typename T>
 inline std::complex<T> scalar_twiddle(std::size_t k, std::size_t n, bool forward) {
     k %= n;
@@ -62,11 +59,8 @@ public:
           nthreads_(nthreads),
           small_fwd_(pick_small<c2c_small_pick<T, true>>(n)),
           small_inv_(pick_small<c2c_small_pick<T, false>>(n)) {
-        if (small_fwd_) return;
-        if (n_ > 1 && n_ <= kDirectMax) {
-            build_direct(n_);
+        if (small_fwd_)
             return;
-        }
         for (std::size_t m = n_; m > 1;) {
             const std::size_t p = pick_radix(m);
             if (p == 0) {
@@ -137,6 +131,10 @@ public:
     }
 
 private:
+    // The longest non-smooth leaf that runs the direct sum. The compiler vectorises it in double.
+    // Elements. measured: Rome, Icelake, 2026-12-22.
+    static constexpr std::size_t kDirectMax = sizeof(T) == 8 ? 89 : 37;
+
     template<bool forward>
     void run_sub(std::complex<T>* x, std::size_t off, std::size_t u, std::size_t level,
                  std::size_t tid) const {

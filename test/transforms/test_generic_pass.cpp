@@ -6,8 +6,9 @@
 
 #include "utils/reference.hpp"
 
+#include <cmath>
 #include <complex>
-#include <string>
+#include <cstdint>
 #include <vector>
 
 using admiral::detail::dif_factor_plan;
@@ -39,19 +40,29 @@ void check_forced_raw(std::size_t N, const dif_factor_plan& ov, bool forward, bo
     require_close(out, reference_dft<T>(in, forward), fft_tol<T>(8));
 }
 
+// x_n = exp(i pi n (n + e) / N) with e = N mod 2 has the spectrum
+// X_k = sqrt(N) exp(i pi (1/4 - (k (k - e) + e/4) / N)). No element is zero, so every twiddle
+// counts.
 template<typename T>
-void impulse_flat(std::size_t N, double tol_scale) {
-    std::vector<std::complex<T>> in(N, {T(0), T(0)}), got(N);
-    in[0] = {T(1), T(0)};
-    plan_impl<T> fwd(N, true, 1, nullptr);
+void check_chirp(std::size_t N, double tol_scale) {
+    const std::uint64_t e = N % 2, M = 2 * N;
+    const auto turns = [&](std::uint64_t a) {
+        return static_cast<long double>(a % M) / static_cast<long double>(M);
+    };
+    const long double s0 =
+        0.125L - static_cast<long double>(e) / (8.0L * static_cast<long double>(N));
+    std::vector<std::complex<T>> in, ref, got(N);
+    for (std::uint64_t k = 0; k < N; ++k) {
+        in.push_back(unit_phasor<T>(turns(k * (k + e))));
+        ref.push_back(unit_phasor<T>(s0 - turns(k * (k + M - e))) * T(std::sqrt(double(N))));
+    }
+    const dif_factor_plan chain = admiral::detail::dif_elected_chain<T>(N);
+    REQUIRE(admiral::detail::dif_chain_shape_ok<T>(N, chain));
+    plan_impl<T> fwd(N, true, 1, &chain);
     fwd.execute(in.data(), got.data());
-    T num = 0;
-    for (const auto& v : got) num += std::norm(v - std::complex<T>{T(1), T(0)});
-    const double rel = std::sqrt(double(num) / double(N));
-    INFO("impulse flatness N=" << N << " rel=" << rel << " route=" << fwd.route_name());
-    REQUIRE(rel <= fft_tol<T>(tol_scale));
+    INFO("N=" << N);
+    require_close(got, ref, fft_tol<T>(tol_scale));
 }
-
 }
 
 TEMPLATE_TEST_CASE("generic prime pass: forced chains vs naive DFT", "[accuracy][generic]",
@@ -130,29 +141,39 @@ TEMPLATE_TEST_CASE("prime chiplet pass: forced chains vs naive DFT", "[accuracy]
     }
 }
 
-TEMPLATE_TEST_CASE("elected generic-pass sizes: route + impulse flatness", "[accuracy][generic]",
+TEMPLATE_TEST_CASE("elected generic-pass chains: the spectrum of a chirp", "[accuracy][generic]",
                    float, double) {
     using T = TestType;
-    {
-        plan_impl<T> fwd(25575, true, 1, nullptr);
-        if constexpr (sizeof(T) == 8)
-            if (poet::vector_register_count() >= 32)
-                CHECK(std::string(fwd.route_name()) == "iterative_dif");
-    }
-    impulse_flat<T>(25575, 2.0);
-    impulse_flat<T>(262143, 4.0);
-    impulse_flat<T>(1048575, 6.0);
-    impulse_flat<T>(194000, 4.0);
-    impulse_flat<T>(122220, 4.0);
-    for (const std::size_t N : {std::size_t{83424}, std::size_t{113876}, std::size_t{122220},
-                                std::size_t{160688}, std::size_t{194000}, std::size_t{262143},
-                                std::size_t{1048575}}) {
-        CAPTURE(N);
-        if (admiral::detail::dif_chain_shape_ok<T>(N, admiral::detail::dif_elected_chain<T>(N))) {
-            plan_impl<T> fwd(N, true, 1, nullptr);
-            CHECK(std::string(fwd.route_name()) == "iterative_dif");
+    check_chirp<T>(25575, 2.0);
+    for (const std::size_t N : {83424u, 113876u, 122220u, 160688u, 194000u, 262143u})
+        check_chirp<T>(N, 4.0);
+    check_chirp<T>(1048575, 6.0);
+}
+
+// The first prime pass runs whole tiles and one masked tile. The column counts give every
+// remainder of a tile of 16 lanes, and out of place the masked load sits at the end of the input.
+TEMPLATE_TEST_CASE("the first prime pass is right at every column remainder", "[accuracy][generic]",
+                   float, double) {
+    using namespace admiral::detail;
+    std::size_t seen = 0;
+    for (std::size_t cols = 1; cols <= 45; ++cols) {
+        if (!is_11_smooth(cols))
+            continue;
+        seen |= std::size_t{1} << (cols % 16);
+        for (const std::size_t g : {std::size_t{13}, std::size_t{29}}) {
+            dif_factor_plan chain{g};
+            const dif_factor_plan rest =
+                cols > 1 ? dif_elected_chain<TestType>(cols) : dif_factor_plan{};
+            for (std::size_t i = 0; i < rest.count; ++i)
+                chain.push(rest[i]);
+            CAPTURE(g, cols);
+            for (const bool fwd : {false, true}) {
+                check_forced<TestType>(g * cols, chain, fwd, false);
+                check_forced<TestType>(g * cols, chain, fwd, true);
+            }
         }
     }
+    REQUIRE(seen == 0xffff);
 }
 
 TEMPLATE_TEST_CASE("boundary-generic chains transform correctly", "[coverage][generic]",
@@ -189,6 +210,6 @@ TEMPLATE_TEST_CASE("boundary-generic chains transform correctly", "[coverage][ge
     {
         REQUIRE(P::route_available(R::iterative_dif, 9603u));
         REQUIRE(P::route_available(R::iterative_dif, 776u));
-        impulse_flat<T>(9603, 2.0);
+        check_chirp<T>(9603, 2.0);
     }
 }

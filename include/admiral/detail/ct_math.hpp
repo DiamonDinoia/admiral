@@ -601,7 +601,7 @@ inline void powmod_table(std::size_t g, std::size_t p, std::size_t* out, std::si
                : 0;
 }
 
-// Ratio. guess: no fit.
+// Ratio. measured: Rome, Icelake, 2026-12-22.
 inline constexpr double kRegUsableFraction = 0.75;
 
 [[nodiscard]] constexpr std::size_t usable_vector_regs(std::size_t vregs) {

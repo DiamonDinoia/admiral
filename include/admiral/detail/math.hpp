@@ -9,9 +9,9 @@
 #include <type_traits>
 #include <utility>
 
-#include <admiral/detail/codelet_max.hpp>
-#include "build_id.hpp"
 #include "cxx_compat.hpp"
+#include "simd.hpp"
+#include <admiral/detail/codelet_max.hpp>
 
 namespace admiral {
 namespace detail {
@@ -45,11 +45,12 @@ template<unsigned Max>
     return 0;
 }
 
-// Smallest 7-smooth length >= 2n - 1: the Bluestein pad of the scalar and double-double engines.
-[[nodiscard]] inline std::size_t bluestein_pad_7smooth(std::size_t n) {
-    std::size_t pad = 2 * n - 1;
+// Smallest 7-smooth multiple of step >= 2n - 1, for n > 0. The scalar and double-double engines
+// use step 1.
+[[nodiscard]] constexpr std::size_t bluestein_pad_7smooth(std::size_t n, std::size_t step = 1) {
+    std::size_t pad = (2 * n - 2 + step) / step * step;
     while (!is_smooth<7>(pad))
-        ++pad;
+        pad += step;
     return pad;
 }
 
@@ -112,47 +113,28 @@ template<std::size_t... N>
     return ((v % N == 0) || ...);
 }
 
-// Elements. derived: the largest entry of the codelet cost table.
-inline constexpr std::size_t kFourStepLeafMax = 64;
+// The largest column or tile codelet. Elements. derived: the end of the codelet cost tables below.
+inline constexpr std::size_t kColCodeletMax = 64;
 
 // Measured cycles for one codelet call at length n, indexed by n. Absolute, not relative weights:
 // codelet-versus-iterative_dif turns on their magnitude, so never import another host's numbers.
 // Cycles. measured: EPYC 7742, 2026-08-14.
-inline constexpr std::array<double, kFourStepLeafMax + 1> codelet_cost_cyc_f64 = {
-    0, 0, 11.3, 13.6, 14.8, 52.9, 20.9, 63.0, 37.7, 101.4, 57.9, 114.2, 118.7, 134.6, 71.7,
-    141.1, 40.4, 210.4, 114.3, 327.3, 87.5, 193.3, 127.3, 387.9, 173.8, 197.8, 149.5, 219.7,
-    135.8, 384.5, 162.0, 443.9, 173.7, 202.6, 250.3, 202.9, 162.5, 424.4, 380.9, 259.2, 218.4,
-    528.8, 217.9, 553.9, 219.0, 287.6, 455.9, 1047.5, 157.9, 243.4, 254.3, 438.9, 245.5,
-    683.5, 275.7, 310.9, 240.6, 508.0, 526.2, 1286.5, 223.0, 646.7, 640.7, 313.0, 182.5};
+inline constexpr std::array<double, kColCodeletMax + 1> codelet_cost_cyc_f64 = {
+    0,     0,     11.3,  13.6,  14.8,  52.9,  20.9,  63.0,   37.7,   101.4, 57.9,  114.2, 118.7,
+    134.6, 71.7,  141.1, 40.4,  210.4, 114.3, 327.3, 87.5,   193.3,  127.3, 387.9, 173.8, 197.8,
+    149.5, 219.7, 135.8, 384.5, 162.0, 443.9, 173.7, 202.6,  250.3,  202.9, 162.5, 424.4, 380.9,
+    259.2, 218.4, 528.8, 217.9, 553.9, 219.0, 287.6, 455.9,  1047.5, 157.9, 243.4, 254.3, 438.9,
+    245.5, 683.5, 275.7, 310.9, 240.6, 508.0, 526.2, 1286.5, 223.0,  646.7, 640.7, 313.0, 182.5};
 
 // Cycles. measured: EPYC 7742, 2026-08-14. The f32 table of the same fit.
-inline constexpr std::array<double, kFourStepLeafMax + 1> codelet_cost_cyc_f32 = {
-    0, 0, 12.9, 13.0, 14.8, 43.7, 19.2, 49.4, 32.3, 93.7, 97.9, 126.2, 61.0, 152.2, 129.5,
-    105.1, 33.9, 233.9, 169.1, 425.4, 75.4, 165.3, 252.9, 578.2, 185.7, 205.1, 245.5, 158.4,
-    140.0, 408.2, 236.4, 637.5, 115.5, 194.2, 455.4, 235.8, 146.2, 430.9, 832.8, 210.3, 138.8,
-    514.8, 361.3, 808.5, 176.5, 230.1, 1104.2, 2294.3, 133.0, 280.2, 397.2, 301.9, 172.2, 685.0,
-    186.9, 241.7, 216.4, 479.2, 785.9, 1744.2, 214.1, 682.4, 1272.3, 276.1, 137.5};
+inline constexpr std::array<double, kColCodeletMax + 1> codelet_cost_cyc_f32 = {
+    0,     0,     12.9,  13.0,  14.8,  43.7,  19.2,  49.4,   32.3,   93.7,  97.9,   126.2, 61.0,
+    152.2, 129.5, 105.1, 33.9,  233.9, 169.1, 425.4, 75.4,   165.3,  252.9, 578.2,  185.7, 205.1,
+    245.5, 158.4, 140.0, 408.2, 236.4, 637.5, 115.5, 194.2,  455.4,  235.8, 146.2,  430.9, 832.8,
+    210.3, 138.8, 514.8, 361.3, 808.5, 176.5, 230.1, 1104.2, 2294.3, 133.0, 280.2,  397.2, 301.9,
+    172.2, 685.0, 186.9, 241.7, 216.4, 479.2, 785.9, 1744.2, 214.1,  682.4, 1272.3, 276.1, 137.5};
 
-// Frozen leaf cycles the compile-time N > 512 gates were fitted against. Refreshing it
-// de-calibrates that band; it is deliberately not the live table above.
-// Cycles. measured: EPYC 7742, 2026-08-13.
-inline constexpr std::array<double, kFourStepLeafMax + 1> gate_leaf_cyc_ref = {
-    0, 0, 13.8, 45.0, 24.4, 62.9, 114.8, 74.7, 92.4, 103.8, 102.0, 102.6, 130.7,
-    272.6, 133.1, 136.0, 119.1, 294.6, 193.1, 436.2, 168.0, 177.0, 185.1, 437.1,
-    249.9, 182.9, 274.9, 265.8, 217.6, 496.6, 253.5, 629.4, 269.0, 286.4, 335.8,
-    293.0, 337.8, 759.8, 470.5, 408.3, 331.7, 765.0, 375.7, 784.6, 388.2, 405.7,
-    663.5, 1526.7, 402.8, 398.0, 384.4, 522.2, 431.0, 997.7, 575.4, 491.3, 505.7,
-    691.6, 726.3, 1584.7, 500.8, 1124.1, 807.4, 574.8, 457.2};
-// A short braced list zero-fills the tail, which reads as "no entry" below.
-static_assert(gate_leaf_cyc_ref[kFourStepLeafMax] > 0.0);
-
-// Leaf cycles for the gates: the frozen table where it has an entry, else n as a placeholder.
-[[nodiscard]] constexpr double gate_leaf_cyc(std::size_t n) {
-    return n <= kFourStepLeafMax && gate_leaf_cyc_ref[n] > 0.0 ? gate_leaf_cyc_ref[n]
-                                                               : double(n);
-}
-
-// {n, f64 cycles, f32 cycles} for the catalog lengths past kFourStepLeafMax.
+// {n, f64 cycles, f32 cycles} for the catalog lengths past kColCodeletMax.
 inline constexpr std::array<std::array<double, 3>, 6> codelet_cost_cyc_extra = {{
     {  65.0,  452.5,  355.6},
     {  85.0,  487.4,  549.7},
@@ -166,7 +148,8 @@ template<typename T>
 // Measured cycles for the codelet at n, or 0 when n is not in the catalog.
 [[nodiscard]] constexpr double catalog_leaf_cyc(std::size_t n) {
     const auto& tab = sizeof(T) == 4 ? codelet_cost_cyc_f32 : codelet_cost_cyc_f64;
-    if (n <= kFourStepLeafMax) return tab[n];
+    if (n <= kColCodeletMax)
+        return tab[n];
     for (const auto& e : codelet_cost_cyc_extra)
         if (std::size_t(e[0]) == n) return e[sizeof(T) == 4 ? 2 : 1];
     return 0.0;
@@ -182,12 +165,13 @@ template<typename T>
 template<typename T>
 // Cycles per element per octave of log2 n, read off the length-64 codelet.
 [[nodiscard]] constexpr double stream_octave_cyc() {
-    return (sizeof(T) == 4 ? codelet_cost_cyc_f32 : codelet_cost_cyc_f64)[kFourStepLeafMax] /
-           (double(kFourStepLeafMax) * 6.0);
+    return (sizeof(T) == 4 ? codelet_cost_cyc_f32 : codelet_cost_cyc_f64)[kColCodeletMax] /
+           (double(kColCodeletMax) * 6.0);
 }
 
-// Vector bytes of the ISA that measured the codelet catalog (SPR, AVX-512).
-// Bytes. guess: no receipt.
+// The register width at which the thread law takes the catalog cycles as they are.
+// Bytes. measured: SPR, Rome, Icelake, Genoa, 2026-12-23. 32, the width of the catalog host, gives
+// the right serial times, but its thread counts take 4% to 13% more time.
 inline constexpr std::size_t kCatalogVectorBytes = 64;
 
 template<typename T>
@@ -195,7 +179,7 @@ template<typename T>
 // flops in twice the cycles. long double runs no xsimd batch and keeps the catalog as is.
 [[nodiscard]] constexpr double tier_width_scale() {
     if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>)
-        return double(kCatalogVectorBytes) / double(build_width<T> * sizeof(T));
+        return double(kCatalogVectorBytes) / double(xsimd::batch<T>::size * sizeof(T));
     else
         return 1.0;
 }
@@ -206,57 +190,25 @@ template<typename T>
 // minimises.
 [[nodiscard]] inline double line_work_cyc(std::size_t n) {
     if (n <= 1) return 0.0;
-    if (n <= kFourStepLeafMax) {
+    if (n <= kColCodeletMax) {
         if (const double c = catalog_leaf_cyc<T>(n); c > 0.0) return c * tier_width_scale<T>();
     }
     return double(n) * std::log2(double(n)) * stream_octave_cyc<T>() * tier_width_scale<T>();
 }
 
 static_assert([] {
-    for (std::size_t n = 2; n <= kFourStepLeafMax; ++n)
+    for (std::size_t n = 2; n <= kColCodeletMax; ++n)
         if (is_codelet_catalog(n) &&
-            !(codelet_cost_cyc_f64[n] > 0.0 && codelet_cost_cyc_f32[n] > 0.0 &&
-              gate_leaf_cyc_ref[n] > 0.0))
+            !(codelet_cost_cyc_f64[n] > 0.0 && codelet_cost_cyc_f32[n] > 0.0))
             return false;
-    double prev = double(kFourStepLeafMax);
+    double prev = double(kColCodeletMax);
     for (const auto& e : codelet_cost_cyc_extra) {
-        if (!(e[0] > prev && e[1] > 0.0 && e[2] > 0.0)) return false;
+        if (!(e[0] > prev && e[1] > 0.0 && e[2] > 0.0))
+            return false;
         prev = e[0];
     }
     return true;
 }());
-
-// Ratio. guess: hand-set.
-inline constexpr double kFourStepOverhead = 1.13;
-
-template<typename T>
-// Cycles for four_step at N = n1*n2: n1 leaves of length n2 plus n2 of length n1, times the
-// transpose and twist overhead.
-[[nodiscard]] constexpr double four_step_cost(std::size_t n1, std::size_t n2) {
-    return kFourStepOverhead *
-           (double(n1) * leaf_cost_cyc<T>(n2) + double(n2) * leaf_cost_cyc<T>(n1));
-}
-
-// four_step_cost against the frozen gate table instead of the live leaf tables.
-[[nodiscard]] constexpr double gate_four_step_cost(std::size_t n1, std::size_t n2) {
-    return kFourStepOverhead * (double(n1) * gate_leaf_cyc(n2) + double(n2) * gate_leaf_cyc(n1));
-}
-
-// {largest prime factor of n, count of prime factors with multiplicity}.
-[[nodiscard]] constexpr std::array<std::size_t, 2> lpf_nfac(std::size_t n) {
-    if (n == 0) return {1, 0};
-    std::size_t m = n, lpf = 1, nfac = 0;
-    // Literal divisors first: gcc turns each into a multiply; a loop variable divisor costs a div.
-    while (m % 2 == 0) { m /= 2; ++nfac; lpf = 2; }
-    while (m % 3 == 0) { m /= 3; ++nfac; lpf = 3; }
-    while (m % 5 == 0) { m /= 5; ++nfac; lpf = 5; }
-    while (m % 7 == 0) { m /= 7; ++nfac; lpf = 7; }
-    while (m % 11 == 0) { m /= 11; ++nfac; lpf = 11; }
-    for (std::size_t d = 13; d * d <= m; ++d)
-        while (m % d == 0) { m /= d; ++nfac; lpf = d; }
-    if (m > 1) { lpf = m; ++nfac; }
-    return {lpf, nfac};
-}
 
 // The factor pair n1*n2 == n with n1 <= n2 and n1 as large as it can be.
 [[nodiscard]] constexpr std::array<std::size_t, 2> balanced_split(std::size_t n) {
@@ -265,124 +217,13 @@ template<typename T>
     return {n1, n / n1};
 }
 
-inline constexpr std::size_t kChainRadices[11] = {2, 3, 4, 5, 7, 8, 11, 9, 15, 16, 32};
-inline constexpr std::size_t kChainPrimes[5] = {2, 3, 5, 7, 11};
-// kChainRadices[k] = prod kChainPrimes[i]^kChainRadixExp[k][i].
-inline constexpr unsigned char kChainRadixExp[11][5] = {
-    {1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {2, 0, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, 1, 0}, {3, 0, 0, 0, 0},
-    {0, 0, 0, 0, 1}, {0, 2, 0, 0, 0}, {0, 1, 1, 0, 0}, {4, 0, 0, 0, 0}, {5, 0, 0, 0, 0},
-};
-static_assert([] {
-    for (std::size_t k = 0; k < 11; ++k) {
-        std::size_t r = 1;
-        for (std::size_t i = 0; i < 5; ++i)
-            for (unsigned j = 0; j < kChainRadixExp[k][i]; ++j) r *= kChainPrimes[i];
-        if (r != kChainRadices[k]) return false;
-    }
-    return true;
-}(), "kChainRadixExp must factor kChainRadices");
+// Elements. measured: SPR, Rome, Icelake, Genoa, 2026-12-22. 16 and 64 come next.
+inline constexpr std::size_t kPadMultiple = 32;
 
-// Vector-lane work of the cheapest DIF radix chain for n: a shortest path over n's divisors,
-// each pass priced ceil(divisor/w) lanes. regs >= 32 unlocks radices 9, 15, 16 and 32.
-[[nodiscard]] constexpr double chain_work(std::size_t n, std::size_t w, std::size_t regs) {
-    if (n <= 1) return 0.0;
-    const std::size_t n_radices = regs >= 32 ? 11u : 7u;
-    const auto vec = [w](std::size_t m) { return double((m + w - 1) / w); };
-    // Every radix is 11-smooth, so no chain reaches an n with a larger prime factor.
-    std::size_t e[5] = {}, m = n;
-    while (m % 2 == 0) { m /= 2; ++e[0]; }
-    while (m % 3 == 0) { m /= 3; ++e[1]; }
-    while (m % 5 == 0) { m /= 5; ++e[2]; }
-    while (m % 7 == 0) { m /= 7; ++e[3]; }
-    while (m % 11 == 0) { m /= 11; ++e[4]; }
-    if (m != 1) return 0.0;
-    // The divisor with exponents x sits at index sum x[i] * st[i]. dv holds 64 divisors; with
-    // more, the no-chain sentinel 0.0.
-    std::size_t st[5] = {}, nd = 1;
-    for (std::size_t i = 0; i < 5; ++i) { st[i] = nd; nd *= e[i] + 1; }
-    if (nd > 64) return 0.0;
-    std::array<std::size_t, 64> dv{};
-    dv[0] = 1;
-    for (std::size_t i = 0; i < 5; ++i)
-        for (std::size_t j = st[i]; j < st[i] * (e[i] + 1); ++j) dv[j] = dv[j - st[i]] * kChainPrimes[i];
-    // Radix r moves the divisor at j to j + off: a fixed higher index, so one ascending sweep
-    // relaxes every edge after its source is final. An offset that carries into the next
-    // exponent lands on another divisor, so dv[t] == dv[j] * r keeps only the true moves.
-    std::array<std::size_t, 11> rad{}, off{};
-    std::size_t nr = 0;
-    for (std::size_t k = 0; k < n_radices; ++k) {
-        const auto& r = kChainRadixExp[k];
-        if (r[0] > e[0] || r[1] > e[1] || r[2] > e[2] || r[3] > e[3] || r[4] > e[4]) continue;
-        rad[nr] = kChainRadices[k];
-        off[nr++] = r[0] * st[0] + r[1] * st[1] + r[2] * st[2] + r[3] * st[3] + r[4] * st[4];
-    }
-    std::array<double, 64> work{};
-    for (std::size_t i = 1; i < nd; ++i) work[i] = -1.0;
-    // Every prime of n is a radix, so the sweep reaches each divisor before it leaves it.
-    for (std::size_t j = 0; j < nd; ++j) {
-        const double reach = vec(dv[j]) + work[j];
-        for (std::size_t k = 0; k < nr; ++k) {
-            const std::size_t t = j + off[k];
-            if (t >= nd || dv[t] != dv[j] * rad[k]) continue;
-            if (work[t] < 0.0 || reach < work[t]) work[t] = reach;
-        }
-    }
-    return work[nd - 1];
-}
-
-// Factors of 3. guess: no sweep.
-inline constexpr unsigned kPadMaxV3 = 4;
-// Factors of 7. guess: no sweep.
-inline constexpr unsigned kPadMaxV7 = 2;
-
-// Smallest 7-smooth pad >= 2n-1 within the 3^4 and 7^2 caps, else the power of two above it.
+// A pass runs over whole vectors only if the lanes divide its column count, and the columns of the
+// second-to-last pass are the last radix. 32 is a multiple of every lane count.
 [[nodiscard]] constexpr std::size_t bluestein_choose_pad(std::size_t n) {
-    const std::size_t need = 2 * n - 1;
-    const std::size_t ceil2 = detail::bit_ceil(need);
-    for (std::size_t m = need; m < ceil2; ++m) {
-        std::size_t q = m;
-        unsigned v3 = 0, v7 = 0;
-        while (q % 2 == 0) q /= 2;
-        while (q % 3 == 0) { q /= 3; ++v3; }
-        while (q % 5 == 0) q /= 5;
-        while (q % 7 == 0) { q /= 7; ++v7; }
-        if (q == 1 && v3 <= kPadMaxV3 && v7 <= kPadMaxV7) return m;
-    }
-    return ceil2;
-}
-
-[[nodiscard]] constexpr double ct_log2(double x) {
-    if (!(x > 0.0)) return 0.0;
-    if (!ADM_IS_CONSTANT_EVALUATED()) return std::log2(x);
-    int e = 0;
-    while (x >= 2.0) { x *= 0.5; ++e; }
-    while (x < 1.0) { x *= 2.0; --e; }
-    const double t = (x - 1.0) / (x + 1.0);
-    const double t2 = t * t;
-    double term = t, sum = t;
-    for (int k = 3; k <= 33; k += 2) {
-        term *= t2;
-        sum += term / double(k);
-    }
-    return double(e) + 2.0 * sum * 1.442695040888963407359924681001892137;
-}
-
-[[nodiscard]] constexpr double ct_exp(double x) {
-    constexpr double ln2 = 0.693147180559945309417232121458176568;
-    if (x > 700.0) return 1e308;
-    if (x < -700.0) return 0.0;
-    if (!ADM_IS_CONSTANT_EVALUATED()) return std::exp(x);
-    const double kf = x / ln2;
-    const auto k = static_cast<long long>(kf >= 0.0 ? kf + 0.5 : kf - 0.5);
-    const double r = x - double(k) * ln2;
-    double term = 1.0, sum = 1.0;
-    for (int i = 1; i <= 16; ++i) {
-        term *= r / double(i);
-        sum += term;
-    }
-    double p = 1.0;
-    for (long long i = 0; i < (k < 0 ? -k : k); ++i) p *= (k < 0 ? 0.5 : 2.0);
-    return sum * p;
+    return bluestein_pad_7smooth(n, kPadMultiple);
 }
 
 template<typename T, bool Forward>

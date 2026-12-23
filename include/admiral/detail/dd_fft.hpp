@@ -420,8 +420,9 @@ inline dd_const dd_const_cmul(const dd_const& a, const dd_const& b) {
 
 // The reseed stride of the power fills: the recurrence restarts from the root table every
 // kDdReSeed entries, so a fill chains at most kDdReSeed multiplies onto exact table values.
-// Entries. guess: no receipt.
-inline constexpr std::size_t kDdReSeed = 16;
+// Entries. measured: SPR, 2026-12-22. The drift is 2^-80 at 128 entries, below the 2^-64 of the
+// result, and a reseed at 64 adds 3% to the fill.
+inline constexpr std::size_t kDdReSeed = 64;
 
 // Writes put(l, j, w^(base(l) + j * stride(l))) for l < lanes and j < m: one complex
 // multiply per entry along a rotation recurrence, restarted from the root table at every
@@ -683,6 +684,10 @@ inline constexpr std::size_t kDdRootUnits = 40 + kDdRootReadOps / kDdReSeed;
     return m * (kDdRootReadOps + 4 * 5) + P * (2 * kDdTwoSumOps + 2 * kDdPlainMulOps);
 }
 
+// The longest non-smooth leaf that runs the direct sum. 107 loses on Icelake.
+// Elements. measured: Rome, Icelake, 2026-12-22.
+inline constexpr std::size_t kDdDirectMax = 103;
+
 // Forward DFT of length n over the kDdW lanes of a panel, the DIF recursion of scalar_c2c at
 // V = gdd. Every twiddle is lane-uniform. The output is digit-reversed: natural index k sits
 // at element pos(k).
@@ -706,7 +711,7 @@ public:
             m /= p;
         }
         leaf_ = m;
-        if (leaf_ > kDirectMax) {
+        if (leaf_ > kDdDirectMax) {
             blue_ = std::make_unique<blue_state>(leaf_);
         } else if (leaf_ > 1) {
             dft_tab_.resize(leaf_);
@@ -752,7 +757,7 @@ public:
         std::size_t m = n;
         for (std::size_t p; m > 1 && (p = pick_radix(m)) != 0; m /= p)
             c += n * radix_log2_w(p);
-        if (m > kDirectMax) {
+        if (m > kDdDirectMax) {
             const std::size_t pad = bluestein_pad_7smooth(m);
             c += (n / m) * (2 * pad * log2_w(pad) + 96 * pad);
         } else if (m > 1) {
@@ -768,7 +773,7 @@ public:
         std::size_t m = n;
         for (std::size_t p; m > 1 && (p = pick_radix(m)) != 0; m /= p)
             c += kDdRootUnits * m;
-        if (m > kDirectMax) {
+        if (m > kDdDirectMax) {
             const std::size_t pad = bluestein_pad_7smooth(m);
             return c + build_cost(pad) + dd_blue_table_units(m, pad) + cost(pad);
         }
@@ -826,8 +831,8 @@ private:
     // Singleton's symmetric DFT of a prime leaf, as radix_sym_dft with runtime constants.
     void direct(double* x) const {
         const std::size_t P = leaf_, H = (P - 1) / 2;
-        gdd ar[kDirectMax / 2 + 1], ai[kDirectMax / 2 + 1];
-        gdd dr[kDirectMax / 2 + 1], di[kDirectMax / 2 + 1];
+        gdd ar[kDdDirectMax / 2 + 1], ai[kDdDirectMax / 2 + 1];
+        gdd dr[kDdDirectMax / 2 + 1], di[kDdDirectMax / 2 + 1];
         gdd x0r, x0i;
         dd_load(x, x0r, x0i);
         gdd sr = x0r, si = x0i;
@@ -1165,7 +1170,7 @@ ADM_ALWAYS_INLINE void dd_cmul_table(const double* w, double* x) {
 // than the dd engine: the panels fill few lanes, and the conversions and transposes cost more
 // than the transform. The codelet keeps the norm-wise error within a few eps, but it does not
 // round each output once as the dd engine does.
-// Elements. guess: no receipt.
+// Elements. measured: Rome, Icelake, 2026-12-22.
 inline constexpr std::size_t kX87MaxLen = 17;
 
 // Selects the dd engine at every length.
@@ -1345,8 +1350,8 @@ public:
 private:
     // Vector operations of the chirp and spectrum products per element, against the units of
     // dd_lines::cost.
-    // Ops. guess: no sweep.
-    static constexpr std::size_t kBlueOps = 2;
+    // Ops. measured: Rome, Icelake, 2026-12-22. 2 loses up to 45%, 4 up to 15%.
+    static constexpr std::size_t kBlueOps = 3;
 
     // A route whose buffers exceed L2 streams each pass over them through L3. elems counts the
     // 32-byte buffer elements. Direct: x, the four-step transpose and twiddles. Bluestein: x,

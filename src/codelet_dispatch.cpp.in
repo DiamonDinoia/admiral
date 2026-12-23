@@ -38,7 +38,7 @@ struct catalog_arm : F {
 
 // Calls body(std::integral_constant<std::size_t, N>{}, args...) for the catalog size N, and does
 // nothing on a miss. The dense-jump-table + extras-if-chain shape is the same for every caller. Max
-// is the largest size with an arm. The col and tile codelets stop at kFourStepLeafMax. They are
+// is the largest size with an arm. The col and tile codelets stop at kColCodeletMax. They are
 // never asked for a larger extra, and an arm there would burn compile time. Such an extra falls
 // through to the jump table, which misses.
 template<std::size_t Max = ~std::size_t{0}, typename F, typename... A>
@@ -144,7 +144,7 @@ template<typename T>
 void col_codelet_dispatch(bool forward, const std::complex<T>* in, std::size_t in_inner,
                           std::complex<T>* out, std::size_t out_inner, std::size_t ncols,
                           std::size_t N, T scale) {
-    catalog_dispatch<kFourStepLeafMax>(N, [](auto n, bool fwd, auto... a) {
+    catalog_dispatch<kColCodeletMax>(N, [](auto n, bool fwd, auto... a) {
         if (fwd) col_codelet_apply<n, T, true >(a...);
         else     col_codelet_apply<n, T, false>(a...);
     }, forward, in, in_inner, out, out_inner, ncols, scale);
@@ -158,7 +158,7 @@ template void col_codelet_dispatch<double>(bool, const std::complex<double>*, st
 template<typename T>
 void tile_codelet_dispatch(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
                            xsimd::batch<T>* yre, xsimd::batch<T>* yim, std::size_t N) {
-    catalog_dispatch<kFourStepLeafMax>(N, [](auto n, auto... a) { tile_codelet_apply<n, T>(a...); },
+    catalog_dispatch<kColCodeletMax>(N, [](auto n, auto... a) { tile_codelet_apply<n, T>(a...); },
                                        xre, xim, yre, yim);
 }
 

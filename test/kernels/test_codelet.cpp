@@ -5,7 +5,6 @@
 #include "utils/reference.hpp"
 
 #include <admiral/detail/codelet.hpp>
-#include <admiral/detail/four_step.hpp>
 #include <admiral/detail/math.hpp>
 
 #include <cmath>

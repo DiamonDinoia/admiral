@@ -441,22 +441,7 @@ struct kernel_batched<N, T, false, V> {
     }
 };
 
-// Elements. guess: empirical, no sweep.
-inline constexpr unsigned kNoinlineMinSize = 16;
-
-static_assert(kNoinlineMinSize >= xsimd::batch<float>::size && kNoinlineMinSize <= CODELET_CATALOG_MAX,
-              "kNoinlineMinSize must sit between the SIMD width and the catalog max");
-
-// A radix-r butterfly keeps 2 * r + 10 vectors live: past the register file it spills.
-[[nodiscard]] ADM_CONSTEVAL bool radix_spills(std::size_t r) {
-    return 2 * r + 10 > poet::vector_register_count();
-}
-
-[[nodiscard]] ADM_CONSTEVAL bool kernel_should_noinline(std::size_t M) {
-    return M >= kNoinlineMinSize && radix_spills(codelet_radix(M));
-}
-
-// Complex ops. guess: no sweep.
+// Complex ops. measured: Rome, Icelake, 2026-12-22.
 inline constexpr std::size_t kMaskedLoad256MinWork = 27;
 
 template<typename T, unsigned R>
@@ -487,14 +472,8 @@ template<typename T>
         return 8;
     if (N % 4 == 0 && (N / 4) % 2 == 1 && 4 <= W && cofactor_simd_profitable<T, 4u>(N / 4))
         return 4;
-    // Where a radix-8 butterfly spills, the peel takes radix 4.
-    if (codelet_radix_for<T>(N) == 8 && radix_spills(8)) return 4;
     return codelet_radix_for<T>(N);
 }
-
-template<unsigned N, typename T>
-ADM_NOINLINE void kernel_apply_boundary(const T* xre, const T* xim, std::size_t xstride,
-                                        T* yre, T* yim);
 
 template<unsigned N, typename T, bool Forward>
 struct kernel {
@@ -664,13 +643,8 @@ struct kernel {
             }
         }
         poet::static_for<0, r>([&](const auto q) {
-            if constexpr (kernel_should_noinline(M)) {
-                kernel_apply_boundary<M, T>(xre + q * xstride, xim + q * xstride,
-                                                     xstride * r, yre + q * M, yim + q * M);
-            } else {
-                kernel<M, T, true>::apply(xre + q * xstride, xim + q * xstride,
-                                             xstride * r, yre + q * M, yim + q * M);
-            }
+            kernel<M, T, true>::apply(xre + q * xstride, xim + q * xstride, xstride * r,
+                                      yre + q * M, yim + q * M);
         });
         radix_butterfly_ct<r, N, T>(yre, yim, sink);
     }
@@ -714,12 +688,6 @@ struct kernel<N, T, false> {
             [&](std::size_t p, auto outr, auto outi) { sink(p, outi, outr); });
     }
 };
-
-template<unsigned N, typename T>
-ADM_NOINLINE void kernel_apply_boundary(const T* xre, const T* xim, std::size_t xstride,
-                                        T* yre, T* yim) {
-    kernel<N, T, true>::apply(xre, xim, xstride, yre, yim);
-}
 
 // g^q mod P for q < P - 1, g the primitive root of P, or its inverse when Inv.
 template<unsigned P, bool Inv, unsigned L = P - 1>

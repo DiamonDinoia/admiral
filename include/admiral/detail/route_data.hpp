@@ -19,8 +19,7 @@ template<typename Row, std::size_t K>
     return kRouteNone;
 }
 
-// f32 lengths that take the cost node (plan.hpp). The codelet loses to Bluestein and the
-// cost model mispredicts it.
+// f32 lengths that take the cost node (plan.hpp), because the codelet loses to Bluestein.
 // Elements. measured: SPR, 2026-12-16. The three constants share the line.
 inline constexpr std::size_t kF32CostNodeAny = 47;
 // The codelet loses to Bluestein at this register width only.
@@ -32,18 +31,17 @@ struct radix_entry {
     std::size_t n;
     std::size_t radix;
 };
-// Lengths. measured: CPU not recorded, date not recorded.
+// Lengths. measured: SPR, Rome, Icelake, 2026-12-22.
 inline constexpr radix_entry kCodeletRadix[] = {
-    {60, 5}, // timed faster than the default against ducc0
-    {32, 8}, // an exception to the spill heuristic
+    {60, 5}, // 3 to 11% on batches of rows at AVX-512
 };
 inline constexpr radix_entry kCodeletRadixF32[] = {
-    {54, 6}, // timed faster at f32
+    {54, 6}, // 1.7 times at AVX2
 };
 
 // The length that peels radix 8 whenever the cofactor pays. Used by codelet.hpp.
 // The hand-written exception that the cofactor gate needs.
-// Elements. guess: a hand-written exception, no receipt.
+// Elements. measured: Rome, Icelake, 2026-12-22.
 inline constexpr std::size_t kPeel8Length = 64;
 
 // Column route: lengths 2 to kColCodeletBlockMax take a column codelet only when the column
@@ -51,9 +49,9 @@ inline constexpr std::size_t kPeel8Length = 64;
 // three vector widths and none of them pays. Length 6 wins at AVX-512 and loses at every
 // narrower width, so no fixed predicate admits it. From kColCodeletAlways the codelet is
 // always taken, up to the cap of the caller. Used by nd_plan.hpp.
-// Elements. measured: CPU not recorded, date not recorded.
+// Elements. measured: SPR, Rome, Icelake, 2026-12-22. A cap of 1 loses up to 1.8x.
 inline constexpr std::size_t kColCodeletBlockMax = 4;
-// Elements. guess: no receipt.
+// Elements. measured: Rome, Icelake, 2026-12-22. 12 and above lose up to 2x (f64).
 inline constexpr std::size_t kColCodeletAlways = 8;
 
 // Granule admission lists (granule_codelet.hpp). An entry is true only where the dialect was

@@ -20,32 +20,23 @@
 namespace admiral {
 namespace detail {
 
-// Bytes. measured: SPR, 2026-12-22, for all of L2 at one thread. Half of L2 loses 12 of 40 cells by
-// up to 45%. guess: the 1/6 of L3, no receipt.
-[[nodiscard]] inline std::size_t col_cache_budget(std::size_t nthreads) {
-    const cache_bytes& cc = cpu_cache();
-    const std::size_t nt = std::max<std::size_t>(1, nthreads);
-    const std::size_t sharing = cc.l3_cores ? std::min(nt, cc.l3_cores) : nt;
-    // An unprobed l3 means no off-chip shared cache to divide across workers; the budget is
-    // the per-core l2 alone (Darwin arm64 reads 0 there).
-    return cc.l3 == 0 ? cc.l2 : std::min(cc.l2, (cc.l3 / 6) / sharing);
-}
-
-// Tiles. guess: no sweep.
-inline constexpr std::size_t kTilesPerWorker = 4;
+// Tiles. measured: Rome, Icelake, Genoa, 8 threads, 2026-12-22. 4 loses up to 4x, 1024 up to 3x.
+inline constexpr std::size_t kTilesPerWorker = 16;
 // Floor on a col_dif tile row (bt elements contiguous at the axis stride). Below it the per-row
 // cost (prologue, prefetch ramp, DRAM page open) is not amortized. The wider tile spills the
 // scratch out of L2, which pays back only while the rows come from DRAM: hence the L3 test.
 // Bytes. measured: Genoa, Rome, 2026-09-06.
 inline constexpr std::size_t kColDifMinRowBytes = 2048;
 
-// Reals of T per column element. guess: no receipt.
+// Reals of T per column element. derived: two scratch buffers of two planes and the line itself.
 inline constexpr std::size_t kColRealsPerElem = 6;
 
+// The columns whose lines and scratch fill the L2 of one core.
+// measured: SPR, Rome, Icelake, Genoa, 1 to 64 threads, 2026-12-23. Half of L2 loses up to 45%. A
+// cap by the L3 share of a thread changes one shape in five, by 0.5% in the mean.
 template<typename T>
-[[nodiscard]] inline std::size_t col_budget_block(std::size_t len, std::size_t nthreads) {
-    constexpr std::size_t per_col = kColRealsPerElem * sizeof(T);
-    return len == 0 ? 0 : col_cache_budget(nthreads) / (len * per_col);
+[[nodiscard]] inline std::size_t col_budget_block(std::size_t len) {
+    return len == 0 ? 0 : cpu_cache().l2 / (len * kColRealsPerElem * sizeof(T));
 }
 
 // With scratch, the tile is a multiple of W: a tile of B columns lays each scratch plane out
@@ -61,7 +52,7 @@ template<typename T>
                                               bool scratch, bool in_place) {
     constexpr std::size_t W = xsimd::batch<T>::size;
     if (len == 0) return run_len;
-    std::size_t bt = col_budget_block<T>(len, nthreads);
+    std::size_t bt = col_budget_block<T>(len);
     constexpr std::size_t elem = sizeof(std::complex<T>);
     const std::size_t bytes = len * run_len * nruns * elem;
     if (!fits_l3(bytes))

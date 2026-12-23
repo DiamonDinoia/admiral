@@ -483,69 +483,32 @@ TEMPLATE_TEST_CASE("Unified plan<T> handles N-D via runtime shape", "[nd][plan]"
     check_2d({8, 8}, 73);
 }
 
-TEMPLATE_TEST_CASE("choose_line_route narrow-run criterion", "[nd][route]", float, double) {
+TEMPLATE_TEST_CASE("choose_line_route needs half a vector of columns", "[nd][route]", float,
+                   double) {
     using T = TestType;
     using admiral::detail::choose_line_route;
+    using admiral::detail::col_budget_block;
     using admiral::detail::line_route;
 
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr std::size_t least = std::max(W / 2, 16 / sizeof(T));
     admiral::detail::nd_axis_state<T> st{};
     st.dif = true;
 
-    const std::size_t budget = admiral::detail::col_cache_budget(1);
-    const std::size_t len = 64;
-    const std::size_t wide = budget / (len * sizeof(std::complex<T>)) + 1;
-    REQUIRE(len * wide * sizeof(std::complex<T>) > budget);
+    // The run is the limit.
+    CHECK(choose_line_route<T>(st, 64, least) == line_route::col_dif);
+    CHECK(choose_line_route<T>(st, 64, least - 1) == line_route::transposed);
 
-    constexpr std::size_t run_len = 1;
-    CHECK(choose_line_route<T>(st, len, wide, run_len, 1) == line_route::transposed);
-    CHECK(choose_line_route<T>(st, len, 1, run_len, 1) == line_route::col_dif);
-    const std::size_t full = xsimd::batch<T>::size;
-    CHECK(choose_line_route<T>(st, len, wide, full, 1) == line_route::col_dif);
+    // The L2 budget is the limit.
+    std::size_t len = 2;
+    while (col_budget_block<T>(len) >= least)
+        len *= 2;
+    CAPTURE(len);
+    CHECK(choose_line_route<T>(st, len, 2 * W) == line_route::transposed);
+    CHECK(choose_line_route<T>(st, len / 2, 2 * W) == line_route::col_dif);
+
     st.dif = false;
-    CHECK(choose_line_route<T>(st, len, 1, full, 1) == line_route::transposed);
-    st.dif = true;
-
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    using admiral::detail::col_budget_block;
-    std::size_t len_coll = 2;
-    while (col_budget_block<T>(len_coll, 1) >= 2 * W) len_coll *= 2;
-    CAPTURE(len_coll);
-    CHECK(choose_line_route<T>(st, len_coll, 1, 2 * W, 1) == line_route::transposed);
-    if (len_coll > 2)
-        CHECK(choose_line_route<T>(st, len_coll / 2, 1, 2 * W, 1) == line_route::col_dif);
-    CHECK(choose_line_route<T>(st, len_coll, 1, 2 * W, 2) == line_route::col_dif);
-}
-
-TEMPLATE_TEST_CASE("choose_line_route page-strip gate is 2W", "[nd][route]", float, double) {
-    // The col/transposed gate is 2*W columns of budget block at page
-    // geometry (inner * 16 >= 4096) too. The widening to max(16, 2W) was
-    // fitted before the 2048 B col-dif floor existed; it flipped rome's 2d_1024 to the
-    // strip route for +14.1%, and once the floor re-priced col_dif both measurable W=4
-    // flips (rome 2d_1024, SPR-v3 2d_4096) favored col_dif instead. The [2W, 16) block
-    // window exists wherever a precision's W < 8 (f64 W=4: rome/v3; f64 W=2 and f32 W=4:
-    // v2/NEON-class, unmeasured), so only such a host fires the distinguishing col_dif
-    // rows; where W >= 8 the forms coincide and the test asserts the shared behavior.
-    using T = TestType;
-    using admiral::detail::choose_line_route;
-    using admiral::detail::col_budget_block;
-    using admiral::detail::line_route;
-
-    admiral::detail::nd_axis_state<T> st{};
-    st.dif = true;
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    constexpr std::size_t elem = sizeof(std::complex<T>);
-    for (std::size_t len = 256; len <= 16384; len *= 2) {
-        if (len * elem < 4096) continue;  // keep the page branch (inner == len geometry)
-        const std::size_t blk = col_budget_block<T>(len, 1);
-        CAPTURE(len, blk);
-        if (blk < 2 * W) {
-            CHECK(choose_line_route<T>(st, len, len, len, 1) == line_route::transposed);
-        } else {
-            // The rome 2d_1024 class (blk in [2W, 16)): must stay col_dif; anything that
-            // resurrects an absolute 16 floor flips this row back to the strip route.
-            CHECK(choose_line_route<T>(st, len, len, len, 1) == line_route::col_dif);
-        }
-    }
+    CHECK(choose_line_route<T>(st, 64, W) == line_route::transposed);
 }
 
 TEMPLATE_TEST_CASE("N-D plans honour the measuring efforts", "[nd][effort]", float, double) {
@@ -733,7 +696,7 @@ TEMPLATE_TEST_CASE("col_dif tile sizing laws", "[nd][col_dif]", float, double) {
 
         const std::size_t l3 = admiral::detail::cpu_cache().l3;
         const std::size_t run_len = std::max<std::size_t>(W, l3 / (2 * 4096 * elem) / W * W);
-        const std::size_t budget = col_budget_block<T>(4096, 1);
+        const std::size_t budget = col_budget_block<T>(4096);
         const std::size_t unfloored =
             budget < W ? std::min(run_len, W) : std::min(budget - budget % W, run_len);
         REQUIRE(nd_col_block<T>(4096, run_len, 1, 1, true, true) == unfloored);
@@ -745,7 +708,7 @@ TEMPLATE_TEST_CASE("col_dif tile sizing laws", "[nd][col_dif]", float, double) {
     // every host.
     SECTION("the scratch tile is a multiple of W once the run is wider than W") {
         constexpr std::size_t len = 32;
-        REQUIRE(admiral::detail::col_budget_block<T>(len, 1) >= 3 * W);
+        REQUIRE(admiral::detail::col_budget_block<T>(len) >= 3 * W);
         REQUIRE(admiral::detail::cpu_cache().l1d / (4 * sizeof(T) * len) >= 3 * W);
         for (std::size_t run = 1; run <= 3 * W; ++run) {
             const std::size_t bt = nd_col_block<T>(len, run, 1, 1, true, true);
@@ -753,6 +716,12 @@ TEMPLATE_TEST_CASE("col_dif tile sizing laws", "[nd][col_dif]", float, double) {
             REQUIRE(bt == (run > W ? run - run % W : run));
             REQUIRE(nd_col_block<T>(len, run, 1, 1, false, true) == run);
         }
+    }
+
+    SECTION("a threaded run gets 16 tiles for each worker") {
+        constexpr std::size_t gran = std::max(W, admiral::detail::kCacheLine / elem);
+        for (const std::size_t nt : {std::size_t{2}, std::size_t{8}})
+            REQUIRE(nd_col_block<T>(32, 16 * nt * 3 * gran, nt, 1, true, true) == 3 * gran);
     }
 
     // A fits_l2_half in-place array whose run of scratch would pass half the L2 keeps the col_dif

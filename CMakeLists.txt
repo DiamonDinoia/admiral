@@ -58,8 +58,6 @@ if(ADM_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 
-include(CostModel)
-
 message(STATUS "")
 message(STATUS "Admiral ${PROJECT_VERSION} (${ADM_GIT_REVISION})")
 message(STATUS "  Build type:   ${CMAKE_BUILD_TYPE}")

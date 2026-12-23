@@ -1,6 +1,6 @@
 #pragma once
 
-// Any N as a chirp-modulated convolution of length >= 2N-1, evaluated by a power-of-two FFT.
+// Any N as a chirp-modulated convolution of length >= 2N-1, evaluated by an FFT of a smooth length.
 // Bluestein, IEEE Trans. AU-18 (1970) 451; Rabiner, Schafer and Rader, ibid. AU-17 (1969) 86.
 
 #include "cache.hpp"
@@ -13,11 +13,10 @@
 
 #include "dif_driver.hpp"
 #include "four_step_large.hpp"
-#include "base_cost_model.hpp"
 #include "math.hpp"
+#include "portable_trig.hpp"
 #include "scratch.hpp"
 #include "twiddles.hpp"
-#include "portable_trig.hpp"
 
 namespace admiral {
 namespace detail {
@@ -52,7 +51,7 @@ inline constexpr std::size_t kBandMinRegisterBytes = 64;
 template<typename T>
 class plan_impl;
 
-// Pads. guess: no receipt.
+// Pads. measured: Rome, Icelake, Genoa, 2026-12-22. 1 and 2 lose up to 95%.
 inline constexpr std::size_t kBandPadsInL3 = 3;
 
 template<typename T>
@@ -63,20 +62,6 @@ template<typename T>
         return plan_impl<T>::large_route_admits(pad, 1);
     return bluestein_band_six_step(xsimd::batch<T>::arch_type::alignment(), cc) &&
            plan_impl<T>::large_shape_ok(pad, 1);
-}
-
-// Pick the Bluestein inner pad. The planner defaults to the first smooth pad
-// (bluestein_choose_pad). This also weighs the power-of-two pad and adopts it when the
-// planner's iterative-DIF cost ranks the power of two lower. Only sizes where a power of
-// two genuinely wins change pad; every other size keeps its default smooth pad.
-template<typename T>
-[[nodiscard]] std::size_t bluestein_pick_pad(std::size_t size) {
-    const std::size_t base = bluestein_choose_pad(size);
-    const std::size_t pow2 = bit_ceil(2 * size - 1);
-    if (pow2 == base) return base;
-    const double base_cost = base_model::score<base_model::iterative_dif, T>(base);
-    const double pow2_cost = base_model::score<base_model::iterative_dif, T>(pow2);
-    return pow2_cost < base_cost ? pow2 : base;
 }
 
 template<typename T>
@@ -94,15 +79,7 @@ class bluestein_plan {
 
 public:
     bluestein_plan(std::size_t size, bool is_forward)
-        : m{size,
-            is_forward,
-            bluestein_pick_pad<T>(size),
-            {},
-            {},
-            {},
-            {},
-            {}}
-    {
+        : m{size, is_forward, bluestein_choose_pad(size), {}, {}, {}, {}, {}} {
         if (!is_codelet_catalog(m.padded_size)) {
             if (bluestein_inner_six_step_admits<T>(m.padded_size, cpu_cache())) {
                 m.six_fwd.emplace(m.padded_size, true);

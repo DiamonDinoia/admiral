@@ -33,9 +33,7 @@ TEST_CASE("cpu_cache: every populated field is nonzero") {
     CHECK(cc.l2 > 0);
 #if defined(__linux__)
     CHECK(cc.l3 > 0);
-    CHECK(cc.l3_cores > 0);
     CHECK(cc.l3_phys_cores > 0);
-    CHECK(cc.l3_phys_cores <= cc.l3_cores);
 #endif
 }
 
@@ -43,8 +41,6 @@ TEST_CASE("cpu_cache: every populated field is nonzero") {
 TEST_CASE("cpu_cache: arm64 Darwin counts physical cores and never invents an L3 size") {
     const admiral::detail::cache_bytes& cc = admiral::detail::cpu_cache();
     CHECK(cc.l3_phys_cores > 0);
-    // Darwin reports no logical/physical topology split; the aggregate count stays 0.
-    CHECK(cc.l3_cores == 0);
     CHECK(cc.l3_phys_cores == sysctl_u64_or_zero("hw.physicalcpu"));
     CHECK(cc.l1d == probe_expected("hw.l1dcachesize", 1));
     CHECK(cc.l2  == probe_expected("hw.l2cachesize",  2));
@@ -53,18 +49,6 @@ TEST_CASE("cpu_cache: arm64 Darwin counts physical cores and never invents an L3
     CHECK(cc.l3 == probe_expected("hw.l3cachesize", 3));
 }
 #endif
-
-TEST_CASE("fused_tile_bytes: bit_floor(L1D/4), clamped to the compiled tile sizes") {
-    using admiral::detail::fused_tile_bytes;
-    constexpr std::size_t KiB = 1024;
-    CHECK(fused_tile_bytes(16 * KiB) == 8 * KiB);   // 4 KiB, clamped to kFusedTileMinBytes
-    CHECK(fused_tile_bytes(32 * KiB) == 8 * KiB);
-    CHECK(fused_tile_bytes(48 * KiB) == 8 * KiB);
-    CHECK(fused_tile_bytes(64 * KiB) == 16 * KiB);
-    CHECK(fused_tile_bytes(128 * KiB) == 16 * KiB);  // 32 KiB, clamped to kFusedTileMaxBytes
-    // cpu_cache() reads an unknown L1D as kFallbackL1DBytes.
-    CHECK(fused_tile_bytes(admiral::detail::kFallbackL1DBytes) == 8 * KiB);
-}
 
 TEST_CASE("fits_l1, fits_l2_half, fits_l3: a working set fits up to its byte limit inclusive") {
     using namespace admiral::detail;

@@ -277,16 +277,16 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
         REQUIRE(admiral::detail::cpulist_count(in) == n);
     }
     // A mask of a host keeps its row (P of the row or less, same C0). Another host, or more
-    // threads than the row holds, takes the 128-thread row.
+    // threads than the row holds, takes the 96-thread row.
     for (const std::size_t c0 : {std::size_t{32}, std::size_t{48}, std::size_t{64}}) {
         const wake_family_row& host = wake_family_for(1, c0);
         INFO("C0=" << c0);
         REQUIRE(host.C0 == c0);
         REQUIRE(&wake_family_for(8, c0) == &host);
         REQUIRE(&wake_family_for(host.P, c0) == &host);
-        REQUIRE(wake_family_for(host.P + 1, c0).P == 128);
+        REQUIRE(wake_family_for(host.P + 1, c0).P == 96);
     }
-    REQUIRE(wake_family_for(32, 16).P == 128);
+    REQUIRE(wake_family_for(32, 16).P == 96);
 
     REQUIRE(resolve_nthreads(0, kThreadMinElems - 1, 3, 1e9, 1, 0) == 1);
     REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 0, 1e9, 1, 0) == 1);
@@ -401,14 +401,9 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     }
 
     const auto fsl_pick = [&](std::size_t lg) {
+        using PI = admiral::detail::plan_impl<double>;
         const std::size_t n = std::size_t{1} << lg;
-        const auto sp = admiral::detail::choose_large_split(n);
-        const double cyc =
-            sp.valid() ? admiral::detail::kFourStepOverhead *
-                             (double(sp.n1) * admiral::detail::line_work_cyc<double>(sp.n2) +
-                              double(sp.n2) * admiral::detail::line_work_cyc<double>(sp.n1))
-                       : admiral::detail::line_work_cyc<double>(n);
-        return resolve_nthreads(0, n, 5, cyc, 0, 0);
+        return resolve_nthreads(0, n, PI::kLargeDispatches, PI::large_work_cyc(n), 0, 0);
     };
     const auto sq2_pick = [&](std::size_t e) {
         const std::size_t n = std::size_t{1} << e;
@@ -422,14 +417,13 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
         REQUIRE(sq2_pick(13) == 32);
     }
     if (P == 64 && C0 == 32) {
-        REQUIRE(fsl_pick(20) == 8);
-        REQUIRE(fsl_pick(21) == 16);
-        REQUIRE(sq2_pick(11) == 32);
+        REQUIRE(fsl_pick(17) == 8);
+        REQUIRE(fsl_pick(21) == 32);
         REQUIRE(sq2_pick(12) == 64);
     }
     if (P == 96 && C0 == 48) {
-        REQUIRE(fsl_pick(20) == 16);
-        REQUIRE(fsl_pick(21) == 32);
+        REQUIRE(fsl_pick(18) == 16);
+        REQUIRE(fsl_pick(20) == 32);
         REQUIRE(sq2_pick(10) == 32);
         REQUIRE(sq2_pick(13) == 64);
     }

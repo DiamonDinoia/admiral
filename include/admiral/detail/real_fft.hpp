@@ -465,7 +465,7 @@ private:
 
     // A catalog half length up to the col cap runs fixed codelets across the lanes, with its
     // twiddles in the code; any other runs the multipass tables.
-    bool tile_codelet() const { return M_ <= kFourStepLeafMax && is_codelet_catalog(M_); }
+    bool tile_codelet() const { return M_ <= kColCodeletMax && is_codelet_catalog(M_); }
 
     // The c2c of M on the tile planes. The inverse is the forward DFT on swapped planes.
     template<bool Forward>
@@ -484,7 +484,7 @@ private:
         std::call_once(tab_once_, [this] {
             if (M_ < 2) return;
             if (tile_codelet()) { batched_ = true; return; }
-            const auto fp = admiral::detail::build_dif_factor_plan<T>(M_);
+            const auto fp = admiral::detail::dif_elected_chain<T>(M_);
             batched_ = multipass_supported(fp);
             if (batched_) tab_.build(M_, fp);
         });

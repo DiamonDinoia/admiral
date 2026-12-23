@@ -35,7 +35,7 @@ template void codelet_apply_many_oop<@CODELET_N@, double, false>(
     const std::complex<double>*, std::complex<double>*, std::size_t, std::size_t, std::size_t,
     double);
 
-// The col and tile codelets stop at kFourStepLeafMax (64).
+// The col and tile codelets stop at kColCodeletMax (64).
 #if @CODELET_N@ <= 64
 template void col_codelet_apply<@CODELET_N@, float, true>(
     const std::complex<float>*, std::size_t, std::complex<float>*, std::size_t, std::size_t, float);

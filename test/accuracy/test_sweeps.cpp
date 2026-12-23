@@ -97,7 +97,7 @@ TEST_CASE("Bluestein inner route in the hardware band", "[bluestein][route]") {
     using admiral::detail::kDifL3MaxCores;
     using admiral::detail::large_route_serial_override_scope;
     const auto domain = [](std::size_t cores) {
-        return cache_bytes{2 << 20, 32 << 20, 0, cores, 32 << 10};
+        return cache_bytes{2 << 20, 32 << 20, cores, 32 << 10};
     };
     const std::size_t small = kDifL3MaxCores, large = kDifL3MaxCores + 1;
     CHECK(bluestein_band_six_step(64, domain(large)));
@@ -122,6 +122,23 @@ TEST_CASE("Bluestein inner route in the hardware band", "[bluestein][route]") {
         if (3 * band * elem < cc.l3)
             CHECK(bluestein_inner_six_step_admits<T>(band, cc) == six);
         CHECK(bluestein_inner_six_step_admits<T>(past, cc) == (line < past * elem));
+    }
+}
+
+TEST_CASE("the Bluestein pad is the least 7-smooth multiple of 32 that holds the convolution",
+          "[coverage][bluestein]") {
+    const auto smooth = [](std::size_t p) {
+        for (const std::size_t f : {2u, 3u, 5u, 7u})
+            while (p % f == 0)
+                p /= f;
+        return p == 1;
+    };
+    for (std::size_t n = 2; n < 200000; n += 1 + n / 64) {
+        std::size_t pad = 32;
+        while (pad < 2 * n - 1 || !smooth(pad))
+            pad += 32;
+        CAPTURE(n);
+        REQUIRE(admiral::detail::bluestein_choose_pad(n) == pad);
     }
 }
 
@@ -237,9 +254,9 @@ TEST_CASE("f32 sizes 640 and 768 round-trip and match the naive DFT", "[coverage
     }
 }
 
-TEST_CASE("Rader prime with four-step inner convolution", "[coverage][rader]") {
+TEST_CASE("Rader prime with a dif inner transform", "[coverage][rader]") {
     using namespace admiral::detail;
-    const std::size_t p = 79;
+    const std::size_t p = 97;
     for (bool fwd : {true, false}) {
         INFO("forward=" << fwd);
         const auto in = make_signal<double>(p);

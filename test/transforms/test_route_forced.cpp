@@ -17,6 +17,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -60,7 +61,6 @@ TEMPLATE_TEST_CASE("forced route names itself and round-trips", "[coverage][rout
     const std::pair<R, const char*> routes[] = {
         {R::codelet, "codelet"},
         {R::iterative_dif, "iterative_dif"},
-        {R::four_step, "four_step"},
         {R::four_step_large, "four_step_large"},
         {R::rader, "rader"},
         {R::bluestein, "bluestein"},
@@ -84,10 +84,6 @@ TEMPLATE_TEST_CASE("forced route names itself and round-trips", "[coverage][rout
         REQUIRE(inv.size() == n);
         REQUIRE(fwd.is_forward());
         REQUIRE_FALSE(inv.is_forward());
-
-        const auto split = fwd.four_step_split_used();
-        REQUIRE(split.valid() == (route == R::four_step));
-        if (split.valid()) REQUIRE(split.n1 * split.n2 == n);
 
         const auto x = make_signal<TestType>(n);
         auto got = x;
@@ -130,7 +126,7 @@ TEMPLATE_TEST_CASE("threaded four_step_large round-trips forced and raced",
     using R = typename P::route_kind;
 
     std::size_t n = 0;
-    for (std::size_t k = BASE_MODEL_NMAX + 1; k <= 4096 && n == 0; ++k) {
+    for (std::size_t k = 513; k <= 4096 && n == 0; ++k) {
         if (!P::route_available(R::four_step_large, k)) continue;
         if (choose_large_split(k).n2 % choose_large_split(k).n1 == 0) n = k;
     }
@@ -161,8 +157,8 @@ TEMPLATE_TEST_CASE("raced route round-trips where the gate admits four_step_larg
     constexpr std::size_t threads = 3;
     std::size_t n = 0;
     for (std::size_t k = 1; k <= (std::size_t{1} << 19) && n == 0; k <<= 1)
-        if (k > BASE_MODEL_NMAX && P(k, true, threads, nullptr, admiral::effort::estimate)
-                                           .route_name() == std::string("four_step_large"))
+        if (k > 512 && P(k, true, threads, nullptr, admiral::effort::estimate).route_name() ==
+                           std::string("four_step_large"))
             n = k;
     REQUIRE(n != 0);
     CAPTURE(n);
@@ -215,7 +211,6 @@ TEMPLATE_TEST_CASE("route election survives an invalid large split under threads
     // 3720's large split is invalid; measure at nthreads > 1 is the arm that once
     // took sp.n2 % sp.n1 on it.
     constexpr std::size_t n = 3720;
-    static_assert(n > BASE_MODEL_NMAX);
 
     REQUIRE_NOTHROW(P(n, true, 2, nullptr, admiral::effort::measure));
     REQUIRE_NOTHROW(P(n, true, 2, nullptr, admiral::effort::measure));
@@ -395,53 +390,33 @@ TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][r
         CHECK(fft_model_cyc<T>(n) == leaf_cost_cyc<T>(n));
     }
 
-    std::size_t inner_kinds[3] = {0, 0, 0};
+    // Two transforms per call on the length each route runs. A one-shot plan adds the kernel
+    // transform and the tables.
+    std::size_t codelet_inners = 0, dif_inners = 0;
     for (std::size_t p = 67; p < 5000; ++p) {
         if (!rader_supported(p)) continue;
         CAPTURE(p);
-        const std::size_t L = p - 1;
-        const rader_inner_kind kind = rader_pick_inner(L);
-        ++inner_kinds[std::size_t(kind)];
-        double inner = fft_model_cyc<T>(L);
-        if (kind == rader_inner_kind::four_step) {
-            const four_step_split s = choose_four_step_split_exec<T>(L);
-            REQUIRE(s.valid());
-            inner = gate_four_step_cost(s.n1, s.n2);
-        }
-        REQUIRE(near(rader_inner_cyc<T>(L), inner));
-        REQUIRE(near(rader_model_cost<T>(p), 2.0 * inner));
-
-        // Bluestein is priced on the pad its plan runs, smooth or power of two.
-        const std::size_t M = bluestein_pick_pad<T>(p);
-        REQUIRE(near(bluestein_exec_cost<T>(p), 2.0 * fft_model_cyc<T>(M)));
-
-        // One-shot build: per-element passes plus one more transform on the same routes.
-        const double rho = kind == rader_inner_kind::four_step ? kRaderBuildPerElementFourStep
-                                                               : kRaderBuildPerElementDif;
-        REQUIRE(near(rader_build_cost<T>(p), rho * double(L) + inner));
-        const double beta = kBluesteinBuildPerPad + kBluesteinBuildPerPadVector / W;
-        REQUIRE(near(bluestein_build_cost<T>(p), beta * double(M) + fft_model_cyc<T>(M)));
-
-        REQUIRE(rader_beats_bluestein<T>(p) ==
-                (rader_model_cost<T>(p) < bluestein_exec_cost<T>(p)));
-        REQUIRE(rader_beats_bluestein<T>(p, true) ==
-                (rader_model_cost<T>(p) + rader_build_cost<T>(p) <
-                 bluestein_exec_cost<T>(p) + bluestein_build_cost<T>(p)));
+        const std::size_t L = p - 1, M = bluestein_choose_pad(p);
+        ++(is_codelet_catalog(L) ? codelet_inners : dif_inners);
+        const double inner = fft_model_cyc<T>(L), pad = fft_model_cyc<T>(M);
+        REQUIRE(near(rader_cost<T>(p), 2.0 * inner));
+        REQUIRE(near(bluestein_cost<T>(p), 2.0 * pad));
+        REQUIRE(near(rader_cost<T>(p, true), 3.0 * inner + kBuildCycPerElement * double(L)));
+        REQUIRE(near(bluestein_cost<T>(p, true), 3.0 * pad + kBuildCycPerElement * double(M)));
     }
     // Every catalog length L with L+1 a prime in range is a codelet inner.
     std::size_t catalog_inners = 0;
     for (const std::size_t L : CODELET_CATALOG_SIZES)
         catalog_inners += L >= 66 && L < 4999 && rader_supported(L + 1);
-    CHECK(inner_kinds[std::size_t(rader_inner_kind::codelet)] == catalog_inners);
-    CHECK(inner_kinds[std::size_t(rader_inner_kind::iterative_dif)] > 0);
+    CHECK(codelet_inners == catalog_inners);
+    CHECK(dif_inners > 0);
 
     // An ordering the formulas give for every W up to 32: at p = 2^k + 1 the Rader inner 2^k is
     // under half the Bluestein pad (M >= 2p - 1), so its two FFTs cost less.
     for (const std::size_t p : {257u, 65537u}) {
         CAPTURE(p);
-        CHECK(rader_beats_bluestein<T>(p));
+        CHECK(rader_cost<T>(p) < bluestein_cost<T>(p));
     }
-    CHECK(inner_kinds[std::size_t(rader_inner_kind::four_step)] > 0);
 }
 
 TEMPLATE_TEST_CASE("Rader with a codelet inner transform", "[coverage][route][catalog]",
@@ -454,7 +429,7 @@ TEMPLATE_TEST_CASE("Rader with a codelet inner transform", "[coverage][route][ca
     for (const std::size_t L : CODELET_CATALOG_SIZES)
         if (L > 64 && rader_supported(L + 1)) p = L + 1;
     if (p == 0)
-        SKIP("no catalog size L > 64 with L+1 prime, so rader_inner_kind::codelet is "
+        SKIP("no catalog size L > 64 with L+1 prime, so a codelet Rader inner is "
              "unreachable here; extend ADM_CODELET_EXTRA_SIZES in src/CodeletCatalog.cmake "
              "to cover it");
 
@@ -499,26 +474,22 @@ TEMPLATE_TEST_CASE("forced Bluestein with a codelet-catalog pad", "[coverage][ro
     }
 }
 
-TEST_CASE("serial four_step_large admission follows the injected line and the fallback",
+TEST_CASE("serial four_step_large admission follows the injected line",
           "[coverage][route][four_step_large]") {
     using namespace admiral::detail;
     constexpr std::size_t mib = std::size_t{1} << 20;
-    // Absolute sizes on purpose. Deriving them from the constants would make the case pass
-    // for any value of them, and the line and the A/B crossover it was read from are one
-    // artifact: moving either without re-deriving the other is the defect this guards.
     {
-        // Fallback pins (the shipped constants). The probe never runs while overridden,
-        // so this case cannot see one host's measurement.
+        // The probe never runs while overridden, so this case cannot see one host's measurement.
         const large_route_serial_override_scope pin(12 * mib, 16 * mib - 1);
         REQUIRE(large_route_serial_override(16) == 12 * mib);
         REQUIRE(large_route_serial_override(8) == 16 * mib - 1);
-        REQUIRE_FALSE(routes_large<double>(262144, 1));   //  4 MiB, below the f64 fallback
+        REQUIRE_FALSE(routes_large<double>(262144, 1));   //  4 MiB, below the f64 line
         REQUIRE_FALSE(routes_large<double>(524288, 1));   //  8 MiB, likewise
         REQUIRE(routes_large<double>(2097152, 1));        // 32 MiB, above
         // f32's lower edge. The 32 MiB cap that used to close its window above is deleted
         // (a forced-route sweep measured four_step winning at every rung past it on every
         // class), so there is no upper f32 line to pin against.
-        REQUIRE_FALSE(routes_large<float>(1048576, 1));   //  8 MiB, below the f32 fallback
+        REQUIRE_FALSE(routes_large<float>(1048576, 1));   //  8 MiB, below the f32 line
         REQUIRE(routes_large<float>(4194304, 1));         // 32 MiB, above the 16 MiB - 1
         REQUIRE(routes_large<float>(8388608, 1));         // 64 MiB, past the deleted cap
     }
@@ -526,7 +497,7 @@ TEST_CASE("serial four_step_large admission follows the injected line and the fa
     REQUIRE(large_route_serial_override(8) == 0);
     {
         // The seam: injected lines move admission exactly, on both sides of a rung.
-        // 8 MiB f64 is rejected under the fallback and admitted under 6 MiB -- the genoa
+        // 8 MiB f64 is rejected under 12 MiB and admitted under 6 MiB -- the genoa
         // bracket [4, 8] MiB answered by injection, so the adaptivity is pinned without
         // keying any host.
         const large_route_serial_override_scope pin(6 * mib, 12 * mib);
@@ -550,14 +521,11 @@ TEST_CASE("serial four_step_large admission follows the injected line and the fa
     REQUIRE(large_route_serial_override(8) == 0);
 }
 
-TEST_CASE("large-route serial probe: side rule, geo-mid and ladder selection",
+TEST_CASE("large-route serial probe: side rule, ladder and line",
           "[route][four_step_large][gate]") {
     using namespace admiral::detail;
     constexpr std::size_t mib = std::size_t{1} << 20;
     // Absolute values on purpose, same discipline as the admission pins.
-    REQUIRE(large_route_geo_mid(4 * mib, 8 * mib) == 5931641);    // bracket [4, 8] MiB
-    REQUIRE(large_route_geo_mid(8 * mib, 16 * mib) == 11863283);  // [8, 16] MiB
-    REQUIRE(large_route_geo_mid(16 * mib, 32 * mib) == 23726566); // [16, 32] MiB
 
     // The side rule: a tie (|ratio - 1| <= 5%) keeps the rung dif-side; only a decisive
     // four_step win moves it. icelake's 0.996/1.034 serial readings keep their rungs.
@@ -567,49 +535,24 @@ TEST_CASE("large-route serial probe: side rule, geo-mid and ladder selection",
     REQUIRE_FALSE(large_route_rung_dif_side(0.95));
     REQUIRE_FALSE(large_route_rung_dif_side(0.686));
 
-    // The ladder constants are the priors the probe walks from; the envelope floors are
-    // half the bottom rung (no probed line admits below it, so the router never probes).
-#if defined(__aarch64__) && defined(__APPLE__)
-    REQUIRE(kLargeRouteSerialF64Bytes == 16 * mib);
-    REQUIRE(kLargeRouteSerialF32Bytes == 8 * mib);
-#else
-    REQUIRE(kLargeRouteSerialF64Bytes == 12 * mib);
-    REQUIRE(kLargeRouteSerialF32Bytes == 16 * mib - 1);
-#endif
+    REQUIRE(kLargeRouteProbeLadderCount == 3);
     REQUIRE(kLargeRouteProbeLadderF64[0] == 4 * mib);
-    REQUIRE(kLargeRouteProbeLadderF64[kLargeRouteProbeLadderCount - 1] == 16 * mib);
+    REQUIRE(kLargeRouteProbeLadderF64[2] == 16 * mib);
     REQUIRE(kLargeRouteProbeLadderF32[0] == 8 * mib);
-    REQUIRE(kLargeRouteProbeLadderF32[kLargeRouteProbeLadderCount - 1] == 32 * mib);
+    REQUIRE(kLargeRouteProbeLadderF32[2] == 32 * mib);
+    // No probed line admits below half the bottom rung, so the router never probes there.
     REQUIRE(large_route_serial_min_bytes(16) == 2 * mib);
     REQUIRE(large_route_serial_min_bytes(8) == 4 * mib);
-#if defined(__aarch64__) && defined(__APPLE__)
-    REQUIRE(large_route_serial_fallback(16) == 16 * mib);
-    REQUIRE(large_route_serial_fallback(8) == 8 * mib);
-#else
-    REQUIRE(large_route_serial_fallback(16) == kLargeRouteSerialF64Bytes);
-    REQUIRE(large_route_serial_fallback(8) == kLargeRouteSerialF32Bytes);
-#endif
 
-    // Selection over a walked segment: interior bracket, all-four_step bottom clamp,
-    // all-dif 2x-top answer. These are the only three shapes the walk can produce.
-    constexpr std::size_t lad[] = {4 * mib, 8 * mib, 16 * mib};
-    const bool interior2[] = {true, false};   // dif keeps 4 MiB, four_step wins 8 MiB
-    REQUIRE(large_route_serial_from_ladder(lad, interior2, 2) == 5931641);
-    const bool interior3[] = {true, true, false};
-    REQUIRE(large_route_serial_from_ladder(lad, interior3, 3) == 11863283);
-    const bool all_fs[] = {false, false};     // four_step holds the walked segment
-    REQUIRE(large_route_serial_from_ladder(lad, all_fs, 2) == 2 * mib);
-    const bool all_dif[] = {true, true};      // dif holds the segment: 2x its top rung
-    REQUIRE(large_route_serial_from_ladder(lad, all_dif, 2) == 16 * mib);
-    // (a real walk's segment reaches a ladder edge, so 2x the segment top is 2x the
-    // ladder top -- genoa f32's all-dif answer on the f32 ladder is 64 MiB)
-    const bool all_dif_top[] = {true, true};
-    REQUIRE(large_route_serial_from_ladder(lad + 1, all_dif_top, 2) == 32 * mib);
-    // a one-rung segment (the walk's all-one-side stop) still answers
-    const bool one_dif[] = {true};
-    REQUIRE(large_route_serial_from_ladder(lad, one_dif, 1) == 8 * mib);
-    const bool one_fs[] = {false};
-    REQUIRE(large_route_serial_from_ladder(lad, one_fs, 1) == 2 * mib);
+    // The line for each lowest rung that four_step wins. Rung 3 is off the ladder: dif holds it.
+    const auto line = [](std::size_t rung) {
+        return large_route_serial_line(kLargeRouteProbeLadderF64, rung);
+    };
+    REQUIRE(line(0) == 2 * mib);
+    REQUIRE(line(1) == 5931641);  // [4, 8] MiB
+    REQUIRE(line(2) == 11863283); // [8, 16] MiB
+    REQUIRE(line(3) == 32 * mib);
+    REQUIRE(large_route_serial_line(kLargeRouteProbeLadderF32, 2) == 23726566); // [16, 32] MiB
 }
 
 TEST_CASE("the serial large-route probe runs and answers inside its ladder envelope",
@@ -666,7 +609,7 @@ TEST_CASE("e2_len_cap_of answers from L3 per PHYSICAL core on synthetic topologi
 
     constexpr std::size_t mib = std::size_t{1} << 20;
     const auto cap = [](std::size_t l3, std::size_t phys) {
-        return e2_len_cap_of(cache_bytes{/*l2=*/0, l3, /*l3_cores=*/0, phys, /*l1d=*/0});
+        return e2_len_cap_of(cache_bytes{/*l2=*/0, l3, phys, /*l1d=*/0});
     };
 
     // Absolute byte values on purpose, astride the fitted 2 MiB-per-physical-core line:
@@ -723,7 +666,7 @@ TEMPLATE_TEST_CASE("fast2d gate pins the shapes astride its admission terms",
     if constexpr (is_codelet_catalog(32))  // trimmed catalog stops at 16
         REQUIRE(fast2d(s2{32, 32}));
     if constexpr (is_codelet_catalog(120))
-        // Catalogued, 11-smooth, but past min(e2_len_cap(), kFourStepLeafMax) <= 64 at
+        // Catalogued, 11-smooth, but past min(e2_len_cap(), kColCodeletMax) <= 64 at
         // any cap value, so the col axis can never take the arm the gate wants.
         REQUIRE_FALSE(fast2d(s2{120, 16}));
 }
@@ -748,7 +691,7 @@ TEMPLATE_TEST_CASE("granule reachability pins the col-codelet predicate astride 
     REQUIRE(col_codelet(12, 64));
     REQUIRE_FALSE(col_codelet(12, 65));
     if constexpr (is_codelet_catalog(120))
-        // Catalogued and 11-smooth, but past min(e2_len_cap(), kFourStepLeafMax) <= 64
+        // Catalogued and 11-smooth, but past min(e2_len_cap(), kColCodeletMax) <= 64
         // at any cap value: no host ever routes this length through the arm.
         REQUIRE_FALSE(col_codelet(120, 8));
 }
@@ -843,52 +786,38 @@ TEMPLATE_TEST_CASE("fast3d cube execution matches the separable 3-D reference",
     }
 }
 
-TEMPLATE_TEST_CASE("one-shot pricing routes large primes on build+execute",
+TEMPLATE_TEST_CASE("a non-smooth length takes the cheapest of chain, Rader and Bluestein",
                    "[route][oneshot]", float, double) {
-    using P = admiral::detail::plan_impl<TestType>;
-    const auto route_of = [](std::size_t n, admiral::effort eff) {
-        const P p(n, true, std::size_t(1), nullptr, eff, false);
-        return std::string(p.route_name());
-    };
-    // effort::fast prices the plan build into the route choice. A four_step Rader inner builds
-    // its twiddle table per plan, and Bluestein won the measured fresh plan+execute at every
-    // such prime tested.
-    for (const std::size_t n : {691u, 1021u, 3121u}) {
-        CAPTURE(n);
-        CHECK(route_of(n, admiral::effort::fast) == "bluestein");
+    using namespace admiral::detail;
+    using P = plan_impl<TestType>;
+    using R = typename P::route_kind;
+    for (const bool once : {false, true}) {
+        const admiral::effort eff = once ? admiral::effort::fast : admiral::effort::estimate;
+        std::size_t picks[3] = {0, 0, 0};
+        for (std::size_t n = 2; n <= 3000; ++n) {
+            if (is_11_smooth(n) || is_codelet_catalog(n))
+                continue;
+            CAPTURE(n, once);
+            const dif_factor_plan chain = dif_elected_chain<TestType>(n);
+            const double none = std::numeric_limits<double>::max();
+            const double cost[3] = {bluestein_cost<TestType>(n, once),
+                                    rader_supported(n) ? rader_cost<TestType>(n, once) : none,
+                                    dif_chain_shape_ok<TestType>(n, chain)
+                                        ? dif_chain_cost<TestType>(n, chain, once)
+                                        : none};
+            const R route = P(n, true, std::size_t(1), nullptr, eff, false).route();
+            const std::size_t k = route == R::bluestein ? 0 : route == R::rader ? 1 : 2;
+            if (k == 2)
+                REQUIRE(route == R::iterative_dif);
+            CHECK(cost[k] == *std::min_element(cost, cost + 3));
+            ++picks[k];
+        }
+        // Each arm wins somewhere, so each price decides some length.
+        CAPTURE(once, picks[0], picks[1], picks[2]);
+        CHECK(picks[0] > 0);
+        CHECK(picks[1] > 0);
+        CHECK(picks[2] > 0);
     }
-    // Each effort follows its gate: execute only, or build+execute under effort::fast.
-    for (const std::size_t n : {1009u, 2113u, 65537u}) {
-        CAPTURE(n);
-        const bool fast = admiral::detail::rader_beats_bluestein<TestType>(n, true);
-        const bool reuse = admiral::detail::rader_beats_bluestein<TestType>(n);
-        CHECK(route_of(n, admiral::effort::fast) == (fast ? "rader" : "bluestein"));
-        CHECK(route_of(n, admiral::effort::estimate) == (reuse ? "rader" : "bluestein"));
-    }
-    // A reused plan at 65537 runs Rader: its power-of-two inner is half the Bluestein pad.
-    CHECK(route_of(65537, admiral::effort::estimate) == "rader");
-}
-
-TEMPLATE_TEST_CASE("one-shot pricing vetoes a ranked Rader pick that loses build+execute",
-                   "[route][oneshot]", float, double) {
-    using P = admiral::detail::plan_impl<TestType>;
-    const auto route_of = [](std::size_t n, admiral::effort eff) {
-        const P p(n, true, std::size_t(1), nullptr, eff, false);
-        return std::string(p.route_name());
-    };
-    // Up to BASE_MODEL_NMAX the fitted ranking picks the route and prices execute only. Under
-    // effort::fast a ranked Rader pick must also win the build+execute gate, else the plan takes
-    // the next ranked route. Where no ranked pick loses the gate (AVX2 f64), it checks keeps only.
-    std::size_t ranked = 0;
-    for (std::size_t p = 2; p <= admiral::detail::BASE_MODEL_NMAX; ++p) {
-        if (!admiral::detail::rader_supported(p)) continue;
-        if (route_of(p, admiral::effort::estimate) != "rader") continue;
-        CAPTURE(p);
-        ++ranked;
-        const bool keep = admiral::detail::rader_beats_bluestein<TestType>(p, true);
-        CHECK((route_of(p, admiral::effort::fast) == "rader") == keep);
-    }
-    REQUIRE(ranked > 0);
 }
 
 TEMPLATE_TEST_CASE("a catalog length takes the codelet", "[route]", float, double) {
@@ -898,7 +827,7 @@ TEMPLATE_TEST_CASE("a catalog length takes the codelet", "[route]", float, doubl
             P(n, true, std::size_t(1), nullptr, admiral::effort::estimate, false).route_name());
     };
     // The codelet is one pass. The chain over the same length makes two or more passes through
-    // scratch. The fitted ranking chose the chain at these lengths before the override.
+    // scratch.
     const std::vector<std::size_t> chain_lengths = sizeof(TestType) == 4
                                                        ? std::vector<std::size_t>{9, 18, 42, 50}
                                                        : std::vector<std::size_t>{9, 27, 360};
@@ -912,8 +841,7 @@ TEMPLATE_TEST_CASE("a catalog length takes the codelet", "[route]", float, doubl
         else
             CHECK(route(n) != "codelet");
     }
-    // The codelet at a prime catalog length loses to Bluestein (f32 47 2.59x). The ranking already
-    // picks the codelet at f64 47 and, on x86-64-v3, at f32 59.
+    // The codelet at the prime 47 loses to Bluestein (f32).
     if constexpr (sizeof(TestType) == 4)
         CHECK(route(47) != "codelet");
     // 66..84 are 11-smooth and outside the catalog: the guard keeps them off the codelet.

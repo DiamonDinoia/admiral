@@ -460,8 +460,8 @@ TEMPLATE_TEST_CASE("plan with effort::measure at N=1 and N=2 stays exact", "[pla
     using R = typename P::route_kind;
     REQUIRE_FALSE(P::route_available(R::bluestein, 2));
     REQUIRE(P::route_available(R::bluestein, 3));
-    for (const R r : {R::codelet, R::good_thomas, R::iterative_dif, R::four_step,
-                      R::four_step_large, R::rader, R::bluestein}) {
+    for (const R r : {R::codelet, R::good_thomas, R::iterative_dif, R::four_step_large, R::rader,
+                      R::bluestein}) {
         if (P::route_available(r, 1)) {
             std::vector<std::complex<T>> a{{T(2), T(-1)}}, b(1);
             P(1, true, r, 1).execute(a.data(), b.data());
@@ -541,7 +541,7 @@ TEMPLATE_TEST_CASE("effort::measure reaches the auto-thread route election", "[p
     REQUIRE(overrides(0) > 0);
 }
 
-// Past BASE_MODEL_NMAX the serial path elects from the probed large-route line, and
+// The serial path elects a large length from the probed large-route line, and
 // measure_route races the four_step_large / iterative_dif pair above it. The case pins
 // the FALLBACK line through the override seam for the whole case: the elected route is
 // host-dependent by construction (this host's probe answer governs an unpinned plan), and

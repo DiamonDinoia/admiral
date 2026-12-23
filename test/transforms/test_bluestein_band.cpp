@@ -32,7 +32,7 @@ TEMPLATE_TEST_CASE("Bluestein band ceiling over the L3 and core grid", "[blueste
         for (const std::size_t l3 : {three - 1, three, three + 1}) {
             for (const std::size_t cores : {std::size_t{0}, std::size_t{1}, kDifL3MaxCores,
                                             kDifL3MaxCores + 1, std::size_t{128}}) {
-                const cache_bytes cc{2 * MiB, l3, 0, cores, 32 << 10};
+                const cache_bytes cc{2 * MiB, l3, cores, 32 << 10};
                 const bool six =
                     bluestein_band_six_step(xsimd::batch<T>::arch_type::alignment(), cc);
 #ifdef ADM_BAND_TEST_POISON

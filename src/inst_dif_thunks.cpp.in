@@ -3,7 +3,6 @@
 namespace admiral::detail {
 
 template auto dif_thunk<@T@>::body(std::size_t) -> fn_t;
-template auto dif_thunk<@T@>::fused2(std::size_t, std::size_t, std::size_t) -> fn_t;
-template auto dif_thunk<@T@>::fused3(std::size_t) -> fn_t;
+template auto dif_thunk<@T@>::fused2(std::size_t, std::size_t) -> fn_t;
 
 }

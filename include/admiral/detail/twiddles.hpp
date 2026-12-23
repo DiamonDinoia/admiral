@@ -64,7 +64,8 @@ struct dif_elected_row {
     std::uint8_t radix[15];
 };
 
-// Elements. guess: the size of the baked table, no receipt.
+// Elements. measured: SPR, 2026-12-22. The live election takes 2 to 5 us: half of a plan build at
+// 1000, a third at 4096, an eighth at 16384.
 inline constexpr std::size_t kDifElectedMaxN = 4096;
 
 [[nodiscard]] constexpr bool dif_elected_size(std::size_t n) {
@@ -130,7 +131,7 @@ using dif_ip_radix_set = dif_radix_set;
 
 struct dif_cost_row { double vec, valley, last; };
 
-// Bytes per cycle. guess: hand-set.
+// Bytes per cycle. measured: Neoverse N2, 2026-12-22. 4 to 16 tie, 24 loses up to 47%.
 inline constexpr double kL2BwBytesPerCyc = 12.6;
 
 template<typename T>
@@ -295,26 +296,23 @@ template<typename T>
     return S::c[8] + S::c[7] * S::arith[dif_cost_index(radix)] / static_cast<double>(span);
 }
 
-// Bytes. measured: SPR, 2026-12-22. Half of a 2 MiB L2 loses 21 of 78 changed cells and wins 20.
+// Bytes. measured: SPR, Genoa, 2026-12-22. Half of a 2 MiB L2 loses 21 of 78 changed cells and
+// wins 20.
 inline constexpr std::size_t kResidentBytes = 128u * 1024u;
 
 [[nodiscard]] constexpr double dif_footprint_mult(std::size_t radix, std::size_t ido,
                                                   std::size_t side_bytes) {
-    if (ido < 512) return 1.0;
-    // Ratio. guess: hand-set, the five multipliers below.
-    const double m1 = radix >= 32 ? 2.05 : radix >= 16 ? 1.57 : 1.42;
-    const double m4 = radix >= 32 ? 2.33 : 1.55;
-    // Bytes. guess: hand-set, the 1 MiB and 4 MiB breakpoints.
-    constexpr double kRef = double(kResidentBytes), kMid = 1024.0 * 1024.0, kBig = 4.0 * kMid;
-    const double b = static_cast<double>(side_bytes);
-    if (b <= kRef) return 1.0;
-    if (b <= kMid) return 1.0 + (m1 - 1.0) * (b - kRef) / (kMid - kRef);
-    if (b <= kBig) return m1 + (m4 - m1) * (b - kMid) / (kBig - kMid);
-    return m4;
+    if (ido < 512 || side_bytes <= kResidentBytes)
+        return 1.0;
+    // Ratio. measured: Rome, Icelake, Genoa, Neoverse N2, 2026-12-22. No multiplier loses 10% on
+    // Rome and 24% on Genoa (f32).
+    return radix >= 32 ? 1.67 : 1.28;
 }
 
-// Cost. derived: a veto, larger than any real stage cost. It excludes a chain with 1 < ido < W.
-inline constexpr double kValleyPenalty = 1e9;
+// A veto on a stage with 1 < ido < W. Cycles per element. derived: a chain has at most 15 stages of
+// at most 128 cycles. The rounding of a sum with 1e5 hides dif_order_eps at 23 lengths below
+// 120000.
+inline constexpr double kValleyPenalty = 3e3;
 
 [[nodiscard]] constexpr double dif_interior_kernel_mult(std::size_t radix) {
     constexpr double regs = static_cast<double>(poet::vector_register_count());
@@ -343,7 +341,7 @@ template<typename T>
     return radix != 25 || is_pentanomial(N);
 }
 
-// Radix. guess: no receipt.
+// Radix. measured: Icelake, 2026-12-22. No wide radix loses up to 44% (f32, 512-bit).
 inline constexpr std::size_t kValleyWideRadix = 15;
 
 template<typename T>
@@ -353,8 +351,8 @@ template<typename T>
     return radix >= kValleyWideRadix ? 2.0 * kValleyPenalty : kValleyPenalty;
 }
 
-// Cycles per point. measured: CPU not recorded, date not recorded.
-inline constexpr double kConvCyc = 2.891;
+// Cycles per point. measured: SPR, Icelake, Rome, 2026-12-22. 2 and 4 lose up to 2%.
+inline constexpr double kConvCyc = 3.0;
 
 template<typename T>
 [[nodiscard]] constexpr double generic_prime_cost(std::size_t g) {
@@ -366,32 +364,32 @@ template<typename T>
     return kConvCyc * static_cast<double>(L * sumf)
            / (static_cast<double>(g) * static_cast<double>(W));
 }
+// Two orders of the same radices can have one price. This term puts the smaller radix first, so the
+// rounding of the sum does not choose. measured: SPR, 2026-12-22, 1.2% at 32 registers, 6% at 16.
+[[nodiscard]] constexpr double dif_order_eps(std::size_t n, std::size_t radix) {
+    return 1e-9 * static_cast<double>(radix) * static_cast<double>(n);
+}
+
 template<typename T>
 [[nodiscard]] constexpr double dif_generic_stage_cost(std::size_t N, std::size_t n,
                                                       std::size_t g) {
     const std::size_t ido = n / g;
     constexpr std::size_t W = xsimd::batch<T>::size;
-    // ido == 1 is the across-row terminal pass: full lanes, no mask waste.
+    // A tile takes its lanes from the columns, and the last pass (ido == 1) from the rows.
+    const std::size_t lanes = ido == 1 ? N / n : ido;
     const double mask_waste =
-        ido == 1 ? 1.0
-                 : static_cast<double>((ido + W - 1u) / W * W) / static_cast<double>(ido);
+        static_cast<double>((lanes + W - 1u) / W * W) / static_cast<double>(lanes);
     if constexpr (dif_surface_is_analytic<T>) {
         const std::size_t B = dif_pass_footprint_bytes<T>(N, g, ido);
         const double per_elem = generic_prime_cost<T>(g) * mask_waste
                                 + footprint_cache_level_cpe<T>(g, B)
                                 + amortized_launch_cpe<T>(N);
-        return (per_elem + dif_valley_penalty<T>(ido, g)) * static_cast<double>(N);
+        return per_elem * static_cast<double>(N) + dif_order_eps(n, g);
     } else {
-        return (generic_prime_cost<T>(g) * mask_waste
-                  * dif_footprint_mult(g, ido, N * 2u * sizeof(T))
-                + dif_valley_penalty<T>(ido, g))
-               * static_cast<double>(N);
+        return generic_prime_cost<T>(g) * mask_waste *
+                   dif_footprint_mult(g, ido, N * 2u * sizeof(T)) * static_cast<double>(N) +
+               dif_order_eps(n, g);
     }
-}
-
-[[nodiscard]] constexpr double dif_order_eps(std::size_t N, std::size_t n, std::size_t radix) {
-    if (poet::vector_register_count() >= 32 && n != N) return 0.0;
-    return 1e-9 * static_cast<double>(radix) * static_cast<double>(n);
 }
 
 template<typename T>
@@ -400,26 +398,22 @@ template<typename T>
     const std::size_t ido = n / radix;
     constexpr std::size_t W = xsimd::batch<T>::size;
     const dif_cost_row row = dif_measured_cost<T>(radix);
-    const bool pentanomial = is_pentanomial(N);
-    // Ratio. guess: no receipt.
-    constexpr double kValleyLaneCap = 2.0;
-    const double lane_mult = static_cast<double>(W) / static_cast<double>(ido);
-    const double valley = (!pentanomial || row.valley >= row.vec)
-                              ? row.valley
-                              : row.vec * (lane_mult < kValleyLaneCap ? lane_mult : kValleyLaneCap);
     const double per_elem = (ido == 1) ? row.last
-                          : (ido < W)  ? valley
-                                       : row.vec * dif_footprint_mult(radix, ido, N * 2u * sizeof(T));
+                            : (ido < W)
+                                ? row.valley
+                                : row.vec * dif_footprint_mult(radix, ido, N * 2u * sizeof(T));
     const std::size_t tail = (ido > 1) ? (ido % W) : ((N / n) % W);
     const double tail_mult = tail ? 1.0 + 0.025 * static_cast<double>(tail) / static_cast<double>(W)
                                   : 1.0;
-    return (per_elem * tail_mult * dif_placement_mult<T>(N, ido, radix)
-            + dif_valley_penalty<T>(ido, radix))
-               * static_cast<double>(N) + dif_order_eps(N, n, radix);
+    return per_elem * tail_mult * dif_placement_mult<T>(N, ido, radix) * static_cast<double>(N) +
+           dif_order_eps(n, radix);
 }
 
+// Cycles of one stage of a chain for N, where n points of the chain are left before the stage.
 template<typename T>
 [[nodiscard]] constexpr double dif_stage_cost(std::size_t N, std::size_t n, std::size_t radix) {
+    if (dif_is_generic_radix(radix))
+        return dif_generic_stage_cost<T>(N, n, radix);
     if constexpr (dif_surface_is_analytic<T>) {
         if (dif_cost_index(radix) >= dif_cost_radices.size()) {
             const auto s = coprime_split(radix);
@@ -434,8 +428,7 @@ template<typename T>
                             + valley_underfill_cyc<T>(ido));
             const double per_elem = kernel + footprint_cache_level_cpe<T>(radix, B)
                                   + (ido == 1 ? 0.0 : amortized_launch_cpe<T>(N));
-            return (per_elem + dif_valley_penalty<T>(ido, radix)) * static_cast<double>(N)
-                 + dif_order_eps(N, n, radix);
+            return per_elem * static_cast<double>(N) + dif_order_eps(n, radix);
         }
         const std::size_t ido = n / radix;
         const std::size_t B = dif_pass_footprint_bytes<T>(N, radix, ido);
@@ -446,14 +439,20 @@ template<typename T>
         const double per_elem =
             kernel + footprint_cache_level_cpe<T>(radix, B)
             + (ido == 1 ? 0.0 : amortized_launch_cpe<T>(N));
-        return (per_elem + dif_valley_penalty<T>(ido, radix)) * static_cast<double>(N)
-             + dif_order_eps(N, n, radix);
+        return per_elem * static_cast<double>(N) + dif_order_eps(n, radix);
     } else {
         return dif_stage_cost_tape<T>(N, n, radix);
     }
 }
 
-enum class dif_fuse : std::uint8_t { plain = 0, f2head, f2tail, f3head, f3tail };
+// The rank of one stage in the chain election: its price plus the veto.
+template<typename T>
+[[nodiscard]] constexpr double dif_stage_rank(std::size_t N, std::size_t n, std::size_t radix) {
+    return dif_stage_cost<T>(N, n, radix) +
+           dif_valley_penalty<T>(n / radix, radix) * static_cast<double>(N);
+}
+
+enum class dif_fuse : std::uint8_t { plain = 0, f2head, f2tail };
 
 using dif_fused_pair_set = std::integer_sequence<std::size_t, 4, 5, 8>;
 
@@ -471,28 +470,17 @@ template<typename T>
 inline constexpr std::size_t kDifFuseMinN =
     poet::vector_register_count() <= 16 ? (sizeof(T) == 8 ? 2048 : 4096) : kDifFuseMinNWide;
 
-// Elements. derived: the fused3 working set is 256 KiB, 2 * sizeof(double) bytes for each element.
-inline constexpr std::size_t kDifFused3MaxNF64 = 256u * 1024u / (2 * sizeof(double));
-
 template<typename T>
 constexpr void dif_fusion_schedule_into(std::size_t N, const std::size_t* radices,
                                         std::size_t n, dif_fuse* sched) {
     constexpr std::size_t W = xsimd::batch<T>::size;
     for (std::size_t i = 0; i < n; ++i) sched[i] = dif_fuse::plain;
-    if (N < kDifFuseMinN<T> || n < 3) return;
-    const bool fused3_ok = sizeof(T) == 8 && N <= kDifFused3MaxNF64;
+    if (N < kDifFuseMinN<T> || n < 3)
+        return;
     std::size_t l1 = radices[0];
     for (std::size_t p = 1; p + 1 < n; ++p) {
         const std::size_t ip = radices[p];
         const std::size_t ido = N / (l1 * ip);
-        if (fused3_ok && p + 3 < n && ip == 4u && radices[p + 1] == 4u
-            && radices[p + 2] == 4u && ido % (16u * W) == 0u) {
-            sched[p] = dif_fuse::f3head;
-            sched[p + 1] = sched[p + 2] = dif_fuse::f3tail;
-            l1 *= 64u;
-            p += 2;
-            continue;
-        }
         if (p + 2 < n) {
             const std::size_t r2 = radices[p + 1];
             if (dif_fusable_radix(ip) && dif_fusable_radix(r2) && ido % (r2 * W) == 0u) {
@@ -519,7 +507,8 @@ dif_fusion_schedule(std::size_t N, const std::vector<std::size_t>& radices) {
 // Elements. measured: SPR, 2026-12-22. One cap of 1 MiB for both types loses up to 28% (f64).
 inline constexpr std::size_t kDifFuseDiscountMaxNF64 = 16384;
 inline constexpr std::size_t kDifFuseDiscountMaxNF32 = 131072;
-// Ratio. guess: hand-picked on SPR.
+// Ratio. measured: Rome, Icelake, Neoverse N2, 2026-12-22. No discount loses up to 34% at 8192
+// (f64).
 inline constexpr double kDifFuseDiscountFactor = 0.40;
 
 template<typename T>
@@ -528,9 +517,9 @@ template<typename T>
     return N <= cap ? kDifFuseDiscountFactor : 1.0;
 }
 
-// Chains. guess: no sweep. kDifBeam has the same value.
+// The chains that a search keeps and that PLAN_MEASURE times.
+// Chains. measured: Rome, Icelake, 2026-12-22. 8 loses 1% (f32), 32 ties.
 inline constexpr std::size_t kDifCandidates = 16;
-inline constexpr std::size_t kDifBeam = kDifCandidates;
 
 [[nodiscard]] constexpr bool dif_same_multiset(const dif_factor_plan& a,
                                                const dif_factor_plan& b) {
@@ -600,7 +589,7 @@ template<typename T>
         double cost = 0.0;
         std::size_t n = N;
         for (std::size_t i = 0; i < len; ++i) {
-            const double pc = dif_stage_cost<T>(N, n, chain[i]);
+            const double pc = dif_stage_rank<T>(N, n, chain[i]);
             cost += (sched[i] == dif_fuse::plain) ? pc : fuse_g * pc;
             n /= chain[i];
         }
@@ -619,7 +608,7 @@ template<typename T>
         for (std::size_t ci = 0; ci < n_cands; ++ci) {
             const std::size_t r = cands[ci];
             if (rem % r == 0) {
-                const double part2 = part + dif_stage_cost<T>(N, rem, r);
+                const double part2 = part + dif_stage_rank<T>(N, rem, r);
                 if (want == 1 && fuse_g > 0.0 && fuse_g <= 1.0 && fuse_g * part2 >= bound)
                     continue;
                 chain[len] = r;
@@ -631,11 +620,7 @@ template<typename T>
     return out;
 }
 
-// Base-contract starved-tail floor: the strict pass keeps generic radices below it or
-// with a full-vector ido (see dif_chain_shape_strict_ok).
-// Radix. measured: CPU not recorded, 2026-08-14. The planner trace matches the old floor, 79.
-inline constexpr std::size_t kDifStrictStarvedMinRadix = 47;
-
+// True for a chain whose radices all have a pass and multiply to N.
 template<typename T>
 [[nodiscard]] inline bool dif_chain_shape_ok(std::size_t N, const dif_factor_plan& p) {
     if (p.count == 0) return false;
@@ -648,24 +633,18 @@ template<typename T>
     return prefix == N;
 }
 
-// The base planner's contract: a generic radix sits in a middle pass and its ido fills a
-// vector tile. Every route outside the odd-prime class keeps this contract.
+// One-shot build cycles per element of an FFT length: the tables of the plan.
+// Cycles. measured: SPR, Rome, Icelake, Genoa, 2026-12-22. 15 to 25 tie.
+inline constexpr double kBuildCycPerElement = 20.0;
+
+// Cycles of the whole chain, and of its build.
 template<typename T>
-[[nodiscard]] inline bool dif_chain_shape_strict_ok(std::size_t N, const dif_factor_plan& p) {
-    if (p.count == 0) return false;
-    std::size_t prefix = 1;
-    for (std::size_t i = 0; i < p.count; ++i) {
-        const std::size_t r = p[i];
-        if (dif_is_generic_radix(r)) {
-            if (i == 0 || i + 1 == p.count) return false;
-            const std::size_t ido = N / (prefix * r);
-            if (r >= kDifStrictStarvedMinRadix && ido < xsimd::batch<T>::size) return false;
-        } else if (!in_seq(dif_radix_set{}, r)) {
-            return false;
-        }
-        prefix *= r;
-    }
-    return prefix == N;
+[[nodiscard]] inline double dif_chain_cost(std::size_t N, const dif_factor_plan& p,
+                                           bool with_build = false) {
+    double cost = with_build ? kBuildCycPerElement * double(N) : 0.0;
+    for (std::size_t i = 0, n = N; i < p.count; n /= p[i++])
+        cost += dif_stage_cost<T>(N, n, p[i]);
+    return cost;
 }
 
 // The divisors of n, ascending, into caller storage; returns the count, 0 when the capacity
@@ -725,8 +704,8 @@ template<std::size_t... Rs, typename Keep>
 }
 
 template<typename T>
-[[nodiscard]] inline dif_chain_list dif_chain_dp(std::size_t N, std::size_t want, bool relaxed) {
-    const std::size_t beam = want <= 1 ? 1 : kDifBeam;
+[[nodiscard]] inline dif_chain_list dif_chain_dp(std::size_t N, std::size_t want) {
+    const std::size_t beam = want <= 1 ? 1 : kDifCandidates;
 
     const auto rmix = [](std::size_t r) {
         std::uint64_t x = r * 0x9E3779B97F4A7C15ull;
@@ -736,7 +715,7 @@ template<typename T>
 
     // Stack storage for the single-rail election (beam == 1): divisors and the dp row, no
     // heap. A cap miss or a multi-candidate race keeps the heap vectors.
-    // Divisors. guess: no receipt.
+    // Divisors. derived: every n < 110880 has at most 128.
     constexpr std::size_t kDivStack = 128;
     std::size_t divs_stack[kDivStack];
     std::vector<std::size_t> divs_heap;
@@ -804,34 +783,24 @@ template<typename T>
 
     for (std::size_t i = 1; i < ndiv; ++i) {
         const std::size_t n = divisors[i];
-        const auto expand = [&](const std::size_t radix, const double stage) {
+        const auto expand = [&](const std::size_t radix) {
+            const double stage = dif_stage_rank<T>(N, n, radix);
             const std::size_t rest = n / radix;
-            if (rest == 1) return offer(n, row(i), {stage, radix, 0, rmix(radix)});
+            if (rest == 1)
+                return offer(n, row(i), {stage, radix, 0, rmix(radix)});
             const span<const dif_chain_entry> sub = row(state(rest));
             for (std::size_t j = 0; j < beam && sub[j].cost < kDifUnreachable; ++j) {
-                if (stage + sub[j].cost > row(i)[beam - 1].cost) break;
+                if (stage + sub[j].cost > row(i)[beam - 1].cost)
+                    break;
                 offer(n, row(i), {stage + sub[j].cost, radix, j, sub[j].key + rmix(radix)});
             }
         };
         for (std::size_t k = 0; k < nrad; ++k)
-            if (n % radices[k] == 0) expand(radices[k], dif_stage_cost<T>(N, n, radices[k]));
-        for (std::size_t k = 0; k < ngen; ++k) {
-            const std::size_t g = generics[k];
-            if (n % g != 0) continue;
-            // The strict pass keeps the base contract (middle pass; a starved tail priced
-            // out but still expanded, so the raw top matches base's best-effort chain).
-            // The relaxed pass is the odd-prime class, admitted only where no strict
-            // chain covers the size.
-            if (!relaxed) {
-                const std::size_t ido = n / g;
-                if (n == N || ido == 1) continue;
-                if (g >= kDifStrictStarvedMinRadix && ido < xsimd::batch<T>::size) {
-                    expand(g, 2e9 * static_cast<double>(N));
-                    continue;
-                }
-            }
-            expand(g, dif_generic_stage_cost<T>(N, n, g));
-        }
+            if (n % radices[k] == 0)
+                expand(radices[k]);
+        for (std::size_t k = 0; k < ngen; ++k)
+            if (n % generics[k] == 0)
+                expand(generics[k]);
     }
 
     const auto rebuild = [&](std::size_t k) {
@@ -870,12 +839,13 @@ template<typename T>
 // prvalue return blocks GCC's NRVO and costs a full copy).
 template<typename T>
 [[nodiscard]] inline dif_chain_list dif_chain_candidates(std::size_t N,
-                                                         std::size_t want = kDifCandidates,
-                                                         bool relaxed = true) {
+                                                         std::size_t want = kDifCandidates) {
     if (N >= kDifFuseMinN<T> && (N & (N - 1u)) == 0u) return enumerate_pow2_dif_chains<T>(N, want);
-    return dif_chain_dp<T>(N, want, relaxed);
+    return dif_chain_dp<T>(N, want);
 }
 
+// The chain of least rank. A length with a prime factor above the largest generic radix has no
+// chain: dif_chain_shape_ok is false for the result.
 template<typename T, bool Baked = true>
 [[nodiscard]] inline dif_factor_plan dif_elected_chain(std::size_t N) {
     // Several baked rows name radices outside the narrow dif_radix_set and the picks are
@@ -892,38 +862,7 @@ template<typename T, bool Baked = true>
             }
         }
     }
-    // The base election's exact call pattern (beam-1 probe, list rescan only when the
-    // probe fails shape) under the base chain contract: byte-identical output to the
-    // base planner at every size, so no route or chain outside the admitted class moves.
-    const dif_factor_plan best = dif_chain_candidates<T>(N, 1, false)[0];
-    if (dif_chain_shape_strict_ok<T>(N, best)) return best;
-    const dif_chain_list c = dif_chain_candidates<T>(N, kDifCandidates, false);
-    for (std::size_t i = 0; i < c.count; ++i)
-        if (dif_chain_shape_strict_ok<T>(N, c[i])) return c[i];
-    return best;
-}
-
-// The odd-prime election: the generic-end chain, used only where dif_elected_chain finds
-// no strict chain and the base route has no dedicated engine.
-template<typename T>
-[[nodiscard]] inline dif_factor_plan dif_elected_chain_relaxed(std::size_t N) {
-    const dif_factor_plan best = dif_chain_candidates<T>(N, 1, true)[0];
-    if (dif_chain_shape_ok<T>(N, best)) return best;
-    const dif_chain_list c = dif_chain_candidates<T>(N, kDifCandidates, true);
-    for (std::size_t i = 0; i < c.count; ++i)
-        if (dif_chain_shape_ok<T>(N, c[i])) return c[i];
-    return best;
-}
-
-// Unlike dif_elected_chain above, this returns the top candidate without the dif_chain_shape_ok
-// rescan; its engine consumers filter differently -- real_fft's multipass_supported admits only
-// radices in dif_radix_set -- so the rescan's fallback matters only to build_dif_twiddle_set,
-// which admits generic radices.
-template<typename T>
-[[nodiscard]] inline dif_factor_plan build_dif_factor_plan(std::size_t N) {
-    const dif_chain_list strict = dif_chain_candidates<T>(N, 1, false);
-    if (strict.count != 0 && dif_chain_shape_strict_ok<T>(N, strict[0])) return strict[0];
-    return dif_chain_candidates<T>(N, 1, true)[0];
+    return dif_chain_candidates<T>(N, 1)[0];
 }
 
 template<typename T>
@@ -969,16 +908,16 @@ template<typename T, bool Forward>
 void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N);
 
 // Steps one tape variant holds: first, one step per middle pass (an f2head subsumes one more
-// pass, an f3head two), then the last (or the single radix-1 inline step). Variant, direction
-// and in-place/generic markings change function pointers only, never the count.
+// pass), then the last (or the single radix-1 inline step). Variant, direction and
+// in-place/generic markings change function pointers only, never the count.
 [[nodiscard]] inline std::size_t dif_tape_step_count(std::size_t n_passes,
                                                      const dif_fuse* sched) {
     if (n_passes == 0) return 0;
     std::size_t steps = 2;
     for (std::size_t p = 1; p + 1 < n_passes; ++p) {
         ++steps;
-        if (sched[p] == dif_fuse::f3head) p += 2;
-        else if (sched[p] == dif_fuse::f2head) p += 1;
+        if (sched[p] == dif_fuse::f2head)
+            p += 1;
     }
     return steps;
 }
@@ -1084,7 +1023,7 @@ template<typename T>
 
     std::uint32_t ip_mask = 0;
     if (fuse_packed && np >= 3) {
-        // Bytes. measured: CPU not recorded, 2026-07-31. A window of 512 KiB regresses.
+        // Bytes. measured: Rome, Icelake, 2026-12-22. 128 KiB loses up to 4%, 512 KiB up to 10%.
         constexpr std::size_t kGatherWindowBytes = 256u * 1024u;
         const std::size_t r_last = planned[np - 1];
         std::size_t L = planned[0];

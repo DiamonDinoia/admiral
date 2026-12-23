@@ -76,34 +76,6 @@ else
     skip ADM_DISPATCH "ADM_DISPATCH example uses the x86-64 tiers"
 fi
 
-rm -rf build
-# [doc:opt-ADM_FIT_COST_MODEL]
-cmake -S . -B build -DADM_FIT_COST_MODEL=ON
-cmake --build build --target help | grep '^admiral_cost_model:'
-# [doc:opt-ADM_FIT_COST_MODEL-end]
-# The documented defaults of the three cost-model options.
-cmake -LA -N build | grep -E 'ADM_COST_MODEL_DATA:PATH=.*/bench-results$'
-cmake -LA -N build | grep -E 'ADM_COST_MODEL_OUT:FILEPATH=.*/include/admiral/detail/base_cost_model\.hpp$'
-cmake -LA -N build | grep -E 'ADM_COST_MODEL_TAG:STRING=[A-Za-z]+[0-9]+_[A-Za-z0-9_]+_[0-9a-f]{8,}$'
-
-rm -rf build
-# [doc:opt-ADM_COST_MODEL_DATA]
-cmake -S . -B build -DADM_FIT_COST_MODEL=ON -DADM_COST_MODEL_DATA="$PWD/build/receipts"
-cmake -LA -N build | grep -F ADM_COST_MODEL_DATA:PATH="$PWD/build/receipts"
-# [doc:opt-ADM_COST_MODEL_DATA-end]
-
-rm -rf build
-# [doc:opt-ADM_COST_MODEL_OUT]
-cmake -S . -B build -DADM_FIT_COST_MODEL=ON -DADM_COST_MODEL_OUT="$PWD/build/model.hpp"
-cmake -LA -N build | grep -F ADM_COST_MODEL_OUT:FILEPATH="$PWD/build/model.hpp"
-# [doc:opt-ADM_COST_MODEL_OUT-end]
-
-rm -rf build
-# [doc:opt-ADM_COST_MODEL_TAG]
-cmake -S . -B build -DADM_FIT_COST_MODEL=ON -DADM_COST_MODEL_TAG=mine
-cmake -LA -N build | grep -F ADM_COST_MODEL_TAG:STRING=mine
-# [doc:opt-ADM_COST_MODEL_TAG-end]
-
 total=$(grep -c '^# \[doc:opt-[A-Za-z0-9_]*\]$' "${BASH_SOURCE[0]}")
 ((total > 0))
 echo "PASS: $((total - ${#skipped[@]})) options checked, ${#skipped[@]} skipped (${skipped[*]:-none})"

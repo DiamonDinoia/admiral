@@ -17,6 +17,7 @@
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace admiral::detail;
@@ -768,97 +769,86 @@ TEST_CASE("the row permutation is the digit fold of each row index", "[iterative
 
 namespace {
 
-// Every element must be written (NaN prefill) and match `ref` bit for bit.
+// One plain pass by its definition, in long double: a radix-ip DFT of the rows, then the twiddle
+// exp(-2 pi i k a / (ip ido)).
+void reference_pass(std::vector<std::complex<long double>>& x, std::size_t l1, std::size_t ip,
+                    std::size_t ido) {
+    using C = std::complex<long double>;
+    const std::size_t n = ip * ido;
+    std::vector<C> w(n), y(x.size());
+    for (std::size_t i = 0; i < n; ++i)
+        w[i] = std::polar(1.0L, -2 * std::acos(-1.0L) * static_cast<long double>(i) /
+                                    static_cast<long double>(n));
+    for (std::size_t b = 0; b < l1; ++b)
+        for (std::size_t k = 0; k < ip; ++k)
+            for (std::size_t a = 0; a < ido; ++a) {
+                C sum = 0;
+                for (std::size_t j = 0; j < ip; ++j)
+                    sum += w[j * k % ip * ido] * x[a + ido * (j + ip * b)];
+                y[a + ido * (b + l1 * k)] = sum * w[k * a];
+            }
+    x = std::move(y);
+}
+
 template<typename T>
-void require_same_bits(const std::vector<T>& got, const std::vector<T>& ref) {
-    REQUIRE(got.size() == ref.size());
-    for (std::size_t i = 0; i < got.size(); ++i) {
-        INFO("element " << i);
-        REQUIRE(std::isfinite(got[i]));
-        REQUIRE(got[i] == ref[i]);
+double pass_error(const std::vector<T>& re, const std::vector<T>& im,
+                  const std::vector<std::complex<long double>>& ref) {
+    long double num = 0, den = 0;
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+        num += std::norm(std::complex<long double>(static_cast<long double>(re[i]),
+                                                   static_cast<long double>(im[i])) -
+                         ref[i]);
+        den += std::norm(ref[i]);
     }
+    return double(std::sqrt(num / den));
 }
 
+// Runs each fused step of the forward tape alone and compares it with the plain passes that it
+// replaces. Returns the number of fused pairs.
 template<typename T>
-std::vector<T> fused_test_data(std::size_t n, double seed) {
-    std::vector<T> v(n);
-    for (std::size_t i = 0; i < n; ++i) v[i] = T(std::sin(seed * double(i + 1)));
-    return v;
-}
-
-// Runs `pass(tile, re, im)` at both tile sizes; the small-tile output must match bit for bit.
-template<typename T, typename Pass>
-void check_fused_tiles(std::size_t n, Pass pass) {
-    const T nan = std::numeric_limits<T>::quiet_NaN();
-    std::vector<T> rre(n, nan), rim(n, nan), hre(n, nan), him(n, nan);
-    pass(std::integral_constant<std::size_t, kFusedTileMaxBytes>{}, rre, rim);
-    pass(std::integral_constant<std::size_t, kFusedTileMinBytes>{}, hre, him);
-    require_same_bits(hre, rre);
-    require_same_bits(him, rim);
-}
-
-// Counts the fused steps of the forward tape that run the passes compiled for `tile`.
-template<typename T>
-std::size_t fused_steps_with_tile(const dif_twiddle_set<T>& dtw, std::size_t tile) {
-    std::size_t fused = 0;
+std::size_t check_fused_steps(std::size_t N) {
+    const auto dtw = build_dif_twiddle_set<T>(N);
+    const dif_rt<T> rt{nullptr, nullptr, T(1), &dtw};
+    const auto x = make_input<T>(N);
+    std::vector<T> sr(N), si(N);
+    for (std::size_t i = 0; i < N; ++i) {
+        sr[i] = x[i].real();
+        si[i] = x[i].imag();
+    }
+    std::size_t pairs = 0;
     for (const auto& s : dtw.tape[0].blk) {
-        if (s.p == 0 || s.p + 1 >= dtw.radices.size()) continue;
-        if (dtw.sched[s.p] == dif_fuse::f3head && s.fn == dif_thunk<T>::fused3(tile)) ++fused;
-        if (dtw.sched[s.p] == dif_fuse::f2head
-            && s.fn == dif_thunk<T>::fused2(dtw.radices[s.p], dtw.radices[s.p + 1], tile))
-            ++fused;
+        if (dtw.sched[s.p] != dif_fuse::f2head)
+            continue;
+        ++pairs;
+        std::vector<T> dr(N, std::numeric_limits<T>::quiet_NaN()), di = dr;
+        s.fn(sr.data(), si.data(), dr.data(), di.data(), s, rt);
+        std::vector<std::complex<long double>> ref(x.begin(), x.end());
+        std::size_t l1 = s.l1, points = 1;
+        for (std::size_t p = s.p; p < s.p + 2; ++p) {
+            const std::size_t ip = dtw.radices[p];
+            reference_pass(ref, l1, ip, N / (l1 * ip));
+            l1 *= ip;
+            points *= ip;
+        }
+        // Higham 2002, theorem 24.2: log2(points) eta, eta = mu + gamma_4 (sqrt(2) + mu), with
+        // the twiddle error mu = 2u.
+        const double u = double(std::numeric_limits<T>::epsilon()) / 2;
+        const double bound = std::log2(double(points)) * (2 + 4 * std::sqrt(2.0)) * u;
+        INFO("N " << N << ", pass " << s.p);
+        CHECK(pass_error(dr, di, ref) <= bound);
+        // Control: one lost element breaks the bound.
+        dr[N / 2] = 0;
+        CHECK(pass_error(dr, di, ref) > bound);
     }
-    return fused;
+    return pairs;
 }
 
 }  // namespace
 
-// The tile size only regroups columns: each column runs the same loads, butterflies and
-// stores, so both sizes give the same bits. ido spans 3 large tiles plus W columns.
-TEST_CASE("a fused pass gives the same bits at both tile sizes", "[iterative_dif][fused]") {
-    {
-        using T = float;
-        constexpr std::size_t P1 = 8, P2 = 8;
-        const std::size_t l1 = 2;
-        const std::size_t ido2 = 3 * (kFusedTileMaxBytes / (2 * P1 * P2 * sizeof(T)))
-                                 + xsimd::batch<T>::size;
-        const std::size_t ido = P2 * ido2, N = l1 * P1 * ido;
-        const auto cre = fused_test_data<T>(N, 0.37), cim = fused_test_data<T>(N, 0.53);
-        const auto ptw = fused_test_data<T>(ido * 2 * (P1 - 1) + ido2 * 2 * (P2 - 1), 0.71);
-        check_fused_tiles<T>(N, [&](auto tile, auto& hre, auto& him) {
-            dif_pass_fused2<T, P1, P2, decltype(tile)::value>(
-                cre.data(), cim.data(), hre.data(), him.data(), l1, ido, ptw.data());
-        });
-    }
-    {
-        using T = double;
-        const std::size_t l1 = 2;
-        const std::size_t ido3 = 3 * (kFusedTileMaxBytes / (2 * 64 * sizeof(T)))
-                                 + xsimd::batch<T>::size;
-        const std::size_t ido = 16 * ido3, N = l1 * 4 * ido;
-        const auto cre = fused_test_data<T>(N, 0.37), cim = fused_test_data<T>(N, 0.53);
-        const auto t1 = fused_test_data<T>(3 * ido, 0.71);
-        const auto t2 = fused_test_data<T>(3 * ido / 4, 0.29);
-        const auto t3 = fused_test_data<T>(3 * ido3, 0.83);
-        check_fused_tiles<T>(N, [&](auto tile, auto& hre, auto& him) {
-            dif_pass_fused3<T, 4, 4, 4, decltype(tile)::value>(
-                cre.data(), cim.data(), hre.data(), him.data(), l1, ido, t1.data(), t1.data(),
-                t2.data(), t2.data(), t3.data(), t3.data());
-        });
-    }
-}
-
-TEST_CASE("the plan runs the fused passes compiled for the L1D-derived tile",
-          "[iterative_dif][fused]") {
-    const std::size_t tile = fused_tile_bytes(cpu_cache().l1d);
-    const std::size_t other = tile == kFusedTileMinBytes ? kFusedTileMaxBytes : kFusedTileMinBytes;
-    std::size_t hit = 0, miss = 0;
-    for (const std::size_t N : {std::size_t{16384}, std::size_t{65536}}) {
-        const auto f = build_dif_twiddle_set<float>(N);
-        const auto d = build_dif_twiddle_set<double>(N);
-        hit += fused_steps_with_tile(f, tile) + fused_steps_with_tile(d, tile);
-        miss += fused_steps_with_tile(f, other) + fused_steps_with_tile(d, other);
-    }
-    REQUIRE(hit > 0);  // the sizes above must carry fused steps
-    CHECK(miss == 0);
+TEMPLATE_TEST_CASE("a fused pass equals the plain passes that it replaces",
+                   "[iterative_dif][fused]", float, double) {
+    std::size_t pairs = 0;
+    for (std::size_t N = 4096; N <= 131072; N *= 2)
+        pairs += check_fused_steps<TestType>(N);
+    CHECK(pairs > 0);
 }

@@ -23,7 +23,6 @@ set(ADM_TEST_SOURCES
     kernels/test_twiddle_circle.cpp
     kernels/test_sized_walk.cpp
     kernels/test_factor_plan.cpp
-    kernels/test_cost_model.cpp
     kernels/test_cxx_compat.cpp
     kernels/test_simd_swizzle.cpp
     transforms/test_plan.cpp

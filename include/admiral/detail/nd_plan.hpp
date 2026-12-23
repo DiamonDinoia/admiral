@@ -136,7 +136,7 @@ template<typename T>
     // istride == 1 runs only the per-line plan arms), so the column twiddle set is dead.
     if (axis_dif_wanted(length, innermost, col_ok)) {
         st.dif = true;
-        const std::size_t e2_cap = std::min(e2_len_cap(), kFourStepLeafMax);
+        const std::size_t e2_cap = std::min(e2_len_cap(), kColCodeletMax);
         // A col length below kColCodeletAlways pays only when the col body can vectorise the block:
         // with the narrow arm that needs a sized batch dividing it, the narrowest being
         // min_sized_tail_width<T>(). The lengths 5, 6 and 7 never pay, see route_data.hpp.
@@ -203,16 +203,12 @@ template<typename T>
 
 template<typename T>
 [[nodiscard]] inline line_route choose_line_route(const nd_axis_state<T>& st, std::size_t len,
-                                                  std::size_t inner, std::size_t run_len,
-                                                  std::size_t nthreads) {
-    if (!st.dif) return line_route::transposed;
-    // Col/transposed flip at a 2*W budget block. The forms coincide wherever a precision's
-    // W >= 8. Below that (f64 W=2, f32 W=4: v2/NEON-class targets) the 2*W block is
-    // unmeasured.
-    if (nthreads <= 1 && col_budget_block<T>(len, 1) < 2 * xsimd::batch<T>::size)
-        return line_route::transposed;
-    if (2 * run_len <= xsimd::batch<T>::size
-        && len * inner * sizeof(std::complex<T>) > col_cache_budget(nthreads))
+                                                  std::size_t run_len) {
+    // A tile must fill half a vector, and at least the 128 bits of the narrowest batch. A narrower
+    // tile leaves most of each register empty.
+    // Columns. measured: Rome, Icelake, Genoa, SPR, Neoverse N2, 2026-12-23.
+    constexpr std::size_t kMinCols = std::max(xsimd::batch<T>::size / 2, 16 / sizeof(T));
+    if (!st.dif || std::min(run_len, col_budget_block<T>(len)) < kMinCols)
         return line_route::transposed;
     return line_route::col_dif;
 }
@@ -281,8 +277,7 @@ template<typename T>
                                               std::size_t nruns, std::size_t nthreads,
                                               bool in_place, bool has_pool, bool allow_col_dif) {
     const line_route route =
-        allow_col_dif ? choose_line_route<T>(st, len, inner, run_len, nthreads)
-                      : line_route::transposed;
+        allow_col_dif ? choose_line_route<T>(st, len, run_len) : line_route::transposed;
     if (route == line_route::col_dif) {
         const std::size_t Bt =
             nd_col_block<T>(len, run_len, nthreads, nruns, !st.col_codelet, in_place);
@@ -369,7 +364,7 @@ void move_run(std::complex<T>* line, std::size_t inner, std::size_t len, std::si
 }
 
 // Lines per lane-route slab: a slab row is 4 cache lines of output, so the row copy writes
-// whole lines at any out stride. Lines. guess: no receipt.
+// whole lines at any out stride. Lines. measured: Rome, Icelake, 2026-12-22.
 template<typename T>
 [[nodiscard]] constexpr std::size_t lane_slab_lines() {
     return std::max(xsimd::batch<T>::size, 4 * kCacheLine / sizeof(std::complex<T>));

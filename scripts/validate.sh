@@ -278,11 +278,10 @@ arm_tidy() { run_static_analysis_arm tidy clang-tidy "" \
     "-DCMAKE_CXX_CLANG_TIDY=clang-tidy;--quiet;--config-file=$src/.clang-tidy"; }
 # cppcheck cannot follow every system header, and it reports the template-heavy SIMD headers as
 # unreachable configurations; those three missingInclude classes are suppressed and nothing
-# else is. The two file-scoped suppressions: cppcheck 2.21 cannot parse butterfly.hpp's
-# variable template initialised by an immediately-invoked lambda (crt_index), and cppcheck
-# 2.13.0 reads gate_leaf_cyc's `n <= kFourStepLeafMax` guard as off-by-one (2.21.0 does not).
+# else is. The file-scoped suppression: cppcheck 2.21 cannot parse butterfly.hpp's variable
+# template initialised by an immediately-invoked lambda (crt_index).
 arm_cppcheck() { run_static_analysis_arm cppcheck cppcheck "${CXX:-g++}" \
-    "-DCMAKE_CXX_CPPCHECK=cppcheck;--enable=warning,performance,portability;--inline-suppr;--suppress=missingInclude;--suppress=missingIncludeSystem;--suppress=unmatchedSuppression;--suppress=checkersReport;--suppress=syntaxError:*/butterfly.hpp;--suppress=containerOutOfBounds:*/math.hpp;--error-exitcode=2;--std=c++20"; }
+    "-DCMAKE_CXX_CPPCHECK=cppcheck;--enable=warning,performance,portability;--inline-suppr;--suppress=missingInclude;--suppress=missingIncludeSystem;--suppress=unmatchedSuppression;--suppress=checkersReport;--suppress=syntaxError:*/butterfly.hpp;--error-exitcode=2;--std=c++20"; }
 
 # Constants-with-receipt coupling: a commit touching a hand-fit- or probe-fit
 # constants header must name its derivation receipt. The scan is

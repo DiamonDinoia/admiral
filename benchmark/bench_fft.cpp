@@ -377,8 +377,7 @@ int profile_single_size(const std::vector<std::size_t>& shape, long iters, std::
                         double extra) {
     std::size_t n = 1;
     for (auto e : shape) n *= e;
-    admiral::detail::large_route_serial_override_scope pin(
-        admiral::detail::kLargeRouteSerialF64Bytes, admiral::detail::kLargeRouteSerialF32Bytes);
+    admiral::detail::large_route_serial_override_scope pin(12 << 20, (16 << 20) - 1);
     admiral::options o;
     o.nthreads = nt;
     o.eff = admiral::effort::estimate;
@@ -579,99 +578,6 @@ bool verify_size(std::size_t N, double tol) {
               << " l2err=" << std::scientific << std::setprecision(2) << l2err
               << " tol=" << tol << std::defaultfloat << "\n";
     return ok;
-}
-
-template<typename T>
-void base_cost_size(std::size_t N, int rounds, int reps, long inner) {
-    namespace d = admiral::detail;
-    using plan_t = d::plan_impl<T>;
-    using rk     = typename plan_t::route_kind;
-    const char* prec  = (sizeof(T) == 4) ? "f32" : "f64";
-    constexpr double kFormDispatchTolF64 = 1e-10;
-    const double tol = (sizeof(T) == 4) ? default_accuracy_tol<T>() : kFormDispatchTolF64;
-
-    std::vector<std::complex<T>> data(N);
-    for (std::size_t i = 0; i < N; ++i)
-        data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
-
-    const auto ref = reference_forward_dft<T>(data);
-
-    struct Form { const char* name; rk kind; };
-    static constexpr Form kForms[] = {{"codelet", rk::codelet},
-                                      {"iterative_dif", rk::iterative_dif},
-                                      {"good_thomas", rk::good_thomas},
-                                      {"four_step", rk::four_step},
-                                      {"rader", rk::rader},
-                                      {"bluestein", rk::bluestein}};
-    std::vector<Form> forms;
-    for (const Form& f : kForms)
-        if (plan_t::route_available(f.kind, N)) forms.push_back(f);
-
-    struct FormState {
-        const char*                              name;
-        std::shared_ptr<plan_t>                  plan;
-        std::shared_ptr<std::vector<std::complex<T>>> buf;
-    };
-    std::vector<FormState> states;
-    states.reserve(forms.size());
-    for (const auto& f : forms) {
-        auto pl  = std::make_shared<plan_t>(N, true, f.kind);
-        auto buf = std::make_shared<std::vector<std::complex<T>>>(N);
-        std::copy(data.begin(), data.end(), buf->begin());
-        pl->execute(span(*buf));
-        const double l2 = l2_rel_error<T>(*buf, ref);
-        if (l2 > tol) {
-            std::cout << "BASECOST-VERIFY-FAIL size= " << N << " prec=" << prec
-                      << " form=" << f.name << " l2=" << l2 << "\n";
-            continue;
-        }
-        states.push_back({f.name, std::move(pl), std::move(buf)});
-    }
-    if (states.empty()) return;
-
-    const std::size_t K = states.size();
-    volatile T sink = T(0);
-
-    for (auto& s : states) {
-        for (int w = 0; w < 3; ++w) {
-            std::copy(data.begin(), data.end(), s.buf->begin());
-            s.plan->execute(span(*s.buf));
-            sink += (*s.buf)[N / 2].real();
-        }
-    }
-
-    std::vector<double> best_cyc(K, std::numeric_limits<double>::max());
-    std::vector<double> best_us (K, std::numeric_limits<double>::max());
-    std::vector<double> best_err(K, 1.0);
-
-    for (int r = 0; r < rounds; ++r) {
-        for (std::size_t ki = 0; ki < K; ++ki) {
-            const std::size_t idx = (ki + static_cast<std::size_t>(r)) % K;
-            auto& s = states[idx];
-            const NbStat st = nb_measure("bc_fwd", reps, inner, [&]() {
-                std::copy(data.begin(), data.end(), s.buf->begin());
-                s.plan->execute(span(*s.buf));
-                sink += (*s.buf)[N / 2].real();
-            });
-            if (st.cyc > 0.0 && st.cyc < best_cyc[idx]) {
-                best_cyc[idx] = st.cyc;
-                best_err[idx] = st.err;
-            }
-            best_us[idx] = std::min(best_us[idx], st.us);
-        }
-    }
-
-    for (std::size_t i = 0; i < K; ++i) {
-        const double cyc_out = best_cyc[i] >= std::numeric_limits<double>::max() ? 0.0 : best_cyc[i];
-        const double ns_out  = best_us[i] * 1000.0;
-        std::cout << "BASECOST size= " << N << " prec=" << prec
-                  << " form=" << states[i].name
-                  << " cyc= " << std::fixed << std::setprecision(1) << cyc_out
-                  << " ns= " << std::setprecision(1) << ns_out
-                  << " err= " << std::setprecision(3) << best_err[i]
-                  << std::defaultfloat << "\n";
-    }
-    (void)sink;
 }
 }
 
@@ -891,51 +797,6 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-
-    {
-        std::string bc_arg;
-        std::string bc_prec = "both";
-        std::string bc_out;
-        int bc_rounds = 6;
-        int bc_reps   = 9;
-        long bc_inner = 0;
-        if (const auto v = find_arg(argc, argv, "--base-cost=")) bc_arg = *v;
-        if (const auto v = find_arg(argc, argv, "--out=")) bc_out = *v;
-        if (const auto v = find_arg(argc, argv, "--prec=")) bc_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--rounds=")) bc_rounds = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) bc_reps = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) bc_inner = *v;
-        if (!bc_arg.empty()) {
-            const auto sizes = parse_size_list(bc_arg);
-            std::ofstream bc_file;
-            std::streambuf* bc_saved = nullptr;
-            if (!bc_out.empty()) {
-                bc_file.open(bc_out);
-                if (!bc_file) {
-                    std::cerr << "cannot write " << bc_out << "\n";
-                    return 1;
-                }
-                bc_saved = std::cout.rdbuf(bc_file.rdbuf());
-            }
-            auto run = [&](auto tag) {
-                using T = decltype(tag);
-                namespace d = admiral::detail;
-                std::cout << "BASECOST-ENV arch=" << d::build_arch
-                          << " compiler=" << d::build_compiler
-                          << " major=" << d::build_compiler_major
-                          << " prec=" << ((sizeof(T) == 4) ? "f32" : "f64")
-                          << " w=" << d::build_width<T>
-                          << " regs=" << d::build_vector_regs
-                          << " uarch=" << d::build_uarch << "\n";
-                for (std::size_t N : sizes)
-                    base_cost_size<T>(N, bc_rounds, bc_reps, bc_inner);
-            };
-            if (bc_prec == "f64" || bc_prec == "both") run(double{});
-            if (bc_prec == "f32" || bc_prec == "both") run(float{});
-            if (bc_saved) std::cout.rdbuf(bc_saved);
-            return 0;
-        }
-    }
 
     {
         std::size_t prof_size = 0;

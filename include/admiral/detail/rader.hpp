@@ -13,7 +13,6 @@
 #include "bluestein.hpp"
 #include "ct_math.hpp"
 #include "dif_driver.hpp"
-#include "four_step.hpp"
 #include "math.hpp"
 #include "portable_trig.hpp"
 #include "scratch.hpp"
@@ -22,23 +21,10 @@
 namespace admiral {
 namespace detail {
 
-enum class rader_inner_kind { codelet, iterative_dif, four_step };
-
-[[nodiscard]] inline bool rader_inner_supported(std::size_t L) {
-    return is_codelet_catalog(L) || is_11_smooth(L) || four_step_supported(L);
-}
-
+// The inner transform of length p - 1 is a codelet or a dif chain.
 [[nodiscard]] inline bool rader_supported(std::size_t p) {
-    if (is_codelet_catalog(p)) return false;
-    if (!ct_is_prime(p)) return false;
-    return rader_inner_supported(p - 1);
-}
-
-[[nodiscard]] inline rader_inner_kind rader_pick_inner(std::size_t L) {
-    if (is_codelet_catalog(L)) return rader_inner_kind::codelet;
-    if (is_11_smooth(L))
-        return rader_inner_kind::iterative_dif;
-    return rader_inner_kind::four_step;
+    return !is_codelet_catalog(p) && ct_is_prime(p) &&
+           (is_codelet_catalog(p - 1) || is_11_smooth(p - 1));
 }
 
 // Fitted, no counted form holds: cycles per W-lane vector per octave of a dif FFT. The median of
@@ -57,81 +43,22 @@ template<typename T>
     return kDifCycPerVectorOctave * double(n) / W * std::log2(double(n));
 }
 
-// Cycles for one Rader inner transform of length L, on the route rader_pick_inner runs.
+// Cycles of a cyclic convolution by two FFTs of length m. The per-element passes carry no term: a
+// fitted price for them changed no pick. The build adds the tables and the FFT of the kernel.
 template<typename T>
-[[nodiscard]] inline double rader_inner_cyc(std::size_t L) {
-    if (rader_pick_inner(L) != rader_inner_kind::four_step) return fft_model_cyc<T>(L);
-    const four_step_split s = choose_four_step_split_exec<T>(L);
-    return gate_four_step_cost(s.n1, s.n2);
+[[nodiscard]] inline double convolution_cost(std::size_t m, bool with_build) {
+    const double fft = fft_model_cyc<T>(m);
+    return with_build ? 3.0 * fft + kBuildCycPerElement * double(m) : 2.0 * fft;
 }
 
-// Execute cycles of Rader at prime p: two inner transforms of p-1. The per-element passes
-// (gather, bhat multiply, scatter) carry no term: a fitted price for them changed no pick.
 template<typename T>
-[[nodiscard]] inline double rader_model_cost(std::size_t p) {
-    return 2.0 * rader_inner_cyc<T>(p - 1);
+[[nodiscard]] inline double rader_cost(std::size_t p, bool with_build = false) {
+    return convolution_cost<T>(p - 1, with_build);
 }
 
-// Execute cycles of Bluestein on pad M: two FFTs. The per-pad passes (chirp, zero pad, kernel)
-// carry no term, as for Rader.
 template<typename T>
-[[nodiscard]] inline double bluestein_pad_exec_cost(std::size_t M) {
-    return 2.0 * fft_model_cyc<T>(M);
-}
-
-// Execute cycles of Bluestein at n, on the pad its plan runs.
-template<typename T>
-[[nodiscard]] inline double bluestein_exec_cost(std::size_t n) {
-    return bluestein_pad_exec_cost<T>(bluestein_pick_pad<T>(n));
-}
-
-// Fitted, no counted form holds: one-shot build cycles per element outside the counted FFT.
-// Least squares on relative error over measured fresh plans, f32 and f64, AVX-512 and AVX2.
-// Rader per inner element: generator powers, bhat, inner plan; a four_step plan adds its twiddle
-// table. Bluestein per pad element: a scalar part plus a W-lane vector part.
-// Cycles. measured: CPU not recorded, 2026-12-03.
-inline constexpr double kRaderBuildPerElementDif = 53.0;
-inline constexpr double kRaderBuildPerElementFourStep = 327.1;
-inline constexpr double kBluesteinBuildPerPad = 9.85;
-inline constexpr double kBluesteinBuildPerPadVector = 50.3;
-
-// Build cycles of Rader at prime p: the per-element passes plus the bhat transform.
-template<typename T>
-[[nodiscard]] inline double rader_build_cost(std::size_t p) {
-    const std::size_t L = p - 1;
-    const double rho = rader_pick_inner(L) == rader_inner_kind::four_step
-                           ? kRaderBuildPerElementFourStep
-                           : kRaderBuildPerElementDif;
-    return rho * double(L) + rader_inner_cyc<T>(L);
-}
-
-// Build cycles of Bluestein on pad M: the per-pad-element passes plus the kernel transform.
-template<typename T>
-[[nodiscard]] inline double bluestein_pad_build_cost(std::size_t M) {
-    constexpr double W = double(xsimd::batch<T>::size);
-    return (kBluesteinBuildPerPad + kBluesteinBuildPerPadVector / W) * double(M)
-           + fft_model_cyc<T>(M);
-}
-
-// Build cycles of Bluestein at n, on the pad its plan runs.
-template<typename T>
-[[nodiscard]] inline double bluestein_build_cost(std::size_t n) {
-    return bluestein_pad_build_cost<T>(bluestein_pick_pad<T>(n));
-}
-
-// bluestein_pick_pad returns the smooth pad or the power of two, and its two chain scores cost
-// more than the rest of this test. A Rader cost outside the Bluestein costs at the two pads
-// gives the same answer at either pad, so only a cost between them runs the pick.
-template<typename T>
-[[nodiscard]] inline bool rader_beats_bluestein(std::size_t p, bool with_build = false) {
-    const double r = rader_model_cost<T>(p) + (with_build ? rader_build_cost<T>(p) : 0.0);
-    const auto blue = [with_build](std::size_t M) {
-        return bluestein_pad_exec_cost<T>(M) + (with_build ? bluestein_pad_build_cost<T>(M) : 0.0);
-    };
-    const double smooth = blue(bluestein_choose_pad(p)), pow2 = blue(bit_ceil(2 * p - 1));
-    if (r < (std::min)(smooth, pow2)) return true;
-    if (r >= (std::max)(smooth, pow2)) return false;
-    return r < blue(bluestein_pick_pad<T>(p));
+[[nodiscard]] inline double bluestein_cost(std::size_t n, bool with_build = false) {
+    return convolution_cost<T>(bluestein_choose_pad(n), with_build);
 }
 
 template<typename T>
@@ -149,14 +76,8 @@ public:
         // g^-q = g^(L-q): a branch, not % L, which costs a hardware divide per entry.
         for (std::size_t q = 0; q < m.L; ++q) m.ginvpow[q] = m.gpow[q == 0 ? 0 : m.L - q];
 
-        m.inner = rader_pick_inner(m.L);
-        if (m.inner == rader_inner_kind::iterative_dif) {
+        if (!is_codelet_catalog(m.L))
             m.inner_tw = build_dif_twiddle_set<T>(m.L, nullptr);
-        } else if (m.inner == rader_inner_kind::four_step) {
-            m.inner_split = choose_four_step_split_exec<T>(m.L);
-            m.inner_fs_fwd = build_four_step_twiddles<T, true>(m.inner_split.n1, m.inner_split.n2);
-            m.inner_fs_inv = build_four_step_twiddles<T, false>(m.inner_split.n1, m.inner_split.n2);
-        }
 
         std::vector<std::complex<T>> bp(m.L);
         turns_fill(p, is_forward, m.L, [&](std::size_t j) { return m.ginvpow[j]; }, bp.data());
@@ -219,31 +140,19 @@ public:
 private:
     struct State {
         std::size_t p = 0, L = 0;
-        rader_inner_kind inner = rader_inner_kind::codelet;
         std::vector<std::size_t> gpow, ginvpow;
         std::vector<std::complex<T>> bhat;
         dif_twiddle_set<T> inner_tw;
-        four_step_split inner_split{};
-        std::vector<std::complex<T>> inner_fs_fwd, inner_fs_inv;
     } m;
 
     template<bool Forward>
     void run_inner(std::complex<T>* buf) const {
-        if (m.inner == rader_inner_kind::codelet) {
+        if (is_codelet_catalog(m.L)) {
             codelet_dispatch<T, Forward>(buf, buf, m.L);
             if constexpr (!Forward) scale_inplace(buf, m.L, T(1) / T(m.L));
-        } else if (m.inner == rader_inner_kind::iterative_dif) {
+        } else {
             dif_execute_in_place<T>(Forward, buf, buf, m.L, m.inner_tw,
                                     Forward ? T(1) : T(1) / T(m.L));
-        } else {
-            std::vector<std::complex<T>> G(m.L);
-            if constexpr (Forward)
-                four_step_execute<T, true>(buf, buf, m.inner_split.n1, m.inner_split.n2,
-                                           m.inner_fs_fwd.data(), G.data());
-            else
-                four_step_execute<T, false>(buf, buf, m.inner_split.n1, m.inner_split.n2,
-                                            m.inner_fs_inv.data(), G.data());
-            if constexpr (!Forward) scale_inplace(buf, m.L, T(1) / T(m.L));
         }
     }
 };

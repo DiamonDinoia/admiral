@@ -238,8 +238,7 @@ struct strides_body final : strides_state<T> {
     }
 
     [[nodiscard]] bool slab_route(const nd_axis_state<T>& st) const {
-        return choose_line_route<T>(st, len, in_stride, nbatch, pool_size(pool.get())) ==
-               line_route::col_dif;
+        return choose_line_route<T>(st, len, nbatch) == line_route::col_dif;
     }
 
 private:

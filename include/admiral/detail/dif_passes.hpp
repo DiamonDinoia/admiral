@@ -444,19 +444,13 @@ void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim, std::size_t l1, std::size
                         }
                     });
                 };
-                // Columns. derived: kIpTileBytes over the bytes of one column, a multiple of W.
-                constexpr std::size_t kTileCols =
-                    std::max(W, (kIpTileBytes / (IP * 2u * sizeof(T))) / W * W);
                 const std::size_t afull = ido - ido % W;
-                for (std::size_t t = 0; t < afull; t += kTileCols) {
-                    const std::size_t hi = std::min(t + kTileCols, afull);
-                    for (std::size_t ah = t; ah < hi; ah += W) ip_combine(ah);
-                    for (std::size_t ah = t; ah < hi; ah += W)
-                        ip_half(ah, std::bool_constant<false>{});
-                    for (std::size_t ah = t; ah < hi; ah += W)
-                        ip_half(ah, std::bool_constant<true>{});
-                }
-                a = afull;
+                for (; a < afull; a += W)
+                    ip_combine(a);
+                for (std::size_t ah = 0; ah < afull; ah += W)
+                    ip_half(ah, std::bool_constant<false>{});
+                for (std::size_t ah = 0; ah < afull; ah += W)
+                    ip_half(ah, std::bool_constant<true>{});
             } else if constexpr (U > 1) {
                 for (; a + U * W <= ido; a += U * W) {
                     poet::static_for<0, U>([&](auto UU) {
@@ -542,32 +536,22 @@ void dif_pass(const T* ccre, const T* ccim, T* chre, T* chim, std::size_t l1, st
         dif_pass_flat<T, IP>(ccre, ccim, chre, chim, l1, ido, twre, twim, esi, eso);
 }
 
-template<typename T, std::size_t P>
-ADM_NOINLINE void dif_pass_prime_chip(const T* ccre, const T* ccim,
-                                      T* chre, T* chim,
-                                      std::size_t l1, std::size_t ido,
-                                      const T* twre, const T* twim,
-                                      std::size_t esi, std::size_t eso) {
+// One prime-radix pass in vector tiles of ido, the last tile under a lane mask. load(b, a, rem,
+// full, re, im) reads the P input rows of the tile at column a; rem is the count of live lanes when
+// full is false.
+template<typename T, std::size_t P, typename Load>
+ADM_ALWAYS_INLINE void dif_prime_tiles(Load load, T* chre, T* chim, std::size_t l1, std::size_t ido,
+                                       const T* twre, const T* twim, std::size_t eso) {
     using batch = xsimd::batch<T>;
     constexpr std::size_t W = batch::size;
-    const std::size_t idi = ido * esi, idz = ido * eso;
+    const std::size_t idz = ido * eso;
     for (std::size_t b = 0; b < l1; ++b) {
         for (std::size_t aa = 0; aa < ido; aa += W) {
             const std::size_t rem = ido - aa;
             auto tile = [&](xsimd::batch_bool<T> m, auto full) ADM_LAMBDA_ALWAYS_INLINE {
                 const auto um = xsimd::unaligned_mode{};
                 batch xre[P], xim[P];
-                for (unsigned j = 0; j < P; ++j) {
-                    const T* xjr = ccre + (aa * esi + idi * (j + P * b));
-                    const T* xji = ccim + (aa * esi + idi * (j + P * b));
-                    if constexpr (full) {
-                        xre[j] = batch::load_unaligned(xjr);
-                        xim[j] = batch::load_unaligned(xji);
-                    } else {
-                        xre[j] = batch::load(xjr, m, um);
-                        xim[j] = batch::load(xji, m, um);
-                    }
-                }
+                load(b, aa, rem, full, xre, xim);
                 batch yre[P], yim[P];
                 rader_apply<P, T, batch>(xre, xim, 1, yre, yim);
                 for (unsigned k = 0; k < P; ++k) {
@@ -604,8 +588,32 @@ ADM_NOINLINE void dif_pass_prime_chip(const T* ccre, const T* ccim,
     }
 }
 
-// First pass over AOS-interleaved input, prime radix: dif_pass_prime_chip's Rader pipeline
-// with deinterleaving loads and l1 == 1. Inverse swaps re/im on load (plane_refs<Forward>).
+template<typename T, std::size_t P>
+ADM_NOINLINE void dif_pass_prime_chip(const T* ccre, const T* ccim, T* chre, T* chim,
+                                      std::size_t l1, std::size_t ido, const T* twre, const T* twim,
+                                      std::size_t esi, std::size_t eso) {
+    using batch = xsimd::batch<T>;
+    const std::size_t idi = ido * esi;
+    dif_prime_tiles<T, P>(
+        [&](std::size_t b, std::size_t aa, std::size_t rem, auto full, batch* xre, batch* xim)
+            ADM_LAMBDA_ALWAYS_INLINE {
+                for (std::size_t j = 0; j < P; ++j) {
+                    const std::size_t at = aa * esi + idi * (j + P * b);
+                    if constexpr (full) {
+                        xre[j] = batch::load_unaligned(ccre + at);
+                        xim[j] = batch::load_unaligned(ccim + at);
+                    } else {
+                        const auto m = lane_prefix_mask<T>(rem);
+                        xre[j] = batch::load(ccre + at, m, xsimd::unaligned_mode{});
+                        xim[j] = batch::load(ccim + at, m, xsimd::unaligned_mode{});
+                    }
+                }
+            },
+        chre, chim, l1, ido, twre, twim, eso);
+}
+
+// First pass over AOS-interleaved input, prime radix: l1 == 1 and deinterleaving loads. Inverse
+// swaps re/im on load (plane_refs<Forward>).
 template<typename T, bool Forward, std::size_t P>
 ADM_NOINLINE void dif_pass_first_prime(const T* ADM_RESTRICT src,
                                        T* chre, T* chim,
@@ -613,63 +621,27 @@ ADM_NOINLINE void dif_pass_first_prime(const T* ADM_RESTRICT src,
                                        const T* twre, const T* twim,
                                        std::size_t eso) {
     using batch = xsimd::batch<T>;
-    constexpr std::size_t W = batch::size;
-    const std::size_t idz = ido * eso;
-    std::size_t a = 0;
-    for (; a + W <= ido; a += W) {
-        batch xre[P], xim[P];
-        for (std::size_t j = 0; j < P; ++j) {
-            batch xr, xi;
-            auto [dr, di] = plane_refs<Forward>(xr, xi);
-            aos_deinterleave<T>(src + 2u * (a + ido * j), dr, di);
-            xre[j] = xr;
-            xim[j] = xi;
-        }
-        batch yre[P], yim[P];
-        rader_apply<P, T, batch>(xre, xim, 1, yre, yim);
-        for (std::size_t k = 0; k < P; ++k) {
-            const std::size_t off = a * eso + idz * k;
-            if (k > 0) {
-                const batch owr = batch::load_unaligned(twre + ((k - 1u) * ido + a));
-                const batch owi = batch::load_unaligned(twim + ((k - 1u) * ido + a));
-                tw_store_unaligned(chre + off, chim + off, owr, owi, yre[k], yim[k]);
-            } else {
-                yre[k].store_unaligned(chre + off);
-                yim[k].store_unaligned(chim + off);
-            }
-        }
-    }
-    for (; a < ido; ++a) {
-        T xr[P], xi[P];
-        for (std::size_t j = 0; j < P; ++j) {
-            auto [dr, di] = plane_refs<Forward>(xr[j], xi[j]);
-            dr = src[2u * (a + ido * j)];
-            di = src[2u * (a + ido * j) + 1u];
-        }
-        T yr[P], yi[P];
-        rader_apply<P, T, T>(xr, xi, 1, yr, yi);
-        for (std::size_t k = 0; k < P; ++k) {
-            const std::size_t off = a * eso + idz * k;
-            if (k > 0) {
-                tw_store_scalar(chre[off], chim[off], twre[(k - 1u) * ido + a],
-                                twim[(k - 1u) * ido + a], yr[k], yi[k]);
-            } else {
-                chre[off] = yr[k];
-                chim[off] = yi[k];
-            }
-        }
-    }
+    dif_prime_tiles<T, P>(
+        [&](std::size_t, std::size_t aa, std::size_t rem, auto full, batch* xre, batch* xim)
+            ADM_LAMBDA_ALWAYS_INLINE {
+                for (std::size_t j = 0; j < P; ++j) {
+                    const T* at = src + 2u * (aa + ido * j);
+                    auto [dr, di] = plane_refs<Forward>(xre[j], xim[j]);
+                    if constexpr (full)
+                        aos_deinterleave<T>(at, dr, di);
+                    else
+                        aos_deinterleave_masked<true, T>(at, dr, di, make_aos_prefix_masks<T>(rem));
+                }
+            },
+        chre, chim, 1, ido, twre, twim, eso);
 }
 
-// TileBytes: one L1 tile, both planes. dif_build_tape picks it with fused_tile_bytes.
-template<typename T, std::size_t P1, std::size_t P2, std::size_t TileBytes>
-void dif_pass_fused2(const T* ccre, const T* ccim,
-                     T* chre, T* chim,
-                     std::size_t l1, std::size_t ido,
-                     const T* ptw) {
+template<typename T, std::size_t P1, std::size_t P2>
+void dif_pass_fused2(const T* ccre, const T* ccim, T* chre, T* chim, std::size_t l1,
+                     std::size_t ido, const T* ptw) {
     using batch = xsimd::batch<T>;
     constexpr std::size_t W  = batch::size;
-    constexpr std::size_t WaMax = (TileBytes / (2 * P1 * P2 * sizeof(T)) / W) * W;
+    constexpr std::size_t WaMax = (kFusedTileBytes / (2 * P1 * P2 * sizeof(T)) / W) * W;
     static_assert(WaMax >= W, "fused2: L1 tile too small for this SIMD width");
     const std::size_t ido2 = ido / P2;
     const std::size_t l12  = l1 * P1;
@@ -733,114 +705,6 @@ void dif_pass_fused2(const T* ccre, const T* ccim,
                         }
                     });
                     ptw2_cur += stride2 * W;
-                }
-            }
-        }
-    }
-}
-
-// TileBytes: one L1 tile per stage, both planes; tile1 and tile2 each hold TileBytes.
-template<typename T, std::size_t P1, std::size_t P2, std::size_t P3, std::size_t TileBytes>
-void dif_pass_fused3(const T* ccre, const T* ccim,
-                     T* chre, T* chim,
-                     std::size_t l1, std::size_t ido,
-                     const T* tw1re, const T* tw1im,
-                     const T* tw2re, const T* tw2im,
-                     const T* tw3re, const T* tw3im) {
-    using batch = xsimd::batch<T>;
-    constexpr std::size_t W  = batch::size;
-    constexpr std::size_t WaMax = (TileBytes / (2 * P1 * P2 * P3 * sizeof(T)) / W) * W;
-    static_assert(WaMax >= W,
-                  "fused3: WaMax must be >= W (tile too small for target)");
-
-    const std::size_t ido2 = ido / P2;
-    const std::size_t ido3 = ido / (P2 * P3);
-    const std::size_t l12  = l1 * P1;
-    const std::size_t l123 = l1 * P1 * P2;
-
-    alignas(xsimd::batch<T>::arch_type::alignment()) T tile1re[P1 * P2 * P3 * WaMax];
-    alignas(xsimd::batch<T>::arch_type::alignment()) T tile1im[P1 * P2 * P3 * WaMax];
-    alignas(xsimd::batch<T>::arch_type::alignment()) T tile2re[P1 * P2 * P3 * WaMax];
-    alignas(xsimd::batch<T>::arch_type::alignment()) T tile2im[P1 * P2 * P3 * WaMax];
-
-    for (std::size_t b = 0; b < l1; ++b) {
-        for (std::size_t a0 = 0; a0 < ido3; a0 += WaMax) {
-            const std::size_t Wa = ido3 - a0 < WaMax ? ido3 - a0 : WaMax;
-
-            for (std::size_t j2 = 0; j2 < P2; ++j2) {
-                for (std::size_t j3 = 0; j3 < P3; ++j3) {
-                    for (std::size_t t = 0; t < Wa; t += W) {
-                        const std::size_t a = a0 + ido3 * (j3 + P3 * j2) + t;
-                        batch tr[P1], ti_arr[P1];
-                        for (std::size_t j = 0; j < P1; ++j) {
-                            tr[j]     = batch::load_unaligned(ccre + (a + ido * (j + P1 * b)));
-                            ti_arr[j] = batch::load_unaligned(ccim + (a + ido * (j + P1 * b)));
-                        }
-                        dif_butterfly<T, P1>(tr, ti_arr, [&](auto Kc, batch sr, batch si) {
-                            T* lr = tile1re + ((Kc * P2 * P3 + j2 * P3 + j3) * WaMax + t);
-                            T* li = tile1im + ((Kc * P2 * P3 + j2 * P3 + j3) * WaMax + t);
-                            if constexpr (Kc > 0u) {
-                                const batch owr = batch::load_unaligned(tw1re + ((Kc - 1u) * ido + a));
-                                const batch owi = batch::load_unaligned(tw1im + ((Kc - 1u) * ido + a));
-                                tw_store_aligned(lr, li, owr, owi, sr, si);
-                            } else {
-                                sr.store_aligned(lr);
-                                si.store_aligned(li);
-                            }
-                        });
-                    }
-                }
-            }
-
-            for (std::size_t k1 = 0; k1 < P1; ++k1) {
-                for (std::size_t j3 = 0; j3 < P3; ++j3) {
-                    for (std::size_t t = 0; t < Wa; t += W) {
-                        const std::size_t a1 = a0 + ido3 * j3 + t;
-                        batch tr[P2], ti_arr[P2];
-                        for (std::size_t j2 = 0; j2 < P2; ++j2) {
-                            tr[j2]     = batch::load_aligned(tile1re + ((k1 * P2 * P3 + j2 * P3 + j3) * WaMax + t));
-                            ti_arr[j2] = batch::load_aligned(tile1im + ((k1 * P2 * P3 + j2 * P3 + j3) * WaMax + t));
-                        }
-                        dif_butterfly<T, P2>(tr, ti_arr, [&](auto Kc, batch sr, batch si) {
-                            T* lr = tile2re + ((k1 * P2 * P3 + Kc * P3 + j3) * WaMax + t);
-                            T* li = tile2im + ((k1 * P2 * P3 + Kc * P3 + j3) * WaMax + t);
-                            if constexpr (Kc > 0u) {
-                                const batch owr = batch::load_unaligned(tw2re + ((Kc - 1u) * ido2 + a1));
-                                const batch owi = batch::load_unaligned(tw2im + ((Kc - 1u) * ido2 + a1));
-                                tw_store_aligned(lr, li, owr, owi, sr, si);
-                            } else {
-                                sr.store_aligned(lr);
-                                si.store_aligned(li);
-                            }
-                        });
-                    }
-                }
-            }
-
-            for (std::size_t k1 = 0; k1 < P1; ++k1) {
-                for (std::size_t k2 = 0; k2 < P2; ++k2) {
-                    const std::size_t bp2 = b + l1 * k1 + l12 * k2;
-                    for (std::size_t t = 0; t < Wa; t += W) {
-                        const std::size_t a3 = a0 + t;
-                        batch tr[P3], ti_arr[P3];
-                        for (std::size_t j3 = 0; j3 < P3; ++j3) {
-                            tr[j3]     = batch::load_aligned(tile2re + ((k1 * P2 * P3 + k2 * P3 + j3) * WaMax + t));
-                            ti_arr[j3] = batch::load_aligned(tile2im + ((k1 * P2 * P3 + k2 * P3 + j3) * WaMax + t));
-                        }
-                        dif_butterfly<T, P3>(tr, ti_arr, [&](auto Kc, batch sr, batch si) {
-                            if constexpr (Kc > 0u) {
-                                const batch owr = batch::load_unaligned(tw3re + ((Kc - 1u) * ido3 + a3));
-                                const batch owi = batch::load_unaligned(tw3im + ((Kc - 1u) * ido3 + a3));
-                                tw_store_unaligned(
-                                    chre + (a3 + ido3 * (bp2 + l123 * Kc)),
-                                    chim + (a3 + ido3 * (bp2 + l123 * Kc)),
-                                    owr, owi, sr, si);
-                            } else {
-                                sr.store_unaligned(chre + (a3 + ido3 * (bp2 + l123 * Kc)));
-                                si.store_unaligned(chim + (a3 + ido3 * (bp2 + l123 * Kc)));
-                            }
-                        });
-                    }
                 }
             }
         }

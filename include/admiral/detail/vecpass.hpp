@@ -10,7 +10,7 @@
 namespace admiral {
 namespace detail {
 // One forward DFT of N per lane on split planes, out of place (src/codelet_dispatch.cpp.in).
-// N must be a catalog size of at most kFourStepLeafMax; any other N transforms nothing.
+// N must be a catalog size of at most kColCodeletMax; any other N transforms nothing.
 template<typename T>
 void tile_codelet_dispatch(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
                            xsimd::batch<T>* yre, xsimd::batch<T>* yim, std::size_t N);
@@ -33,7 +33,7 @@ struct multipass_tables {
     std::vector<T>               tw_re, tw_im;
     std::size_t                  M = 0;
 
-    // plan: build_dif_factor_plan<T>(M_), elected once by the caller. The twiddles come from a
+    // plan: dif_elected_chain<T>(M_), elected once by the caller. The twiddles come from a
     // two-level circle of den M_ (turns_memo), the plan-table class of portable_trig; a
     // power-of-two den reads the precomputed circle first. The memo is local, so the values
     // depend only on M_.

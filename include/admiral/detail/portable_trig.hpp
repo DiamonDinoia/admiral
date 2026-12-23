@@ -9,26 +9,17 @@
 #include <vector>
 
 #include "ct_math.hpp"
+#include "cxx_compat.hpp"
 #include "scratch.hpp"
 
 // The circle matches the run-time fold bit for bit only where long double is the 64-bit
-// mantissa format of the table fold (x86 80-bit). The measured other formats keep
-// the run-time fold: ld == double and the ppc64le double-double differ in 87448 of 262128
-// cells, aarch64 binary128 in 752 (the sweep shape of test/kernels/test_twiddle_circle.cpp).
+// mantissa format of the table fold (x86 80-bit). The other formats keep the run-time fold:
+// the circle differs from it in a share of their cells (the sweep shape of
+// test/kernels/test_twiddle_circle.cpp).
 // src/twiddle_circle.cpp builds the table by constant evaluation. This header only declares it.
 // Consumers key the same switch on ADM_POW2_CIRCLE.
 #if defined(LDBL_MANT_DIG) && LDBL_MANT_DIG == 64 && LDBL_MAX_EXP > 1024
     #define ADM_POW2_CIRCLE 1
-#endif
-
-// Local twin of macros.hpp's ADM_ALWAYS_INLINE: this header sits inside the include span
-// of headers that pair macros.hpp with undef_macros.hpp, so it cannot join that pairing.
-#if defined(_MSC_VER) && !defined(__clang__)
-#  define ADM_QWAVE_INLINE __forceinline
-#elif defined(__GNUC__) || defined(__clang__)
-#  define ADM_QWAVE_INLINE inline __attribute__((always_inline))
-#else
-#  define ADM_QWAVE_INLINE inline
 #endif
 
 namespace admiral {
@@ -55,13 +46,12 @@ inline constexpr phase_table kPhase = [] {
 // Runtime roots of unity for plan tables. Accuracy contract: the transform's error sits at
 // machine precision in norm (the relative L2 transform error stays within 1.25x of stock
 // pocketfft's and inside 4 * eps * log2(size), gated by test/plans/test_norm_gate.cpp).
-// The old bit-identical-to-the-fold contract is dropped for these runtime twiddles: the fold
-// kept about 64-bit precision per entry at x87-series cost (~40 ns per angle), and the gate
-// only needs libm-grade accuracy.
+// The runtime twiddles are not bit-identical to the fold: the fold costs x87-series time per
+// angle for about 64-bit precision, and the gate only needs libm-grade accuracy.
 //
 // The memo is a two-level circle, the split pocketfft's sincos_2pibyn uses:
 // w^(hi*q + lo) = w^(hi*q) * w^lo with q a power of two nearest sqrt(den). One table build
-// costs 2*sqrt(den) libm sincos calls (~8 ns per pair), one lookup costs one complex product
+// costs 2*sqrt(den) libm sincos calls, one lookup costs one complex product
 // of two table entries (~2-3 ulp from the libm values). The table-building code creates one
 // turns_memo and passes it down: the memo lives for one plan build, is rebuilt when the den
 // changes, and holds at most 2*sqrt(2^24) doubles.
@@ -118,10 +108,9 @@ struct turns_memo {
         const std::size_t hi = rem >> two_shift;
         const double ls = two_lo_s[lo], lc = two_lo_c[lo];
         const double hs = two_hi_s[hi], hc = two_hi_c[hi];
-        // One complex multiply per entry, pocketfft's sincos_2pibyn shape; the TwoProd tail
-        // moved the entry from ~1.5-2 ulps to ~1 ulp and cost about 20 extra scalar ops in a
-        // per-entry dependent chain, which dominated plan construction cost (ctor profile:
-        // get_two 33%). The build path reads each entry once; the norm rule stays under
+        // One complex multiply per entry, pocketfft's sincos_2pibyn shape. A TwoProd tail costs
+        // about 20 extra scalar ops in a per-entry dependent chain, which dominates plan
+        // construction cost. The build path reads each entry once; the norm rule stays under
         // 40% of tolerance, so the extra absolute ulp is well below the accuracy gate.
         double s = ls * hc + lc * hs;
         double c = lc * hc - ls * hs;
@@ -151,7 +140,7 @@ struct turns_memo {
         std::size_t quarter;  // fold span, or den when no fold
         std::size_t step_d;   // step*scale mod den
     };
-    [[nodiscard]] ADM_QWAVE_INLINE two_row_view row_view(std::size_t step, std::size_t d) {
+    [[nodiscard]] ADM_COMPAT_INLINE two_row_view row_view(std::size_t step, std::size_t d) {
         std::size_t scale = 1;
         if (two_den != d) {
             if (d != scale_den_) {
@@ -188,7 +177,7 @@ private:
     // x^17 (sin) and x^16 (cos), Horner in x^2. At x = pi/4 the first dropped terms are
     // x^19/19! < 8.4e-20 and x^18/18! < 2.1e-18, both below 2^-57. Table accuracy then carries
     // no libm rounding: the MSVC CRT's ~1 ulp error put the memo contract at 2.5 ulp and the
-    // transform norm above tolerance (CI 125981420115). The body has no branch, so the table
+    // transform norm above tolerance. The body has no branch, so the table
     // loop in libm_base vectorizes; the multiply-adds contract to FMA where the ISA has it.
     static void series_sincos(double x, double& s, double& c) {
         const double y = x * x;
@@ -281,7 +270,7 @@ private:
         two_q = std::size_t{1} << two_shift;
         const std::size_t nh = (dd + two_q - 1) / two_q;
         // One block per table build, where the plan attached a region carved from its own
-        // arena or from this unique_ptr fallback (as the earlier per-side vector storage).
+        // arena or from this unique_ptr fallback.
         const std::size_t need = 2 * (two_q + nh);
         double* base;
         if (ext_base_ != nullptr && ext_off_ + need <= ext_elems_) {
@@ -326,7 +315,7 @@ extern const std::array<ct_sincos_v<double>, kPow2CircleDen> pow2_circle;
 // The power-of-two circle class: one fill decides it once (pow2_circle_ok) because the
 // run-time long double mode cannot change within a fill and the probe is not free. Forced
 // inline: the fold reads it per entry, and an out-of-line call costs more than the checks.
-[[nodiscard]] ADM_QWAVE_INLINE bool pow2_circle_ok([[maybe_unused]] std::size_t den) noexcept {
+[[nodiscard]] ADM_COMPAT_INLINE bool pow2_circle_ok([[maybe_unused]] std::size_t den) noexcept {
     if constexpr (std::numeric_limits<long double>::is_iec559) {
 #ifdef ADM_POW2_CIRCLE
         return den >= 8 && den <= kPow2CircleDen && (den & (den - 1)) == 0 &&
@@ -342,8 +331,7 @@ extern const std::array<ct_sincos_v<double>, kPow2CircleDen> pow2_circle;
 // at (j >> 1) + den / 2^(t+1), so a den d reads only the first d entries. num == 0 gives
 // ctz(den) and entry 0.
 template<bool Forward>
-ADM_QWAVE_INLINE std::pair<double, double> sincos_turns_circle(std::size_t num,
-                                                               std::size_t den) {
+ADM_COMPAT_INLINE std::pair<double, double> sincos_turns_circle(std::size_t num, std::size_t den) {
     num &= den - 1;
     if constexpr (Forward) {
         if (num != 0) num = den - num;
@@ -355,8 +343,8 @@ ADM_QWAVE_INLINE std::pair<double, double> sincos_turns_circle(std::size_t num,
 #endif
 
 template<bool Forward>
-ADM_QWAVE_INLINE std::pair<double, double> sincos_turns(std::size_t num, std::size_t den,
-                                                        turns_memo* memo = nullptr) {
+ADM_COMPAT_INLINE std::pair<double, double> sincos_turns(std::size_t num, std::size_t den,
+                                                         turns_memo* memo = nullptr) {
 #ifdef ADM_POW2_CIRCLE
     // A power-of-two den reads the precomputed circle: one load replaces the series
     // fold and every run-time long double operation. The circle holds doubles folded
@@ -383,13 +371,10 @@ ADM_QWAVE_INLINE std::pair<double, double> sincos_turns(std::size_t num, std::si
     return {w.s, w.c};
 }
 
-[[nodiscard]] ADM_QWAVE_INLINE std::pair<double, double> sincos_turns(
-    std::size_t num, std::size_t den, bool forward, turns_memo* memo = nullptr) {
+[[nodiscard]] ADM_COMPAT_INLINE std::pair<double, double>
+sincos_turns(std::size_t num, std::size_t den, bool forward, turns_memo* memo = nullptr) {
     return forward ? sincos_turns<true>(num, den, memo) : sincos_turns<false>(num, den, memo);
 }
-
 }
 }
-}
-
-#undef ADM_QWAVE_INLINE
+} // namespace admiral

@@ -361,7 +361,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
                       /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
-      # The arm skips the WILL_FAIL binaries by ctest metadata and runs each other binary directly,
+      # The arm skips the poison twins by ctest metadata and runs each other binary directly,
       # so one timeout per binary replaces ctest's. It filters ~[longdouble]: valgrind runs x87
       # long double at 53 bits, so an exact long-double reference fails there with no memcheck
       # error (the test_ulp c2r and factored cases, and test_dd_rader's cases). valgrind sets no

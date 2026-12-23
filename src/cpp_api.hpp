@@ -19,13 +19,11 @@
 #include <vector>
 
 #include "admiral/detail/cxx_compat.hpp"
-#include "admiral/detail/dd_fft.hpp"
 #include "admiral/detail/nd_plan.hpp"
-#include "admiral/detail/scratch.hpp"
 #include "admiral/detail/plan.hpp"
 #include "admiral/detail/r2r.hpp"
 #include "admiral/detail/real_fft.hpp"
-#include "admiral/detail/scalar_fft.hpp"
+#include "admiral/detail/scratch.hpp"
 #include "admiral/detail/thread_pool.hpp"
 
 #include "admiral/detail/macros.hpp"
@@ -40,9 +38,14 @@ inline std::size_t split_batch_threads(std::size_t requested, std::size_t total,
                                        std::unique_ptr<thread_pool>& pool, bool pin,
                                        bool price_build) {
     if (lines >= 2 && total >= kThreadMinElems) {
+        batch_work<T> w;
+        w.add(double(lines), len);
+        // resolve_nthreads gives 1 in a serial build (ADM_THREADS 0): no pool for any count.
         const std::size_t nthreads =
-            resolve_nthreads(requested, total, 1, double(lines) * line_work_cyc<T>(len), 1,
-                             price_build ? sat_elems(total, sizeof(std::complex<T>)) : 0);
+            requested != 0
+                ? resolve_nthreads(requested)
+                : batch_thread_width(total, w, 1,
+                                     price_build ? sat_elems(total, sizeof(std::complex<T>)) : 0);
         if (nthreads > 1) pool = std::make_unique<thread_pool>(nthreads, pin);
         return 1;
     }
@@ -52,8 +55,8 @@ inline std::size_t split_batch_threads(std::size_t requested, std::size_t total,
 // One lazy plan half. The acquire load is the hot path. The factory runs under the mutex
 // only while the slot is unset. The release store publishes the built state. A build that
 // throws leaves the slot unset, and the next call retries it. The state lives on the heap:
-// two inline halves made the plan object larger than glibc's tcache limit (1032 bytes), and
-// numpy, which runs one half per plan, paid the slow malloc path on each call.
+// two inline halves would make the plan object larger than glibc's tcache limit (1032 bytes),
+// and numpy, which runs one half per plan, would take the slow malloc path on each call.
 template<typename T>
 class lazy_slot {
 public:
@@ -96,8 +99,8 @@ struct plan_body {
     bool pin_threads;
 
     // Both halves build on first use, not in the constructor: one numpy call runs one
-    // direction, so an eager twin was half the small-N plan cost. The tables the deferred
-    // build fills are the same values the eager one filled, so outputs stay bit-identical.
+    // direction, so an eager build would pay for the unused twin. The deferred build fills
+    // the same tables, so outputs stay bit-identical.
     const nd_runtime_plan<T>& lazy_dir(bool is_forward) const {
         const lazy_slot<nd_runtime_plan<T>>& sl = is_forward ? fwd : inv;
         // The hot path takes the built half with no builder materialised: the builder's
@@ -114,7 +117,7 @@ struct plan_body {
     plan_body(span<const std::size_t> shape_, const admiral::options& opts)
         : shape(shape_.begin(), shape_.end()), nthreads(opts.nthreads), eff(opts.eff),
           pin_threads(opts.pin_threads) {
-        // The size check the eager build raised lives here; allocation failure surfaces at
+        // The size check lives here; allocation failure surfaces at
         // the first call that needs a half.
         const auto elems = extent_product(shape);
         if (!elems) ADM_UNLIKELY
@@ -228,11 +231,11 @@ struct strides_body {
         const bool need_slab = (len_ > 1 && istride != 1 && idist == 1 && odist != 1 &&
                                 slab_route(probe));
         if (need_slab && pool && opts.nthreads == 0) {
-            const std::size_t n1 =
-                resolve_nthreads(0, *total, 2, double(n) * line_work_cyc<T>(len_), 1,
-                                 opts.eff == admiral::effort::fast
-                                     ? sat_elems(*total, sizeof(std::complex<T>))
-                                     : 0);
+            // Two dispatches: the transform into the slab, then the copy out of it. The work
+            // counts the transform only.
+            const std::size_t n1 = batch_thread_width(
+                *total, batch_work<T>{2, double(n) * line_work_cyc<T>(len_)}, 1,
+                opts.eff == admiral::effort::fast ? sat_elems(*total, sizeof(std::complex<T>)) : 0);
             if (n1 > 1 && n1 != pool->size())
                 pool = std::make_unique<thread_pool>(n1, opts.pin_threads);
         }
@@ -268,8 +271,8 @@ public:
                 return;
             }
             // A group of lines per scatter pass: with out_dist 1 each output row gets the
-            // group's elements as one contiguous run. One line per pass wrote a column, and a
-            // power-of-two out_stride put each of its elements on the same L1 set.
+            // group's elements as one contiguous run. One line per pass would write a column, and a
+            // power-of-two out_stride would put each of its elements on the same L1 set.
             constexpr std::size_t kGroup = 2 * kCacheLine / sizeof(std::complex<T>);
             const std::size_t pitch = st.pitch;
             const std::size_t group = std::clamp<std::size_t>(
@@ -323,24 +326,9 @@ public:
 };
 
 template<typename T>
-struct real_body {
-    nd_real_plan<T> plan;
-
+struct real_body : nd_real_plan<T> {
     real_body(span<const std::size_t> shape, const admiral::options& opts)
-        : plan{shape, opts.nthreads, opts.eff, opts.pin_threads} {}
-
-    void forward(const T* in, std::complex<T>* out, T fct) const { plan.forward(in, out, fct); }
-    void inverse(std::complex<T>* spec, T* out, T fct) const { plan.inverse(spec, out, fct); }
-    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, T fct) const {
-        plan.forward_many(in, idist, out, odist, howmany, fct);
-    }
-    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, T fct) const {
-        plan.inverse_many(spec, idist, out, odist, howmany, fct);
-    }
-    [[nodiscard]] std::size_t real_size() const noexcept { return plan.real_size(); }
-    [[nodiscard]] std::size_t cplx_size() const noexcept { return plan.cplx_size(); }
+        : nd_real_plan<T>{shape, opts.nthreads, opts.eff, opts.pin_threads} {}
 };
 
 template<typename T>
@@ -351,9 +339,12 @@ struct r2r_body : r2r_plan<T> {
               kind,
               rows,
               opts.eff,
-              resolve_nthreads(
-                  opts.nthreads, sat_elems(N, rows), 1, double(rows) * line_work_cyc<T>(N), 1,
-                  opts.eff == admiral::effort::fast ? sat_elems(sat_elems(N, rows), sizeof(T)) : 0),
+              opts.nthreads != 0
+                  ? resolve_nthreads(opts.nthreads)
+                  : batch_thread_width(
+                        sat_elems(N, rows), batch_work<T>{1, double(rows) * line_work_cyc<T>(N)}, 1,
+                        opts.eff == admiral::effort::fast ? sat_elems(sat_elems(N, rows), sizeof(T))
+                                                          : 0),
               opts.pin_threads} {}
 };
 
@@ -426,17 +417,6 @@ struct plan_state_impl final : plan_state<T>, plan_body<T> {
     }
 };
 
-template<>
-struct plan_state_impl<long double> final : plan_state<long double> {
-    scalar_plan_state<long double, ld_c2c_t<long double>> s;
-    // Members defined in inst_api_ld.cpp, the one TU built without fast math (dd_fft.hpp).
-    plan_state_impl(span<const std::size_t> shape, const admiral::options& opts);
-    [[nodiscard]] std::size_t size() const noexcept override;
-    void run(bool is_forward, std::complex<long double>* data, long double fct) const override;
-    void run(bool is_forward, const std::complex<long double>* src, std::complex<long double>* dst,
-             long double fct) const override;
-};
-
 template<typename T>
 struct axis_state_impl final : axis_state<T>, axis_body<T> {
     using axis_body<T>::axis_body;
@@ -481,18 +461,6 @@ struct real_state_impl final : real_state<T>, real_body<T> {
     }
 };
 
-template<>
-struct real_state_impl<long double> final : real_state<long double> {
-    scalar_real_state<long double, ld_c2c_t<long double>, ld_r2c_t<long double>> s;
-    // Members defined in inst_api_ld.cpp, the one TU built without fast math (dd_fft.hpp).
-    real_state_impl(span<const std::size_t> shape, const admiral::options& opts);
-    [[nodiscard]] std::size_t real_size() const noexcept override;
-    [[nodiscard]] std::size_t cplx_size() const noexcept override;
-    void forward(const long double* in, std::complex<long double>* out,
-                 long double fct) const override;
-    void inverse(std::complex<long double>* spec, long double* out, long double fct) const override;
-};
-
 template<typename T>
 struct r2r_state_impl final : r2r_state<T>, r2r_body<T> {
     using r2r_body<T>::r2r_body;
@@ -507,12 +475,6 @@ template<typename T>
 struct plan_state : plan_body<T> {
     using plan_body<T>::plan_body;
 };
-template<>
-struct plan_state<long double> : scalar_plan_state<long double, ld_c2c_t<long double>> {
-    // Defined in inst_api_ld.cpp, the one TU built without fast math (dd_fft.hpp).
-    plan_state(span<const std::size_t> shape, const admiral::options& opts);
-};
-
 template<typename T>
 struct axis_state : axis_body<T> {
     using axis_body<T>::axis_body;
@@ -528,19 +490,12 @@ struct real_state : real_body<T> {
     using real_body<T>::real_body;
 };
 
-template<>
-struct real_state<long double>
-    : scalar_real_state<long double, ld_c2c_t<long double>, ld_r2c_t<long double>> {
-    // Defined in inst_api_ld.cpp, the one TU built without fast math (dd_fft.hpp).
-    real_state(span<const std::size_t> shape, const admiral::options& opts);
-};
-
 template<typename T>
 struct r2r_state : r2r_body<T> {
     using r2r_body<T>::r2r_body;
 };
 
-#endif  // ADM_DISPATCH
+#endif // ADM_DISPATCH
 
 // The one-shots build the engine plan on the stack and route with effort::estimate. A public plan
 // adds a heap state to each call, the complex one also a shape vector and a lock, and at small n
@@ -636,53 +591,33 @@ const tier_ops<T>* tier_entry::operator()(Arch, T*) const noexcept {
 
 #else  // !ADM_DISPATCH: the public API definitions
 
+// Makes one State from the constructor arguments.
+template<class State>
+struct maker {
+    template<class... A>
+    auto operator()(A&&... a) const {
+        return std::make_unique<State>(std::forward<A>(a)...);
+    }
+};
+
 // The calls of api_members.hpp bound straight to this build's states.
 template<typename T>
 struct direct_ops {
-    template<class... A>
-    static auto plan(A&&... a) {
-        return std::make_unique<detail::plan_state<T>>(std::forward<A>(a)...);
-    }
-    template<class... A>
-    static auto real(A&&... a) {
-        return std::make_unique<detail::real_state<T>>(std::forward<A>(a)...);
-    }
-    template<class... A>
-    static auto axis(A&&... a) {
-        return std::make_unique<detail::axis_state<T>>(std::forward<A>(a)...);
-    }
-    template<class... A>
-    static auto strides(A&&... a) {
-        return std::make_unique<detail::strides_state<T>>(std::forward<A>(a)...);
-    }
-    template<class... A>
-    static auto r2r(A&&... a) {
-        return std::make_unique<detail::r2r_state<T>>(std::forward<A>(a)...);
-    }
-    template<class... A>
-    static void one_1d(A&&... a) {
-        detail::one_shot_1d<T>(std::forward<A>(a)...);
-    }
-    template<class... A>
-    static void one_nd(A&&... a) {
-        detail::one_shot_nd<T>(std::forward<A>(a)...);
-    }
-    template<class... A>
-    static void one_r2c(A&&... a) {
-        detail::one_shot_r2c<T>(std::forward<A>(a)...);
-    }
-    template<class... A>
-    static void one_c2r(A&&... a) {
-        detail::one_shot_c2r<T>(std::forward<A>(a)...);
-    }
+    static constexpr maker<detail::plan_state<T>> plan{};
+    static constexpr maker<detail::real_state<T>> real{};
+    static constexpr maker<detail::axis_state<T>> axis{};
+    static constexpr maker<detail::strides_state<T>> strides{};
+    static constexpr maker<detail::r2r_state<T>> r2r{};
+    static constexpr auto one_1d = &detail::one_shot_1d<T>;
+    static constexpr auto one_nd = &detail::one_shot_nd<T>;
+    static constexpr auto one_r2c = &detail::one_shot_r2c<T>;
+    static constexpr auto one_c2r = &detail::one_shot_c2r<T>;
 };
 
 template<typename T>
 direct_ops<T> ops() {
     return {};
 }
-
-    #include "api_members.hpp"
 
 #endif  // ADM_DISPATCH
 

@@ -130,14 +130,14 @@ arm_valgrind() {
         check_flags "$dir" "want:-march=x86-64-v2" "not:-march=native" "not:-ffast-math" &&
         cmake --build "$dir" -j "$jobs" >>"$log" 2>&1 || {
             echo "  FAILED: configure or build (see $log)"; failed+=("valgrind"); return; }
-    # WILL_FAIL binaries (the poison twins in test/CMakeLists.txt) exit nonzero by design,
-    # and this loop runs the binaries directly, where ctest's WILL_FAIL inversion never
-    # applies. The exclusion set must come from ctest's own test metadata.
+    # The poison twins in test/CMakeLists.txt exit nonzero by design. ctest judges them by
+    # WILL_FAIL or by PASS_REGULAR_EXPRESSION, and neither applies here, because this loop runs
+    # the binaries directly. The exclusion set must come from ctest's own test metadata.
     local wf_json wf_names='' all_bins='' ok=1
     wf_json=$(ctest --test-dir "$dir" --show-only=json-v1 2>>"$log") || ok=0
     if ((ok == 1)); then
-        local wf_expr='.tests[] | select(any(.properties[]?; .name == "WILL_FAIL" and'
-        wf_expr+=' .value == true)) | .name'
+        local wf_expr='.tests[] | select(any(.properties[]?; .name == "PASS_REGULAR_EXPRESSION"'
+        wf_expr+=' or (.name == "WILL_FAIL" and .value == true))) | .name'
         if command -v jq >/dev/null; then
             wf_names=$(jq -r "$wf_expr" <<<"$wf_json") || ok=0
             all_bins=$(jq -r '.tests[].command[0] | split("/")[-1]' <<<"$wf_json" | sort -u | grep '^test_') || ok=0
@@ -145,7 +145,8 @@ arm_valgrind() {
             wf_names=$(python3 -c '
 import json, sys
 for t in json.load(sys.stdin)["tests"]:
-    if any(p.get("name") == "WILL_FAIL" and p.get("value") is True
+    if any(p.get("name") == "PASS_REGULAR_EXPRESSION"
+           or (p.get("name") == "WILL_FAIL" and p.get("value") is True)
            for p in t.get("properties", [])):
         print(t["name"])' <<<"$wf_json") || ok=0
             all_bins=$(python3 -c '
@@ -163,7 +164,7 @@ for t in json.load(sys.stdin)["tests"]:
     # and running one of those breaks the ran/expected count at its source.
     local -A ctest_bins=()
     for t in $all_bins; do ctest_bins[$t]=1; done
-    # A WILL_FAIL test's name is its binary's basename (add_test(NAME test_x COMMAND test_x)).
+    # A poison twin's test name is its binary's basename (add_test(NAME test_x COMMAND test_x)).
     local -A wffail=()
     local t ran=0
     local -A ran_bins=()
@@ -188,14 +189,14 @@ for t in json.load(sys.stdin)["tests"]:
     if ((${#wffail[@]} > 0)); then
         local -a wf_sorted
         mapfile -t wf_sorted < <(printf '%s\n' "${!wffail[@]}" | LC_ALL=C sort)
-        echo "  WILL_FAIL excluded (ctest metadata): ${wf_sorted[*]}" | tee -a "$log"
+        echo "  poison twins excluded (ctest metadata): ${wf_sorted[*]}" | tee -a "$log"
     fi
     local zero_ok=''
     for bin in "$dir"/test/test_*; do
         [[ -x $bin && ! -d $bin ]] || continue
         [[ $memcheck_skips == *" $(basename "$bin") "* ]] && continue
         [[ -n ${wffail[$(basename "$bin")]:-} ]] &&
-            { echo "  skip (WILL_FAIL): $(basename "$bin")" | tee -a "$log"; continue; }
+            { echo "  skip (poison twin): $(basename "$bin")" | tee -a "$log"; continue; }
         [[ -n ${ctest_bins[$(basename "$bin")]:-} ]] ||
             { echo "  skip (not in ctest): $(basename "$bin")" | tee -a "$log"; continue; }
         echo "--- $(basename "$bin")" >>"$log"
@@ -217,7 +218,7 @@ for t in json.load(sys.stdin)["tests"]:
         ((vrc == 0)) || { echo "  ERRORS: $(basename "$bin")$( ((vrc == 124)) && printf ' (timeout)')"; tail -n 40 "$log"; rc=1; }
         ((ran++)); ran_bins[$(basename "$bin")]=1
     done
-    # The test_* binaries that ctest registers, less the named skips and the WILL_FAIL twins, must
+    # The test_* binaries that ctest registers, less the named skips and the poison twins, must
     # all have run. An empty expected set is a bug (an unmatched glob walks zero binaries).
     local expected=0
     for t in $all_bins; do

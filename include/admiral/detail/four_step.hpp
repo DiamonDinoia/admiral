@@ -21,8 +21,10 @@ struct four_step_split {
     [[nodiscard]] constexpr bool valid() const { return n1 != 0 && n2 != 0; }
 };
 
+// Ratio. guess: hand-set.
 inline constexpr double kStridePenaltyF32 = 8.0;
 inline constexpr double kStridePenaltyF64 = 4.0;
+// Rows. guess: hand-set.
 inline constexpr std::size_t kStrideSatF32 = 12;
 inline constexpr std::size_t kStrideSatF64 = 10;
 
@@ -52,29 +54,12 @@ template<typename T>
     return best;
 }
 
-// The leaf filter, not the price, decides validity, so any T answers it.
-[[nodiscard]] inline bool four_step_supported(std::size_t N) {
-    return N > kFourStepLeafMax && choose_four_step_split_exec<double>(N).valid();
-}
-
-inline constexpr double kFourStepGateF32Wide = 0.54;
-inline constexpr double kFourStepGateF32 = 0.74;
-inline constexpr double kFourStepGateF32Narrow = 0.885;
-inline constexpr double kFourStepGateF64Wide = 0.95;
-inline constexpr double kFourStepGateF64Narrow = 1.10;
-
-template<typename T>
-[[nodiscard]] inline bool four_step_beats_bluestein(std::size_t N) {
-    const four_step_split sp = choose_four_step_split_exec<T>(N);
-    if (!sp.valid()) return false;
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    constexpr double ratio =
-        sizeof(T) == 4
-            ? (W >= 16 ? kFourStepGateF32Wide : W >= 8 ? kFourStepGateF32 : kFourStepGateF32Narrow)
-            : (W >= 8 ? kFourStepGateF64Wide : kFourStepGateF64Narrow);
-    const double leaf = double(sp.n1) * gate_leaf_cyc(sp.n2) +
-                        double(sp.n2) * gate_leaf_cyc(sp.n1);
-    return leaf < ratio * bluestein_model_cost(N);
+// True when both leaves of balanced_split(N), the split of the four_step route, have a codelet.
+// choose_four_step_split_exec, the split of the Rader inner, is then valid also.
+[[nodiscard]] constexpr bool four_step_supported(std::size_t N) {
+    const auto [n1, n2] = balanced_split(N);
+    return N > kFourStepLeafMax && n2 <= kFourStepLeafMax && is_codelet_catalog(n1) &&
+           is_codelet_catalog(n2);
 }
 
 template<typename T, bool Forward>

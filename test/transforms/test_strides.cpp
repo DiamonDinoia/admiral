@@ -79,7 +79,7 @@ TEMPLATE_TEST_CASE("strides_plan matches per-line plan", "[transforms][strides]"
         check<T>(32, 24, 24, 1, 24, 1, forward);
         check<T>(256, 3, 3, 1, 3, 1, forward);
         check<T>(256, 1, 1, 1, 1, 1, forward);
-        // numpy's rfftn column pass: l2_resident in place, so tiles of the L1 width and a
+        // numpy's rfftn column pass: fits_l2_half in place, so tiles of the L1 width and a
         // remainder tile of the run's last column.
         check<T>(256, 129, 129, 1, 129, 1, forward, true);
         check<T>(200, 101, 101, 1, 101, 1, forward, true);

@@ -6,21 +6,7 @@ namespace admiral::detail {
 // changes the codegen of its users. So 29, 43, 59 and 71 (radix 7, also used by the in-place
 // passes) stay in this TU, and 23, 47, 67, 89 (radix 11) and 53, 79 (radix 13) stay together.
 // 73, 83 and 97 share no clone. They are here to balance the two Rader TUs.
-template void dif_tape_step_body<@T@, 29, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                const dif_step<@T@>&, const dif_rt<@T@>&);
-template void dif_tape_step_body<@T@, 43, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                const dif_step<@T@>&, const dif_rt<@T@>&);
-template void dif_tape_step_body<@T@, 59, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                const dif_step<@T@>&, const dif_rt<@T@>&);
-template void dif_tape_step_body<@T@, 71, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                const dif_step<@T@>&, const dif_rt<@T@>&);
-template void dif_tape_step_body<@T@, 73, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                const dif_step<@T@>&, const dif_rt<@T@>&);
-template void dif_tape_step_body<@T@, 83, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                const dif_step<@T@>&, const dif_rt<@T@>&);
-template void dif_tape_step_body<@T@, 97, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                const dif_step<@T@>&, const dif_rt<@T@>&);
-
+@ADM_RADIX_BLOCK@
 template auto dif_thunk<@T@>::in_place(std::size_t) -> fn_t;
 
 }

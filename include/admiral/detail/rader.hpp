@@ -44,6 +44,7 @@ enum class rader_inner_kind { codelet, iterative_dif, four_step };
 // Fitted, no counted form holds: cycles per W-lane vector per octave of a dif FFT. The median of
 // the Bluestein pads, f32 and f64, AVX-512 and AVX2 builds. It under-prices the dif Rader inner at
 // AVX-512. line_work_cyc reads its octave rate off the length-64 codelet, not the dif route.
+// Cycles. measured: SPR, 2026-12-04.
 inline constexpr double kDifCycPerVectorOctave = 3.65;
 
 // Cycles for one FFT of length n: the catalog codelet, else the dif (or six-step) n log2 n law.
@@ -88,6 +89,7 @@ template<typename T>
 // Least squares on relative error over measured fresh plans, f32 and f64, AVX-512 and AVX2.
 // Rader per inner element: generator powers, bhat, inner plan; a four_step plan adds its twiddle
 // table. Bluestein per pad element: a scalar part plus a W-lane vector part.
+// Cycles. measured: CPU not recorded, 2026-12-03.
 inline constexpr double kRaderBuildPerElementDif = 53.0;
 inline constexpr double kRaderBuildPerElementFourStep = 327.1;
 inline constexpr double kBluesteinBuildPerPad = 9.85;
@@ -134,6 +136,7 @@ template<typename T>
 
 template<typename T>
 class rader_plan {
+    friend struct route_census_access; // the route census test reads the route state
 public:
     rader_plan(std::size_t p, bool is_forward) {
         m.p = p;

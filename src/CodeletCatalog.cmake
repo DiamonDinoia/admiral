@@ -2,10 +2,13 @@
 # The shipped catalog: a straight-line codelet per N in [2, 64], plus the production extras
 # below (each a receipted size). Shape the catalog here against a receipt; a -D at configure
 # time has no channel in.
+# Elements. measured: Genoa, 2026-08-13.
 set(ADM_CODELET_MAX_N 64)
 set(ADM_CODELET_EXTRA_SIZES "120;65;85;143;100;360")
 
+set(ADM_CODELET_CATALOG_TRIMMED OFF)
 if(CMAKE_CXX_FLAGS MATCHES "fsanitize")
+    set(ADM_CODELET_CATALOG_TRIMMED ON)
     # A sanitized TU costs ~3 GB and minutes, so the catalog is trimmed. 45 stays in it because
     # the batched leaves roll their block loop only from kManyRollMinBlocks blocks up
     # (include/admiral/detail/codelet.hpp), and 2..16 never reaches that at float: without 45 no
@@ -14,6 +17,8 @@ if(CMAKE_CXX_FLAGS MATCHES "fsanitize")
     set(ADM_CODELET_MAX_N 16)
     set(ADM_CODELET_EXTRA_SIZES "45")
 endif()
+# test/CMakeLists.txt reads it: a trimmed catalog changes the routes of the census.
+set(ADM_CODELET_CATALOG_TRIMMED ${ADM_CODELET_CATALOG_TRIMMED} PARENT_SCOPE)
 
 set(ADM_CODELET_RANGE_SIZES "")
 foreach(CODELET_N RANGE 2 ${ADM_CODELET_MAX_N})

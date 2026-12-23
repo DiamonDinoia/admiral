@@ -25,7 +25,7 @@ namespace detail {
 
 // Twiddle-store pair for one butterfly output: re = fnma(owi, si, owr * sr), im = fma(owr,
 // si, owi * sr). One always-inline wrapper per store flavor; each carries exactly the pair
-// of statements its site needs, argument order kept from the macro spelling.
+// of statements its site needs.
 template<typename T, typename V>
 ADM_ALWAYS_INLINE void tw_store_unaligned(T* dre, T* dim, V owr, V owi, V sr, V si) {
     piece_fnma(owi, si, (owr) * (sr)).store_unaligned(dre);
@@ -121,6 +121,7 @@ void dif_pass_small_ido(const T* ccre, const T* ccim,
                         const T* twre, const T* twim) {
     constexpr std::size_t W0 = sized_piece_width<T, xsimd::batch<T>::size / 2>();
     if constexpr (IP <= 3 && 2 * (IP - 1u) + 2 * IP + 4u <= poet::vector_register_count()) {
+        // Bytes. derived: the L1D of SPR.
         constexpr std::size_t kL1 = 48u * 1024u;
         std::size_t bt = (kL1 / 2u) / (4u * IP * ido * sizeof(T));
         if (bt == 0) bt = 1;
@@ -151,10 +152,8 @@ void dif_pass_small_ido(const T* ccre, const T* ccim,
 }
 
 template<typename T, std::size_t IP, bool InPlace, typename CC, typename CH>
-void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim,
-              std::size_t l1, std::size_t ido,
-              const T* twre, const T* twim,
-                   std::size_t esi, std::size_t eso) {
+void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim, std::size_t l1, std::size_t ido,
+                   const T* twre, const T* twim, std::size_t esi, std::size_t eso) {
     using batch = xsimd::batch<T>;
     constexpr std::size_t W = batch::size;
     const std::size_t idi = ido * esi, idz = ido * eso;
@@ -168,8 +167,9 @@ void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim,
 
     if constexpr (!InPlace && IP >= 2 && IP <= 5 && poet::vector_register_count() <= 16
                   && (IP == 4 || W >= 4)) {
-        if (ido >= W && ido % W == 0
-            && l1 * IP * ido * (4u * sizeof(T)) <= kIpTileBytes) {
+        // The source and the output of the pass, 4N reals, stay in the L1D.
+        // Bytes. measured: SPR, Icelake, 2026-12-22.
+        if (ido >= W && ido % W == 0 && fits_l1(l1 * IP * ido * (4u * sizeof(T)))) {
             for (std::size_t aa = 0; aa < ido; aa += W) {
                 batch owr[IP - 1], owi[IP - 1];
                 poet::static_for<0, IP - 1>([&](const auto k) {
@@ -200,7 +200,7 @@ void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim,
 
     // An in-place pass rewrites the same IP vector slots it reads, so the column index can carry
     // the outer loop. The twiddles then leave the butterfly and one base pointer pair plus IP row
-    // offsets stay live, in place of the ~30 strided streams the frame had to hold and reload.
+    // offsets stay live.
     // With AVX or AVX-512 the remainder column takes the same loop order under a lane mask: the
     // b-outer tail below spills one address stream per row. SSE and NEON keep that tail, because
     // xsimd runs their runtime-mask loads and stores one lane at a time.
@@ -444,6 +444,7 @@ void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim,
                         }
                     });
                 };
+                // Columns. derived: kIpTileBytes over the bytes of one column, a multiple of W.
                 constexpr std::size_t kTileCols =
                     std::max(W, (kIpTileBytes / (IP * 2u * sizeof(T))) / W * W);
                 const std::size_t afull = ido - ido % W;
@@ -519,13 +520,11 @@ void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim,
 }
 
 template<typename T, std::size_t IP>
-ADM_ALWAYS_INLINE void dif_pass_impl(const T* ccre, const T* ccim,
-                                     T* chre, T* chim,
-                                     std::size_t l1, std::size_t ido,
-                                     const T* twre, const T* twim,
-                                     std::size_t esi, std::size_t eso) {
-    dif_pass_body<T, IP, false, decltype(ccre), decltype(chre)>(
-        ccre, ccim, chre, chim, l1, ido, twre, twim, esi, eso);
+ADM_ALWAYS_INLINE void dif_pass_impl(const T* ccre, const T* ccim, T* chre, T* chim, std::size_t l1,
+                                     std::size_t ido, const T* twre, const T* twim, std::size_t esi,
+                                     std::size_t eso) {
+    dif_pass_body<T, IP, false, decltype(ccre), decltype(chre)>(ccre, ccim, chre, chim, l1, ido,
+                                                                twre, twim, esi, eso);
 }
 
 template<typename T, std::size_t IP, typename... A>
@@ -535,9 +534,7 @@ template<typename T, std::size_t IP, typename... A>
 ADM_FLATTEN void dif_pass_flat(A... a) { dif_pass_impl<T, IP>(a...); }
 
 template<typename T, std::size_t IP>
-void dif_pass(const T* ccre, const T* ccim,
-              T* chre, T* chim,
-              std::size_t l1, std::size_t ido,
+void dif_pass(const T* ccre, const T* ccim, T* chre, T* chim, std::size_t l1, std::size_t ido,
               const T* twre, const T* twim, std::size_t esi, std::size_t eso) {
     if constexpr (dif_butterfly_wants_reload<IP>)
         dif_pass_impl<T, IP>(ccre, ccim, chre, chim, l1, ido, twre, twim, esi, eso);
@@ -1220,12 +1217,11 @@ dif_pass_last_block(const T* ccre, const T* ccim, std::complex<T>* data, std::si
         return rowperm ? std::size_t(rowperm[i]) : i;
     };
     {
-        // W4 `row_split`: kept verbatim wherever the W4 `route` took it. The `staged`
-        // split below does not replace it. There it measures parity or worse. `Stage B`
-        // runs the in-place Gentleman-Sande `dif_last_sub_dft`. So its live set is 2 x W
-        // plus one working pair. The `butterfly` that keeps its inputs through the two
-        // half groups holds about 4 x W and spills at W >= 8. The counts come from the
-        // radix and the tier (`poet::vector_register_count()`).
+        // W4 `row_split`, taken wherever the W4 `route` took it. The `staged` split below does
+        // not replace it. There it measures parity or worse. `Stage B` runs the in-place
+        // Gentleman-Sande `dif_last_sub_dft`. So its live set is 2 x W plus one working pair.
+        // The `butterfly` that keeps its inputs through the two half groups holds about 4 x W
+        // and spills at W >= 8.
         constexpr bool row_split_path =
             dif_row_split_bytes(IP, W, sizeof(T), poet::vector_register_count()) != 0 && Rows == W;
         if constexpr (row_split_path) {
@@ -1359,7 +1355,7 @@ dif_pass_last_block(const T* ccre, const T* ccim, std::complex<T>* data, std::si
             auto load_tile = [&](const auto off) ADM_LAMBDA_ALWAYS_INLINE {
                 batch_t rr[W], ri[W];
                 poet::static_for<0, W>([&](const auto bb) {
-                    if constexpr (detail::cmp_less(bb.value, Rows)) {
+                    if constexpr (static_cast<std::size_t>(bb.value) < Rows) {
                         rr[bb] = batch_t::load_unaligned(ccre + (IP * row(b + bb) + off));
                         ri[bb] =
                             batch_t::load_unaligned(ccim + (IP * row(b + bb) + off));
@@ -1387,7 +1383,7 @@ dif_pass_last_block(const T* ccre, const T* ccim, std::complex<T>* data, std::si
             constexpr auto mask = xsimd::make_batch_bool_constant<T, lane_lt<IP>, arch>();
             batch_t rr[W], ri[W];
             poet::static_for<0, W>([&](const auto bb) {
-                if constexpr (detail::cmp_less(bb.value, Rows)) {
+                if constexpr (static_cast<std::size_t>(bb.value) < Rows) {
                     rr[bb] = batch_t::load(ccre + IP * row(b + bb), mask,
                                            xsimd::unaligned_mode{});
                     ri[bb] = batch_t::load(ccim + IP * row(b + bb), mask,
@@ -1463,13 +1459,12 @@ dif_pass_last_block(const T* ccre, const T* ccim, std::complex<T>* data, std::si
                 emit_direct(k, out_re[k], out_im[k]);
             }
         } else if constexpr (detail::has_single_bit(IP)) {
-            // The `dif_butterfly_terminal` kept its inputs through the two half groups
-            // and wrote its outputs to IP pairs of arrays. So the hot loop held about
-            // 4 x IP vectors and spilled at IP >= 8. The in-place Gentleman-Sande
-            // `dif_last_sub_dft` frees each slot as it works (2 x IP plus one working
-            // pair). The `emit_direct` stores each output when the `sub_dft` calculates
-            // it. This shape covers the power-of-two radices (the `run`). The live
-            // counts come from the radix and the tier (`poet::vector_register_count()`).
+            // `dif_butterfly_terminal` keeps its inputs through the two half groups and writes
+            // its outputs to IP pairs of arrays. So the hot loop holds about 4 x IP vectors and
+            // spills at IP >= 8. The in-place Gentleman-Sande `dif_last_sub_dft` frees each slot
+            // as it works (2 x IP plus one working pair). The `emit_direct` stores each output
+            // when the `sub_dft` calculates it. This shape covers the power-of-two radices (the
+            // `run`).
             dif_last_sub_dft<T, IP, batch_t>(btr, bti, emit_direct);
         } else {
             // A radix that is not a power of two keeps `dif_butterfly_terminal` with
@@ -1490,7 +1485,7 @@ constexpr std::uint64_t dif_last_packed_rows(std::index_sequence<Rows...>) {
 }
 
 // Both dif_pass_last instances share this tail table, and only a packed row adds the unscaled
-// copy. A table per Scaled value doubled the compile time of the dif TUs.
+// copy.
 template<typename T, bool Forward, std::size_t IP, bool Chiplet = false>
 struct dif_last_tail_invoke_t {
     template<std::size_t Rows>
@@ -1528,13 +1523,12 @@ void dif_pass_last(const T* ccre, const T* ccim, std::complex<T>* data, std::siz
     }
     // The output address may pick the store strategy and the block boundaries, never the
     // compute code. The peel shifts the boundaries so full blocks store cache-line-aligned
-    // segments (its measured win, ~16% at 8 blocks on a misaligned output). Every block is
-    // the same full-tile body at the one call below, so no address-derived value can change
-    // the code that computes a row: the later stores overwrite the earlier ones in a fixed
-    // order and the last writer of each column is the same computation in every cell. The
-    // old peel called the kernel at two sites: MSVC 19.51 rounds the clones apart under
-    // /fp:fast (1-2 ulp in the stage-twiddle multiplies) and the output bits then move with
-    // the caller's allocator.
+    // segments. Every block is the same full-tile body at the one call below, so no
+    // address-derived value can change the code that computes a row: the later stores
+    // overwrite the earlier ones in a fixed order and the last writer of each column is the
+    // same computation in every cell. A second call site would let MSVC 19.51 round the
+    // clones apart under /fp:fast (1-2 ulp in the stage-twiddle multiplies), and the output
+    // bits would then move with the caller's allocator.
     const std::size_t peel = l1 > 4u * W ? aos_store_align_peel<T, W>(data, l1, l1) : 0;
     // A remainder that the packed leaf takes runs as one Rows tail in place of a full block that
     // recomputes W - rem rows. The tail is address-free at any l1. The l1 <= 4W bound is a cost

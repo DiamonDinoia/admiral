@@ -1,4 +1,8 @@
+#if @ADM_API_ENGINE@
 #include "cpp_api.hpp"
+#if !@ADM_T_SIMD@
+#include "api_ld.hpp"
+#endif
 
 #ifdef ADM_DISPATCH
 
@@ -8,15 +12,36 @@ template const tier_ops<@T@>* tier_entry::operator()(xsimd::default_arch, @T@*) 
 
 }
 
+#endif
 #else
+#include "api_tier.hpp"
+#endif
+
+#if @ADM_API_PUBLIC@
 
 namespace admiral {
 
+#if !@ADM_API_ENGINE@
+namespace {
+
+template<typename T>
+const detail::tier_ops<T>& ops() {
+    return *detail::tier_slot<T>();
+}
+
+}
+#endif
+
+#include "api_members.hpp"
+
 template class ADM_API_INST plan<@T@>;
+template class ADM_API_INST plan_r2c<@T@>;
+// "!= 0": a bare 1 repeats the text of the enclosing #if, which clang-tidy reports.
+#if @ADM_T_SIMD@ != 0
 template class ADM_API_INST axis_plan<@T@>;
 template class ADM_API_INST strides_plan<@T@>;
-template class ADM_API_INST plan_r2c<@T@>;
 template class ADM_API_INST plan_r2r<@T@>;
+#endif
 template ADM_API_INST void forward<@T@>(span<const std::complex<@T@>>, span<std::complex<@T@>>,
                                         const options&, @T@);
 template ADM_API_INST void inverse<@T@>(span<const std::complex<@T@>>, span<std::complex<@T@>>,

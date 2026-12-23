@@ -12,23 +12,14 @@
 
 #include <admiral/detail/api.h>
 
-#ifndef ADM_API
-#  define ADM_API ADM_VISIBILITY
-#endif
-
 // Every plan type below is safe to execute concurrently from several threads: an execute holds
 // no shared mutable state. Pool dispatches serialize, so a shared plan adds no throughput.
 namespace admiral {
 
 namespace detail {
 
-#if ADM_CXX20
-template<typename T>
-concept precision = is_precision_v<T>;
-#else
 template<typename T>
 using precision_void_t = std::enable_if_t<is_precision_v<T>>;
-#endif
 
 inline constexpr char kSizeMismatch[] = "Data size doesn't match plan size";
 
@@ -66,23 +57,13 @@ struct options {
 // A one-shot builds a plan, runs it once and frees it. A `plan` is faster when a size repeats.
 // A one-shot routes with `effort::estimate` whatever `opts.eff` holds. `fct` is the scale of
 // the plan, 1 by default.
-#if ADM_CXX20
-template<detail::precision T>
-ADM_API void
-#else
 template<typename T>
 ADM_API detail::precision_void_t<T>
-#endif
 forward(detail::type_identity_t<span<const std::complex<T>>> input, span<std::complex<T>> output,
         const options& opts = {}, T fct = T(1));
 
-#if ADM_CXX20
-template<detail::precision T>
-ADM_API void
-#else
 template<typename T>
 ADM_API detail::precision_void_t<T>
-#endif
 inverse(detail::type_identity_t<span<const std::complex<T>>> input, span<std::complex<T>> output,
         const options& opts = {}, T fct = T(1));
 
@@ -191,47 +172,23 @@ private:
     std::unique_ptr<detail::strides_state<T>> m;
 };
 
-#if ADM_CXX20
-template<detail::precision T>
-ADM_API void
-#else
 template<typename T>
-ADM_API detail::precision_void_t<T>
-#endif
-forward(std::complex<T>* data, span<const std::size_t> shape, const options& opts = {},
-        T fct = T(1));
+ADM_API detail::precision_void_t<T> forward(std::complex<T>* data, span<const std::size_t> shape,
+                                            const options& opts = {}, T fct = T(1));
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-forward(std::complex<T>* data, std::initializer_list<std::size_t> shape,
-        const options& opts = {}, T fct = T(1)) {
+detail::precision_void_t<T> forward(std::complex<T>* data, std::initializer_list<std::size_t> shape,
+                                    const options& opts = {}, T fct = T(1)) {
     forward(data, span<const std::size_t>(shape.begin(), shape.size()), opts, fct);
 }
 
-#if ADM_CXX20
-template<detail::precision T>
-ADM_API void
-#else
 template<typename T>
-ADM_API detail::precision_void_t<T>
-#endif
-inverse(std::complex<T>* data, span<const std::size_t> shape, const options& opts = {},
-        T fct = T(1));
+ADM_API detail::precision_void_t<T> inverse(std::complex<T>* data, span<const std::size_t> shape,
+                                            const options& opts = {}, T fct = T(1));
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-inverse(std::complex<T>* data, std::initializer_list<std::size_t> shape,
-        const options& opts = {}, T fct = T(1)) {
+detail::precision_void_t<T> inverse(std::complex<T>* data, std::initializer_list<std::size_t> shape,
+                                    const options& opts = {}, T fct = T(1)) {
     inverse(data, span<const std::size_t>(shape.begin(), shape.size()), opts, fct);
 }
 
@@ -306,48 +263,28 @@ private:
     std::size_t howmany_ = 1, rdist_ = 0, cdist_ = 0;
 };
 
-#if ADM_CXX20
-template<detail::precision T>
-ADM_API void
-#else
 template<typename T>
-ADM_API detail::precision_void_t<T>
-#endif
-forward(const T* in, std::complex<T>* out, span<const std::size_t> shape, const options& opts = {},
-        T fct = T(1));
+ADM_API detail::precision_void_t<T> forward(const T* in, std::complex<T>* out,
+                                            span<const std::size_t> shape, const options& opts = {},
+                                            T fct = T(1));
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-forward(const T* in, std::complex<T>* out, std::initializer_list<std::size_t> shape,
-        const options& opts = {}, T fct = T(1)) {
+detail::precision_void_t<T> forward(const T* in, std::complex<T>* out,
+                                    std::initializer_list<std::size_t> shape,
+                                    const options& opts = {}, T fct = T(1)) {
     forward(in, out, span<const std::size_t>(shape.begin(), shape.size()), opts, fct);
 }
 
-#if ADM_CXX20
-template<detail::precision T>
-ADM_API void
-#else
 template<typename T>
 ADM_API detail::precision_void_t<T>
-#endif
 // At rank >= 2 this overwrites `spec` while it runs, as `plan_r2c::inverse` does.
 inverse(std::complex<T>* spec, T* out, span<const std::size_t> shape, const options& opts = {},
         T fct = T(1));
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-inverse(std::complex<T>* spec, T* out, std::initializer_list<std::size_t> shape,
-        const options& opts = {}, T fct = T(1)) {
+detail::precision_void_t<T> inverse(std::complex<T>* spec, T* out,
+                                    std::initializer_list<std::size_t> shape,
+                                    const options& opts = {}, T fct = T(1)) {
     inverse(spec, out, span<const std::size_t>(shape.begin(), shape.size()), opts, fct);
 }
 

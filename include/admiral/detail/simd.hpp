@@ -27,12 +27,6 @@ template<> struct make_sized_batch<double, 2> { using type = batch<double>; };
 #include <xsimd/xsimd.hpp>
 #endif
 
-// Under -ffast-math, xsimd_constants.hpp wraps its constants in
-// `#pragma GCC optimize("signed-zeros")`. Each later declaration then carries its own
-// optimization node, and gcc 16 does not inline across two nodes that differ. The reset puts
-// back the command-line options.
-ADM_RESET_FP_OPTIONS
-
 namespace admiral {
 namespace detail {
 

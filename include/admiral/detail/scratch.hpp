@@ -16,6 +16,7 @@ namespace detail {
 
 // Smallest default stack of a new thread on the target: 64 KiB under Emscripten, 128 KiB on musl
 // (Linux without glibc or bionic), 512 KiB elsewhere (macOS; glibc and Windows give more).
+// Bytes. derived: the smallest default stack of a thread on the target.
 #if defined(__EMSCRIPTEN__)
 inline constexpr std::size_t kThreadStack = 64 * 1024;
 #elif defined(__linux__) && !defined(__GLIBC__) && !defined(__BIONIC__)
@@ -25,6 +26,7 @@ inline constexpr std::size_t kThreadStack = 512 * 1024;
 #endif
 
 // Stack the caller keeps for its own frames: numpy's thread calls need less than this.
+// Bytes. guess: no receipt.
 inline constexpr std::size_t kCallerStack = 32 * 1024;
 
 inline constexpr std::size_t SBO_PAD = 16;
@@ -125,7 +127,7 @@ struct soa_scratch {
     }
 
     // As the plain ctor, but views `ext` instead of touching the heap when the request is
-    // heap-sized and `ext` covers it. An undersized or absent `ext` keeps the old behavior.
+    // heap-sized and `ext` covers it. An undersized or absent `ext` uses the heap.
     soa_scratch(std::size_t n, T* ext, std::size_t ext_elems) : m{} {
         m.stride = span_stride(n);
         if (n <= SBO_MAX) {

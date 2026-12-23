@@ -1,8 +1,15 @@
-#include "inst_col_radices.hpp"
+#include "admiral/detail/dif_col_driver.hpp"
+
+#include <type_traits>
+#include <utility>
 
 namespace admiral::detail {
 
-#define ADM_COL_INST(R) template ADM_COL_PASS(@T@, R);
-ADM_COL_RADICES(ADM_COL_INST)
+@ADM_RADIX_BLOCK@
+template<std::size_t... R>
+constexpr std::size_t col_staged_count(std::integer_sequence<std::size_t, R...>) {
+    return (std::size_t{dif_staged_radix<R>} + ...);
+}
 
+@ADM_RADIX_CHECK@
 }

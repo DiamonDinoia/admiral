@@ -665,7 +665,7 @@ void scalar_tail(rb_trace<T, R, N, Dens...>& t, const Sink& sink, std::index_seq
     (([&] {
          constexpr std::size_t Jj = J + I;
          const std::uint64_t before = t.c.pool.op_count();
-         bfly_chunk_scalar_ct<R, N, Jj, S>(t.c.sv_re.data(), t.c.sv_im.data(), sink);
+         bfly_chunk_ct<R, N, Jj, S, S>(t.c.sv_re.data(), t.c.sv_im.data(), sink);
          t.ticks.push_back(chunk_tick{1u, Jj, t.c.pool.op_count() - before});
      }()),
      ...);
@@ -728,7 +728,7 @@ void rb_run(rb_trace<T, R, N, Dens...>& t, dens_list<Dens...> ds) {
         t.ticks.push_back(chunk_tick{rr.width, rr.j0, c.pool.op_count() - before});
     }
     c.cur_width = 1;
-    // Scalar tail, one compile-time chunk per leftover column (bfly_chunk_scalar_ct needs
+    // Scalar tail, one compile-time chunk per leftover column (bfly_chunk_ct needs
     // J as a constant). The chunk runs T = sym<T>: its constants fold at ct_real_t<T>,
     // which is double for both precisions, so the tagged bits match the batched rungs'.
     if constexpr (L::nscal > 0)

@@ -4,6 +4,7 @@
 
 #include "cache.hpp"
 #include "cxx_compat.hpp"
+#include "math.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -34,15 +35,12 @@ namespace admiral::detail {
 template<typename F>
 inline constexpr bool is_chunk_body_v =
     std::is_invocable_v<F&, std::size_t, std::size_t, std::size_t>;
-#if ADM_CXX20
-template<typename F>
-concept ChunkBody = is_chunk_body_v<F>;
-#endif
 }
 
 namespace admiral {
 namespace detail {
 
+// Elements. measured: Rome, Icelake, Genoa, 2026-09.
 inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
 
 [[nodiscard]] inline std::size_t sat_elems(std::size_t a, std::size_t b) noexcept {
@@ -51,11 +49,13 @@ inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
                : a * b;
 }
 
-// effort::fast builds the plan, and so its pool, for each transform. A transform whose bytes are
-// l2_resident keeps in and out in the caller's L2 when serial, so a per-call pool, which starts
-// its workers and moves the data to cold cores, does not pay (8-core lane: 1-D c2c f64 32768
-// and 44100, f32 32768 and 65536; 2-D 256x256 f64 and f32, 256x512 f32).
-[[nodiscard]] inline bool per_call_pool_pays(std::size_t bytes) { return !l2_resident(bytes); }
+// effort::fast builds the plan, and so its pool, for each transform. A transform whose bytes
+// fits_l2_half keeps in and out in the caller's L2 when serial, so a per-call pool, which starts
+// its workers and moves the data to cold cores, does not pay.
+// Bytes. measured: SPR, 2026-12-08.
+[[nodiscard]] inline bool per_call_pool_pays(std::size_t bytes) {
+    return !fits_l2_half(bytes);
+}
 
 #if ADM_THREADS
 
@@ -265,8 +265,8 @@ struct cpu_domain {
 }
 
 // A new thread copies the mask of its creator, and the kernel searches that whole mask for an
-// idle cpu at each start. A pool of 2 to 4 threads costs 31 to 50 microsec per worker under 96
-// and 128 cpus, 16 to 25 under one L3 (EPYC 9474F, 7742). So the caller takes the mask of `dom`
+// idle cpu at each start. A pool of 2 to 4 threads costs more per worker under 96 and 128 cpus
+// than under one L3 (EPYC 9474F, 7742). So the caller takes the mask of `dom`
 // while it starts the workers, then takes its own mask back. `dom` holds the cpu of the caller:
 // the caller does not move. Fail-soft: a rejected mask starts the workers under the caller mask.
 class spawn_mask {
@@ -316,7 +316,9 @@ inline void pool_pin_worker([[maybe_unused]] std::size_t tid,
 #endif
 }
 
+// Cycles. measured: SPR, 2026-12-12.
 inline constexpr double kPocketOnsetCyc = 81e3;
+// Cycles. measured: SPR, 2026-12-12.
 inline constexpr double kPocketTierCyc = 270e3;
 
 struct wake_family_row {
@@ -328,8 +330,7 @@ struct wake_family_row {
 };
 
 [[nodiscard]] inline const wake_family_row& wake_family_for(std::size_t P, std::size_t C0) {
-    // Cycles. Fitted constant: each entry is the ns wake law of commit a4079596 times 2.70,
-    // the median of 7 runs of the removed timed loop (2.69 to 2.76) on a Xeon w5-3435X.
+    // Cycles. measured: SPR, 2026-12-12. Each entry is the ns wake law times 2.70 cycles per ns.
     // No count replaces it. The ns table is a fit of measured wake times, not a count of
     // instructions, and the clock of a host changes the cycles of one ns.
     static constexpr wake_family_row rows[3] = {
@@ -380,6 +381,7 @@ struct wake_family_row {
     // keeps the host and its wake times: C0 of the host and P of the row or less take the row.
     for (const wake_family_row& r : rows)
         if (r.C0 == C0 && P <= r.P) return r;
+    // Row. guess: no receipt.
     return rows[1];
 }
 
@@ -463,6 +465,7 @@ struct wake_family_row {
     return best;
 }
 
+// Iterations. guess: no sweep.
 inline constexpr std::uint32_t kSpinIters = 2048;
 
 class thread_pool {
@@ -499,11 +502,7 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept { return nthreads_; }
 
-#if ADM_CXX20
-    template<ChunkBody F>
-#else
     template<typename F, std::enable_if_t<is_chunk_body_v<F>, int> = 0>
-#endif
     void parallel_for(std::size_t n, F&& body) {
         std::lock_guard<std::mutex> dlk(dispatch_mtx_);
         const std::size_t nt = nthreads_;
@@ -597,11 +596,7 @@ class thread_pool {
 public:
     explicit thread_pool(std::size_t, bool = false) {}
     [[nodiscard]] std::size_t size() const noexcept { return 1; }
-#if ADM_CXX20
-    template<ChunkBody F>
-#else
     template<typename F, std::enable_if_t<is_chunk_body_v<F>, int> = 0>
-#endif
     void parallel_for(std::size_t n, F&& body) {
         body(std::size_t{0}, n, std::size_t{0});
     }
@@ -618,11 +613,29 @@ public:
     return pool_size(pool) > 1 && n >= 2 && total_elems >= kThreadMinElems;
 }
 
-#if ADM_CXX20
-template<ChunkBody F>
-#else
+// Accumulator of the serial work of a batch plan, for the thread law. `add(lines, len)` counts
+// one pass over `lines` lines of length `len`. Outputs: `passes` and `cyc` (modelled cycles).
+// Needed by batch_thread_width, which the nd, real, scalar and strides plans call.
+template<typename T>
+struct batch_work {
+    std::size_t passes = 0;
+    double cyc = 0.0;
+    void add(double lines, std::size_t len) {
+        ++passes;
+        cyc += lines * line_work_cyc<T>(len);
+    }
+};
+
+// The pool width of a batch plan of `rank` axes over `total` elements, when the caller asks for
+// nthreads == 0. The nd, real, scalar, r2r and batch plans call it. priced_bytes is as in
+// resolve_nthreads.
+template<typename T>
+[[nodiscard]] inline std::size_t batch_thread_width(std::size_t total, const batch_work<T>& w,
+                                                    std::size_t rank, std::size_t priced_bytes) {
+    return resolve_nthreads(0, total, w.passes, w.cyc, rank >= 3 ? 2 : 1, priced_bytes);
+}
+
 template<typename F, std::enable_if_t<is_chunk_body_v<F>, int> = 0>
-#endif
 inline void parallel_for(thread_pool* pool, std::size_t n, std::size_t total_elems, F&& body) {
     if (will_thread(pool, n, total_elems)) {
         pool->parallel_for(n, std::forward<F>(body));
@@ -630,6 +643,5 @@ inline void parallel_for(thread_pool* pool, std::size_t n, std::size_t total_ele
         body(std::size_t{0}, n, std::size_t{0});
     }
 }
-
 }
 }

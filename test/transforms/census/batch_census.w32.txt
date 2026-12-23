@@ -1,0 +1,111 @@
+# batch census v1 register_bytes=32
+# cache l1d=49152 l2=2097152 l3=47185920 l3_phys_cores=16
+# threads cores=16 cores_per_socket=16 host_cores_per_socket=16
+f32 131072 est nd=1 real=1 batch=1 slab=1 r2r=1
+f64 131072 est nd=1 real=1 batch=1 slab=1 r2r=1
+ld 131072 est scalar=16 scalar_real=16
+f32 131072 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 131072 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 131072 fast scalar=4 scalar_real=2
+f32 1048576 est nd=1 real=1 batch=1 slab=1 r2r=1
+f64 1048576 est nd=1 real=1 batch=1 slab=1 r2r=1
+ld 1048576 est scalar=16 scalar_real=16
+f32 1048576 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 1048576 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 1048576 fast scalar=8 scalar_real=8
+f32 256x200 est nd=16 real=1 batch=16 slab=16 r2r=16
+f64 256x200 est nd=16 real=1 batch=16 slab=16 r2r=16
+ld 256x200 est scalar=4 scalar_real=4
+f32 256x200 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 256x200 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 256x200 fast scalar=1 scalar_real=1
+f32 128x256 est nd=16 real=1 batch=16 slab=4 r2r=16
+f64 128x256 est nd=16 real=1 batch=16 slab=8 r2r=16
+ld 128x256 est scalar=4 scalar_real=4
+f32 128x256 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 128x256 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 128x256 fast scalar=1 scalar_real=1
+f32 64x512 est nd=16 real=1 batch=16 slab=4 r2r=16
+f64 64x512 est nd=16 real=1 batch=16 slab=16 r2r=16
+ld 64x512 est scalar=4 scalar_real=4
+f32 64x512 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 64x512 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 64x512 fast scalar=1 scalar_real=1
+f32 100x300 est nd=1 real=1 batch=1 slab=1 r2r=1
+f64 100x300 est nd=1 real=1 batch=1 slab=1 r2r=1
+ld 100x300 est scalar=1 scalar_real=1
+f32 100x300 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 100x300 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 100x300 fast scalar=1 scalar_real=1
+f32 512x512 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 512x512 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 512x512 est scalar=16 scalar_real=16
+f32 512x512 fast nd=4 real=4 batch=4 slab=4 r2r=1
+f64 512x512 fast nd=8 real=4 batch=4 slab=4 r2r=4
+ld 512x512 fast scalar=4 scalar_real=4
+f32 1024x1024 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 1024x1024 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 1024x1024 est scalar=16 scalar_real=16
+f32 1024x1024 fast nd=8 real=8 batch=8 slab=8 r2r=8
+f64 1024x1024 fast nd=8 real=8 batch=8 slab=8 r2r=8
+ld 1024x1024 fast scalar=8 scalar_real=8
+f32 64x64x64 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 64x64x64 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 64x64x64 est scalar=16 scalar_real=16
+f32 64x64x64 fast nd=4 real=4 batch=4 slab=4 r2r=1
+f64 64x64x64 fast nd=8 real=4 batch=4 slab=4 r2r=4
+ld 64x64x64 fast scalar=4 scalar_real=4
+f32 32x64x48 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 32x64x48 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 32x64x48 est scalar=4 scalar_real=16
+f32 32x64x48 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 32x64x48 fast nd=4 real=1 batch=2 slab=2 r2r=1
+ld 32x64x48 fast scalar=1 scalar_real=2
+f32 16x16x256 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 16x16x256 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 16x16x256 est scalar=4 scalar_real=4
+f32 16x16x256 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 16x16x256 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 16x16x256 fast scalar=1 scalar_real=1
+f32 8x4096 est nd=16 real=1 batch=16 slab=16 r2r=16
+f64 8x4096 est nd=16 real=1 batch=16 slab=16 r2r=16
+ld 8x4096 est scalar=4 scalar_real=4
+f32 8x4096 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 8x4096 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 8x4096 fast scalar=1 scalar_real=1
+f32 4096x8 est nd=16 real=1 batch=16 slab=8 r2r=16
+f64 4096x8 est nd=16 real=1 batch=16 slab=16 r2r=16
+ld 4096x8 est scalar=4 scalar_real=16
+f32 4096x8 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 4096x8 fast nd=1 real=1 batch=1 slab=1 r2r=1
+ld 4096x8 fast scalar=1 scalar_real=1
+f32 200x200x3 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 200x200x3 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 200x200x3 est scalar=16 scalar_real=16
+f32 200x200x3 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 200x200x3 fast nd=4 real=4 batch=4 slab=4 r2r=1
+ld 200x200x3 fast scalar=4 scalar_real=4
+f32 2x65536 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 2x65536 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 2x65536 est scalar=16 scalar_real=16
+f32 2x65536 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 2x65536 fast nd=4 real=4 batch=4 slab=4 r2r=1
+ld 2x65536 fast scalar=4 scalar_real=4
+f32 65536x2 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 65536x2 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 65536x2 est scalar=16 scalar_real=16
+f32 65536x2 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 65536x2 fast nd=4 real=4 batch=4 slab=4 r2r=1
+ld 65536x2 fast scalar=4 scalar_real=4
+f32 48x48x48 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 48x48x48 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 48x48x48 est scalar=4 scalar_real=16
+f32 48x48x48 fast nd=1 real=1 batch=1 slab=1 r2r=1
+f64 48x48x48 fast nd=4 real=1 batch=4 slab=4 r2r=1
+ld 48x48x48 fast scalar=2 scalar_real=2
+f32 256x256x4 est nd=16 real=16 batch=16 slab=16 r2r=16
+f64 256x256x4 est nd=16 real=16 batch=16 slab=16 r2r=16
+ld 256x256x4 est scalar=16 scalar_real=16
+f32 256x256x4 fast nd=8 real=4 batch=4 slab=4 r2r=1
+f64 256x256x4 fast nd=8 real=8 batch=4 slab=4 r2r=4
+ld 256x256x4 fast scalar=4 scalar_real=4

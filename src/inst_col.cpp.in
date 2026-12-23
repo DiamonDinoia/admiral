@@ -1,14 +1,8 @@
-#include "inst_col_radices.hpp"
+#include "admiral/detail/dif_col_driver.hpp"
 
 namespace admiral::detail {
 
-#define ADM_COL_EXTERN(R)                                                                          \
-    extern template ADM_COL_PASS(@T@, R);                                                          \
-    extern template ADM_COL_PASS_FIRST(@T@, @FWD@, R);
-ADM_COL_RADICES(ADM_COL_EXTERN)
-#define ADM_COL_EXTERN_STAGED(R) extern template ADM_COL_PASS_FIRST_STAGED(@T@, @FWD@, R);
-ADM_COL_STAGED_RADICES(ADM_COL_EXTERN_STAGED)
-
+@ADM_RADIX_BLOCK@
 template void col_dif_execute_ws<@T@, @FWD@>(
     std::complex<@T@>*, std::size_t, std::size_t, std::size_t, @T@*, @T@*, @T@*, @T@*,
     const dif_twiddle_set<@T@>&, @T@, const std::complex<@T@>*, std::size_t, bool);

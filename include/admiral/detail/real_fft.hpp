@@ -405,8 +405,8 @@ private:
     // build mutex only while the slot is unset. One mutex covers both twins: each build
     // writes the turns_memo caches the other build reads, so the builds serialize. A
     // build that throws leaves the slot unset, and the next call retries it.
-    // The twin lives on the heap, as lazy_slot's state does: two inline twins made the real
-    // plan larger than glibc's tcache limit (1032 bytes), a slow malloc on each numpy call.
+    // The twin lives on the heap, as lazy_slot's state does: two inline twins push the real
+    // plan past glibc's tcache limit (1032 bytes).
     struct twin_slot {
         mutable std::unique_ptr<plan_impl<T>> st;
         mutable std::atomic<bool> ready{false};
@@ -430,9 +430,9 @@ private:
         }
     }
 
-    // The recombine row and the memo circle build on first use, before any twin, as the
-    // constructor built them: a codelet row (N <= 17) reads neither. A twin that is ready
-    // implies the tables are ready, so the twin paths need no second test.
+    // The recombine row and the memo circle build on first use, before any twin: a codelet row
+    // (N <= 17) reads neither. A twin that is ready implies the tables are ready, so the twin
+    // paths need no second test.
     void lazy_tables() const {
         if (!tables_ready_.load(std::memory_order_acquire)) ADM_UNLIKELY build_tables();
     }
@@ -448,8 +448,8 @@ private:
     }
 
     // The forward and the inverse c2c twins build on first use, not in the constructor:
-    // one plan object per numpy call executes one direction, so an eager twin was half
-    // the small-N plan cost. Same tables, same values: build order does not change the bits.
+    // one plan object per numpy call executes one direction, so an eager build would pay for
+    // the unused twin. Build order does not change the bits: the tables hold the same values.
     const plan_impl<T>& lazy_fwd() const {
         return lazy_twin(fwd_, [&] {
             return plan_impl<T>(M_, true, std::size_t{1}, nullptr, eff_, false, &memo_);
@@ -478,8 +478,8 @@ private:
     }
 
     // The batched tile tables matter only when a call brings at least W rows; a per-call
-    // numpy rfft brings one. The supported check and the table build move behind the first
-    // tile-capable call. The tables fill the same values whenever they run.
+    // numpy rfft brings one. The supported check and the table build wait for the first
+    // tile-capable call. The tables hold the same values whenever they build.
     bool tiles_batched() const {
         std::call_once(tab_once_, [this] {
             if (M_ < 2) return;
@@ -593,6 +593,7 @@ void real_adm_plan<T>::c2r(const std::complex<T>* in, T* out, std::size_t rows, 
 
 template<typename T>
 class nd_real_plan {
+    friend struct route_census_access; // test/transforms/test_route_census.cpp reads the pool
 public:
     explicit nd_real_plan(span<const std::size_t> shape, std::size_t nthreads = 1,
                           admiral::effort eff = admiral::effort::estimate, bool pin = false);
@@ -689,15 +690,13 @@ nd_real_plan<T>::nd_real_plan(span<const std::size_t> shape, std::size_t nthread
     }
     if (nthreads == 0) {
         if (n >= 2 && m.rows >= 2 && m.total_c >= kThreadMinElems) {
-            std::size_t dispatches = 1;
-            double work_cyc = double(m.rows) * line_work_cyc<T>(m.Nh);
-            for (std::size_t d = 0; d + 1 < n; ++d) {
-                if (m.shape[d] <= 1) continue;
-                ++dispatches;
-                work_cyc += double(m.total_c / m.shape[d]) * line_work_cyc<T>(m.shape[d]);
-            }
-            nthreads = resolve_nthreads(
-                0, m.total_c, dispatches, work_cyc, n >= 3 ? 2 : 1,
+            batch_work<T> w;
+            w.add(double(m.rows), m.Nh);
+            for (std::size_t d = 0; d + 1 < n; ++d)
+                if (m.shape[d] > 1)
+                    w.add(double(m.total_c / m.shape[d]), m.shape[d]);
+            nthreads = batch_thread_width(
+                m.total_c, w, n,
                 eff == admiral::effort::fast ? sat_elems(m.total_c, sizeof(std::complex<T>)) : 0);
         } else {
             nthreads = 1;

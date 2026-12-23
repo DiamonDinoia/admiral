@@ -27,6 +27,7 @@
 namespace admiral {
 namespace detail {
 
+// Elements. guess: no sweep.
 inline constexpr std::size_t kDirectMax = 37;
 
 template<typename T>
@@ -67,7 +68,7 @@ public:
             return;
         }
         for (std::size_t m = n_; m > 1;) {
-            const std::size_t p = factor(m);
+            const std::size_t p = pick_radix(m);
             if (p == 0) {
                 if (m <= kDirectMax) {
                     build_direct(m);
@@ -136,12 +137,6 @@ public:
     }
 
 private:
-    static std::size_t factor(std::size_t m) {
-        for (const std::size_t p : {8u, 3u, 5u, 7u, 4u, 2u})
-            if (m % p == 0) return p;
-        return 0;
-    }
-
     template<bool forward>
     void run_sub(std::complex<T>* x, std::size_t off, std::size_t u, std::size_t level,
                  std::size_t tid) const {
@@ -241,7 +236,7 @@ private:
 
     struct blue_state {
         explicit blue_state(std::size_t m, std::size_t nthreads)
-            : n(m), pad(pad_size(m)), inner(pad, nthreads) {
+            : n(m), pad(bluestein_pad_7smooth(m)), inner(pad, nthreads) {
             chirp.resize(n);
             // e steps through k * k mod 2n. The product overflows a 32-bit size_t.
             std::size_t e = 0;
@@ -257,15 +252,6 @@ private:
             for (std::size_t i = 0; i < pad; ++i) b[i] = maybe_conj<T>(b[i], true);
             bfft_inv = std::move(b);
             inner.template execute<true>(bfft_inv.data(), T(1), 0);
-        }
-        static std::size_t pad_size(std::size_t n) {
-            std::size_t cand = 2 * n - 1;
-            for (;; ++cand) {
-                std::size_t v = cand;
-                for (std::size_t p : {4u, 3u, 5u, 7u, 2u})
-                    while (v % p == 0) v /= p;
-                if (v == 1) return cand;
-            }
         }
         std::size_t n, pad;
         scalar_c2c inner;
@@ -483,18 +469,16 @@ template<typename T>
 [[nodiscard]] inline std::size_t scalar_resolve(span<const std::size_t> shape,
                                                 std::size_t nthreads, bool price_build) {
     if (nthreads != 0) return nthreads;
-    std::size_t total = 1, dispatches = 0;
-    double work_cyc = 0.0;
+    std::size_t total = 1;
+    batch_work<T> w;
     for (const std::size_t d : shape) {
         if (d == 0) return 1;
         total = sat_elems(total, d);
-        if (d > 1) {
-            ++dispatches;
-            work_cyc += double(total / d) * line_work_cyc<T>(d);
-        }
+        if (d > 1)
+            w.add(double(total / d), d);
     }
-    return resolve_nthreads(0, total, dispatches, work_cyc, shape.size() >= 3 ? 2 : 1,
-                            price_build ? sat_elems(total, sizeof(std::complex<T>)) : 0);
+    return batch_thread_width(total, w, shape.size(),
+                              price_build ? sat_elems(total, sizeof(std::complex<T>)) : 0);
 }
 
 template<typename T, typename Eng = scalar_c2c<T>>
@@ -518,10 +502,8 @@ public:
         run(is_forward, data, data, fct);
     }
     void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst, T fct) const {
-        if (is_forward)
-            plan.template execute<true>(src, dst, fct, pool_.get());
-        else
-            plan.template execute<false>(src, dst, fct, pool_.get());
+        with_direction(is_forward,
+                       [&](auto fwd) { plan.template execute<fwd>(src, dst, fct, pool_.get()); });
     }
 
 private:
@@ -534,23 +516,19 @@ template<typename T>
                                                      std::size_t nthreads, bool price_build) {
     if (nthreads != 0) return nthreads;
     if (shape.empty() || shape.back() == 0) return 1;
+    const std::size_t nh = shape.back() / 2 + 1;
     std::size_t rows = 1;
-    double work_cyc = 0.0;
-    std::size_t dispatches = 1;
+    batch_work<T> w;
     for (std::size_t d = 0; d + 1 < shape.size(); ++d) {
         if (shape[d] == 0) return 1;
         rows = sat_elems(rows, shape[d]);
-        if (shape[d] > 1) {
-            ++dispatches;
-            work_cyc += double(rows / shape[d]) * double(shape.back() / 2 + 1) *
-                       line_work_cyc<T>(shape[d]);
-        }
+        if (shape[d] > 1)
+            w.add(double(rows / shape[d]) * double(nh), shape[d]);
     }
-    const std::size_t nh = shape.back() / 2 + 1;
-    work_cyc += double(rows) * line_work_cyc<T>(nh);
-    return resolve_nthreads(
-        0, sat_elems(rows, shape.back()), dispatches, work_cyc, shape.size() >= 3 ? 2 : 1,
-        price_build ? sat_elems(sat_elems(rows, nh), sizeof(std::complex<T>)) : 0);
+    w.add(double(rows), nh);
+    return batch_thread_width(sat_elems(rows, shape.back()), w, shape.size(),
+                              price_build ? sat_elems(sat_elems(rows, nh), sizeof(std::complex<T>))
+                                          : 0);
 }
 
 template<typename T, typename Eng = scalar_c2c<T>, typename R2c = scalar_r2c_1d<T, Eng>>

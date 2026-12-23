@@ -32,7 +32,7 @@ namespace admiral {
 namespace detail {
 
 // Admission: an entry is true only where the dialect was measured for that precision.
-// 16 f64 is a measured LOSS (0.87x and 0.93x) and stays out; N < 9 stays with
+// 16 f64 is a measured loss and stays out; N < 9 stays with
 // the flat arms; N > 24 waits on register-cliff work. Long double never compiles here.
 //
 // ADM_GRANULE_ADMIT_OFF (compile with -DADM_GRANULE_ADMIT_OFF, through CMAKE_CXX_FLAGS)
@@ -49,43 +49,15 @@ inline constexpr bool granule_cols_admit_v = false;
 template<unsigned N, typename T>
 inline constexpr bool granule_cube_admit_v = false;
 #else
-// Rows and cols are separate, independently-priced tables: a leaf that pays as a row
-// tile does not have to pay as a column tile (13 admits rows only, because no col
-// route reaches a 11-non-smooth length).
 template<unsigned N, typename T>
 inline constexpr bool granule_rows_admit_v =
-    is_simd_precision_v<T> && kGranuleFmaddsub &&
-    (N == 12u || N == 24u || (N == 16u && std::is_same_v<T, float>) ||
-     (N == 10u && std::is_same_v<T, float>) ||
-     (N == 10u && std::is_same_v<T, double>) ||
-     (N == 14u && std::is_same_v<T, double>) ||
-     (N == 14u && std::is_same_v<T, float>) ||
-     (N == 15u && std::is_same_v<T, float>) ||
-     (N == 15u && std::is_same_v<T, double>) ||
-     (N == 13u && std::is_same_v<T, double>) ||
-     (N == 9u && std::is_same_v<T, double>) ||
-     (N == 13u && std::is_same_v<T, float>) ||
-     (N == 11u && std::is_same_v<T, double>));
+    is_simd_precision_v<T> && kGranuleFmaddsub && granule_listed<T>(kGranuleRows, N);
 template<unsigned N, typename T>
 inline constexpr bool granule_cols_admit_v =
-    is_simd_precision_v<T> && kGranuleFmaddsub &&
-    (N == 12u || N == 24u || (N == 16u && std::is_same_v<T, float>) ||
-     (N == 10u && std::is_same_v<T, float>) ||
-     (N == 10u && std::is_same_v<T, double>) ||
-     (N == 14u && std::is_same_v<T, double>) ||
-     (N == 14u && std::is_same_v<T, float>) ||
-     (N == 11u && std::is_same_v<T, double>) ||
-     (N == 15u && std::is_same_v<T, double>) ||
-     (N == 15u && std::is_same_v<T, float>) ||
-     (N == 9u && std::is_same_v<T, double>));
-// The cube set is decoupled from rows/cols on purpose: the rows/cols admission keeps
-// N < 9 with the flat arms, and extending either table to 4/8 would reroute every col
-// axis at those lengths (e.g. {64,4,4}'s inner axes). The cube seat composes three
-// granule passes into a rank-3 block transform whose competitor is the whole general
-// chain, so its measured crossover set differs: N in {4, 8}. Do not merge the tables.
+    is_simd_precision_v<T> && kGranuleFmaddsub && granule_listed<T>(kGranuleCols, N);
 template<unsigned N, typename T>
 inline constexpr bool granule_cube_admit_v =
-    is_simd_precision_v<T> && kGranuleFmaddsub && (N == 4u || N == 8u);
+    is_simd_precision_v<T> && kGranuleFmaddsub && granule_listed<T>(kGranuleCube, N);
 #endif
 
 // ----------------------------------------------------------------------
@@ -430,6 +402,7 @@ ADM_ALWAYS_INLINE void granule_dft(V (&g)[N]) {
 // must have a mirrored structure: granule_dft has no Rader form (its static_assert at the
 // granule_dft entry) and no structure below 3 (granule_dif's "no mirrored structure" arm).
 
+// Admission. derived: the live set and the working registers fit the register file.
 template<unsigned N, typename T, std::size_t G>
 inline constexpr bool kGranuleArm =
     G >= 1u && N % G == 0u && N / G >= 3u && !is_rader_prime(N / G) &&
@@ -447,12 +420,14 @@ constexpr std::size_t granule_vec_width() noexcept {
 
 // Spill: live set N/G rows + G join accumulators + 2 butterfly registers over the register
 // file; 2 uops (store + reload) per excess register, in uops as the terms above.
+// Uops. derived: 2 uops for each register past the register file.
 template<unsigned N, std::size_t G>
 inline constexpr std::size_t kGranuleSpill =
     N / G + G + 2 > poet::vector_register_count()
         ? (N / G + G + 2 - poet::vector_register_count()) * 2
         : std::size_t{0};
 
+// Uops. derived: the join, the stage and the spill terms.
 template<unsigned N, typename T, std::size_t G>
 inline constexpr std::size_t kGranuleCost =
     std::size_t{G - 1} * granule_vec_width<T>() + std::size_t{G - 1} * 2 * G +
@@ -484,6 +459,7 @@ constexpr std::size_t granule_pick() noexcept {
     return best;
 }
 
+// Granules. derived: the valid arm of least kGranuleCost.
 template<unsigned N, typename T>
 inline constexpr std::size_t kGranuleCount = granule_pick<N, T>();
 

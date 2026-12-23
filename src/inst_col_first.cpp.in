@@ -1,10 +1,6 @@
-#include "inst_col_radices.hpp"
+#include "admiral/detail/dif_col_driver.hpp"
 
 namespace admiral::detail {
 
-#define ADM_COL_INST(R) template ADM_COL_PASS_FIRST(@T@, @FWD@, R);
-ADM_COL_RADICES(ADM_COL_INST)
-#define ADM_COL_INST_STAGED(R) template ADM_COL_PASS_FIRST_STAGED(@T@, @FWD@, R);
-ADM_COL_STAGED_RADICES(ADM_COL_INST_STAGED)
-
+@ADM_RADIX_BLOCK@
 }

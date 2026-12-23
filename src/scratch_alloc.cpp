@@ -8,11 +8,6 @@
 // call that lets the OS reclaim them under pressure: MADV_FREE on Linux and the BSDs,
 // MADV_FREE_REUSABLE on Apple, its own PAL on Windows.
 //
-// On a Xeon w5-3435X (SPR) at 16 mod 64, iterative_dif, serial, against the shipped
-// ::operator new[]: 0.879 at 2^23 f64, 0.885 at 2^24, 0.885 at 2^25, with minor faults per
-// execute falling from 640-1024 to 0.5. four_step_large holds its buffers in the plan and is
-// the negative control: it does not move on any size.
-//
 // snmalloc is reached ONLY from here. It does not replace the global operator new, so the
 // caller's buffers and the rest of the process keep whatever allocator the application chose.
 
@@ -68,9 +63,7 @@ std::atomic<long> g_scratch_allocs{0};
 // DEFAULT_MMAP_THRESHOLD_MAX, 32 MiB on 64-bit, and clamps an application's M_MMAP_THRESHOLD to the
 // same value, so 32 MiB is the largest block glibc can ever recycle. At or above it every request
 // is mmap'd and munmap'd and the next execute re-faults all of it, which is what snmalloc's
-// page-release path avoids. On a Xeon w5-3435X (SPR) with glibc 2.34, alloc/touch/free to steady
-// state flips between 31 MiB (0 faults per cycle, mallinfo2 hblks 0) and 32 MiB (faults every
-// cycle, hblks 1).
+// page-release path avoids.
 inline constexpr std::size_t kSnmallocMinBytes = std::size_t{32} << 20;
 
 // valgrind grants no single mapping past 32 GiB (measured, valgrind 3.26.0, Linux 5.14), and
@@ -102,8 +95,7 @@ long scratch_alloc_count() noexcept { return g_scratch_allocs.load(std::memory_o
 
 // Small-band cutoff, measured with per-call alloc/free pairs (median of 31, serial and 16
 // threads, Xeon w5-3435X, glibc 2.34): snmalloc wins serial to 512 KiB and is within 20% at
-// 16 threads there, then collapses from 2 MiB in both modes (708 vs 125 ns serial, 36.2 us
-// vs 0.69 us threaded) and wins again at 32 MiB (3614 vs 4894 ns serial).
+// 16 threads there, then collapses from 2 MiB in both modes and wins again at 32 MiB.
 inline constexpr std::size_t kSnmallocSmallMaxBytes = std::size_t{512} << 10;
 
 void* scratch_alloc(std::size_t bytes, std::size_t align) {

@@ -28,14 +28,37 @@
 namespace admiral {
 namespace detail {
 
+// Rows. derived: a B x B panel holds both tiles of a pair in L1.
 constexpr std::size_t four_step_tblock = 32;
 
-// Where the streaming transpose starts to pay, in multiples of L3. Read off a crossover on SPR
-// (Xeon w5-3435X, 47.2 MB L3, W=8 f64, serial, out-of-place): the arm reads 1.007 at 32 MiB and
-// 0.999 at 64 MiB against a 0.985-1.004 same-binary control, then 0.973, 0.946 and 0.914 at 128,
-// 256 and 512 MiB. The sign flips between 1.36x and 2.71x of L3, and 2 is the geometric middle
-// of that bracket. Re-derive it on any host class before trusting it there.
+// Where the streaming transpose starts to pay, in multiples of L3. The sign of the gain flips
+// between 1.36x and 2.71x of L3, and 2 is the geometric middle of that bracket. Re-derive it
+// on any host class before trusting it there.
+// Ratio. measured: Xeon w5-3435X (SPR), date not recorded.
 constexpr std::size_t kFourStepStreamL3Mult = 2;
+
+// dst[c * ld_d + r] = src[r * ld_s + c] for the W x W complex tile; strides in complex
+// elements. Stream stores the columns non-temporally.
+template<typename T, bool Stream = false>
+void four_step_tile_transpose(const std::complex<T>* src, std::size_t ld_s, std::complex<T>* dst,
+                              std::size_t ld_d) {
+    using batch = xsimd::batch<T>;
+    constexpr std::size_t W = batch::size;
+    const T* s = reinterpret_cast<const T*>(src);
+    T* d = reinterpret_cast<T*>(dst);
+    batch re[W], im[W];
+    for (std::size_t r = 0; r < W; ++r)
+        aos_deinterleave<T>(s + r * ld_s * 2, re[r], im[r]);
+    xsimd::transpose(re, re + W);
+    xsimd::transpose(im, im + W);
+    for (std::size_t c = 0; c < W; ++c) {
+        if constexpr (Stream) {
+            aos_interleave_stream<T>(d + c * ld_d * 2, re[c], im[c]);
+        } else {
+            aos_interleave<T>(d + c * ld_d * 2, re[c], im[c]);
+        }
+    }
+}
 
 // Stream: store the transposed columns non-temporally. Legal only when four_step_stream_ok
 // says every destination address is arch-aligned, and profitable only past the byte line there.
@@ -47,27 +70,12 @@ void four_step_transpose_band(const std::complex<T>* Wm, std::complex<T>* out,
     constexpr std::size_t W = batch::size;
     constexpr std::size_t B = four_step_tblock;
     static_assert(B % W == 0);
-    const T* src = reinterpret_cast<const T*>(Wm);
-    T* dst = reinterpret_cast<T*>(out);
     const std::size_t n1v = n1 & ~(W - 1);
     for (std::size_t j0 = 0; j0 < n1v; j0 += B) {
         const std::size_t jE = std::min(j0 + B, n1v);
         for (std::size_t i = i_lo; i < i_hi; i += W)
-            for (std::size_t j = j0; j < jE; j += W) {
-                batch re[W], im[W];
-                for (std::size_t r = 0; r < W; ++r)
-                    aos_deinterleave<T>(src + ((i + r) * ld + j) * 2, re[r], im[r]);
-                xsimd::transpose(re, re + W);
-                xsimd::transpose(im, im + W);
-                for (std::size_t c = 0; c < W; ++c) {
-                    T* p = dst + ((j + c) * n2 + i) * 2;
-                    if constexpr (Stream) {
-                        aos_interleave_stream<T>(p, re[c], im[c]);
-                    } else {
-                        aos_interleave<T>(p, re[c], im[c]);
-                    }
-                }
-            }
+            for (std::size_t j = j0; j < jE; j += W)
+                four_step_tile_transpose<T, Stream>(Wm + i * ld + j, ld, out + j * n2 + i, n2);
     }
 }
 
@@ -101,22 +109,6 @@ void four_step_transpose_remainder(const std::complex<T>* Wm, std::complex<T>* o
         for (std::size_t j = n1v; j < n1; ++j) out[j * n2 + i] = Wm[i * ld + j];
     for (std::size_t i = n2v; i < n2; ++i)
         for (std::size_t j = 0; j < n1v; ++j) out[j * n2 + i] = Wm[i * ld + j];
-}
-
-template<typename T>
-void four_step_tile_transpose(const std::complex<T>* src, std::size_t ld_s,
-                              std::complex<T>* dst, std::size_t ld_d) {
-    using batch = xsimd::batch<T>;
-    constexpr std::size_t W = batch::size;
-    const T* s = reinterpret_cast<const T*>(src);
-    T* d = reinterpret_cast<T*>(dst);
-    batch re[W], im[W];
-    for (std::size_t r = 0; r < W; ++r)
-        aos_deinterleave<T>(s + r * ld_s * 2, re[r], im[r]);
-    xsimd::transpose(re, re + W);
-    xsimd::transpose(im, im + W);
-    for (std::size_t c = 0; c < W; ++c)
-        aos_interleave<T>(d + c * ld_d * 2, re[c], im[c]);
 }
 
 template<typename T>
@@ -208,8 +200,7 @@ void four_step_transpose_inplace(std::complex<T>* m, std::size_t R, std::size_t 
 
 // Tile rows per panel. `ld` is n2, a power of two whenever the length is, so the partner tile
 // at M + j0 * ld + i0 advances W * ld per step and a whole row walk lands in the same cache
-// sets. A B x B panel holds both tiles of every pair in L1 across the panel, which is the
-// blocking four_step_transpose_band already has and this walk never got.
+// sets. A B x B panel holds both tiles of every pair in L1 across the panel.
 [[nodiscard]] constexpr std::size_t four_step_panel_tiles(std::size_t W) {
     return four_step_tblock >= W ? four_step_tblock / W : std::size_t{1};
 }
@@ -371,34 +362,27 @@ using large_split = four_step_split;
     return n1 > 1 && is_11_smooth(N) ? large_split{n1, n2} : large_split{};
 }
 
-// --- threaded law (host-independent; threaded grid of the same sweep) ---
+// --- threaded law (host-independent) ---
 //
-// At nt in {2..32} f64 and {4..8} f32 the crossover sits inside [2^14, 2^15] ELEMENTS for
-// both precisions on every measured class, so the floor is element-keyed: the byte floor
-// halves with the element size (values are the bracket geo-mids, floor-of-root). It holds
-// flat to the knee (nt = 32 f64, nt = 8 f32; both brackets uniform across classes), then
-// rises to the cap by the host's pool width P and min-pins there:
-//   line(nt) = floor + (cap - floor) * min(nt - knee, span) / span, span = max(P, 2*knee) - knee
-// P is a runtime quantity, not a host key, and the span guard (2*knee stand-in when
-// P <= knee) is the only unmeasured regime -- there nt <= P <= knee means the rise never
-// engages in auto mode, and explicit oversubscription interpolates to the cap by 2*knee.
-// The f32 cap bracket [1, 2] MiB measured identical on all three classes; f64 measured
-// [1, 2] MiB on rome and genoa against [2, 4] MiB on icelake, and the shared cap takes
-// the lower geo-mid on a cost-asymmetry argument: mis-admission there costs at most
-// 1.105x (icelake f64 nt=64, 128K elems) while mis-rejection would cost 1.34-1.76x
-// (rome 0.744, genoa 0.568 at 2 MiB bytes). nt = 2 f32 sits above the plateau on every
-// class (brackets [64K, 512K] elems) and pins the cap value, the union geo-mid.
-// OFF rows the shape cannot hold, all race-recovered at effort::measure:
-// genoa's non-monotone nt=8 f32 notch (four_step 0.65 at 32K, dif 1.756 at 64K, 1.183 at
-// 128K, four_step 0.25 at 256K; no monotone law admits 32K without 64K), icelake's
-// nt=32 f32 interpolation point (line 92681 elems vs the [128K, 256K] bracket, one mis-
-// admitted rung at 1.35x), the icelake f64 cap compromise above, nt=2 f32's icelake
-// rejection at 128K elems (1.20x) and rome admission at 256K (1.06x).
-inline constexpr std::size_t kLargeRouteThreadFloorF64Bytes = 370727;  // [256, 512] KiB
-inline constexpr std::size_t kLargeRouteThreadFloorF32Bytes = 185363;  // [128, 256] KiB
+// The crossover is element-keyed, so the byte floor halves with the element size. The line
+// holds flat at the floor up to the knee, then rises to the cap by the host's pool width P and
+// stays there. P is a runtime quantity, not a host key. The span guard (a 2 * knee stand-in
+// when P <= knee) is the only unmeasured regime: there the rise never engages in auto mode,
+// and explicit oversubscription reaches the cap at 2 * knee. The shared f64 cap takes the
+// lower bracket middle: a mis-admission costs less than a mis-rejection. f32 at nt = 2 sits
+// above the plateau and pins the cap value. The race at effort::measure recovers the rows
+// that the shape cannot hold.
+// Bytes. measured: Rome, Icelake, Genoa, 2026-09. Geometric middle of [256, 512] KiB, floor of
+// the root.
+inline constexpr std::size_t kLargeRouteThreadFloorF64Bytes = 370727;
+// Bytes. measured: Rome, Icelake, Genoa, 2026-09. Geometric middle of [128, 256] KiB.
+inline constexpr std::size_t kLargeRouteThreadFloorF32Bytes = 185363;
+// Threads. measured: Rome, Icelake, Genoa, 2026-09.
 inline constexpr std::size_t kLargeRouteThreadKneeF64Nt = 32;
+// Threads. measured: Rome, Icelake, Genoa, 2026-09.
 inline constexpr std::size_t kLargeRouteThreadKneeF32Nt = 8;
-// Half the L2: 2 = the two live buffers (in, ws) of fsl_ws_s1 and (ws, out) of fsl_ws_s2.
+// Bytes. derived: half the L2, for the two live buffers (in, ws) of fsl_ws_s1 and (ws, out) of
+// fsl_ws_s2.
 // A function, not a namespace-scope variable: cpu_cache() runs at first plan, not at load.
 [[nodiscard]] inline std::size_t large_route_thread_cap_bytes() { return cpu_cache().l2 / 2; }
 
@@ -407,6 +391,7 @@ inline constexpr std::size_t kLargeRouteThreadKneeF32Nt = 8;
                                                                std::size_t pool_width) {
     const bool f64 = elem_bytes == 16;
     const std::size_t cap = large_route_thread_cap_bytes();
+    // f32 at nt == 2 takes the cap. measured: Rome, Icelake, Genoa, 2026-09.
     if (!f64 && nthreads == 2) return cap;
     const std::size_t knee = f64 ? kLargeRouteThreadKneeF64Nt : kLargeRouteThreadKneeF32Nt;
     // The floor never exceeds the cap: below a 724 KiB L2 the unsigned cap - floor wraps.
@@ -420,50 +405,45 @@ inline constexpr std::size_t kLargeRouteThreadKneeF32Nt = 8;
 
 // --- serial lines: probed on the host, not keyed on it ---
 //
-// A sweep of forced dif against forced four_step_large serial plans on rome, icelake
-// and genoa puts the serial f64 crossover inside [8, 16] MiB on rome and icelake
-// but [4, 8] MiB on genoa, and the f32 lower edge inside [8, 16] / [16, 32] / [64, 128]
-// MiB respectively. No constant key reads that spread: rome and genoa carry the same
-// 4 MiB of L3 per physical core and their f64 crossovers move in opposite directions
-// from the shipped 12 MiB. So the serial line is MEASURED where it runs: a lazily
-// engaged probe (plan_impl<T>::probe_large_route_serial) races forced dif and
-// four_step_large serial plans on a short ladder around the prior and caches the
-// crossover once per process and precision. The two constants below are the ladder's
-// starting prior AND the whole answer when the probe throws: the pre-probe shipped
-// values, so a host on which the probe cannot run keeps the answer it always had.
+// No constant key reads the spread of the serial crossover across hosts. So the serial line is
+// MEASURED where it runs: a lazily engaged probe (plan_impl<T>::probe_large_route_serial)
+// races forced dif and four_step_large serial plans on a short ladder around the prior and
+// caches the crossover once per process and precision. The two constants below are the
+// ladder's starting prior AND the whole answer when the probe throws.
 #if defined(__aarch64__) && defined(__APPLE__)
-// Measured on Apple M2 Pro (arm64): f64 sustained crossover first at 16 MiB
-// (1M elems), f32 first at 8 MiB (1M elems).
+// Bytes. measured: Apple M2 Pro, date not recorded.
 inline constexpr std::size_t kLargeRouteSerialF64Bytes = std::size_t{16} << 20;
+// Bytes. measured: Apple M2 Pro, date not recorded.
 inline constexpr std::size_t kLargeRouteSerialF32Bytes = std::size_t{8} << 20;
 #else
+// Bytes. guess: the live probe replaces this prior.
 inline constexpr std::size_t kLargeRouteSerialF64Bytes = std::size_t{12} << 20;
+// Bytes. guess: the live probe replaces this prior.
 inline constexpr std::size_t kLargeRouteSerialF32Bytes = (std::size_t{16} << 20) - 1;
 #endif
 
-// Ladders. Every measured class bracket is covered by two adjacent rungs, and pow2 gives
-// both forced plans for free (large split and fused serial shape). f64 {4, 8, 16} MiB
-// covers [4, 16] MiB brackets. f32 stops at {8, 16, 32} MiB on purpose: genoa's
-// [64, 128] MiB bracket is reached by the all-dif answer (2x top) instead of a 64 MiB
-// rung, which would cost ~350 ms alone for zero admittance difference at any measured
-// rung (64 MiB comes out dif-side either way, 128 MiB admitted either way).
+// Ladders. Two adjacent rungs cover each class bracket, and pow2 gives both forced plans for
+// free (large split and fused serial shape).
+// Bytes. derived: two adjacent rungs cover each measured bracket, [4, 16] MiB.
 inline constexpr std::size_t kLargeRouteProbeLadderF64[] = {std::size_t{4} << 20,
                                                             std::size_t{8} << 20,
                                                             std::size_t{16} << 20};
+// Bytes. derived: the top rung stops at 32 MiB. A larger rung changes no admittance and costs
+// probe time.
 inline constexpr std::size_t kLargeRouteProbeLadderF32[] = {std::size_t{8} << 20,
                                                             std::size_t{16} << 20,
                                                             std::size_t{32} << 20};
+// Rungs. derived: the length of the two ladders.
 inline constexpr std::size_t kLargeRouteProbeLadderCount = 3;
 
 // Side rule. A rung keeps the dif side unless four_step CLEARLY wins: a ratio within
-// 1 +- kLargeRouteProbeTieTol is a tie, and a tie goes dif-side -- the sweep's own spread
-// is 1.04-1.54% and its tie-adjacent serial cells read 0.996-1.034, so only a wider keep
-// window would lose them. The probe re-samples once any rung whose first-pass ratio
-// lands inside the wider kLargeRouteProbeAmbigTol band, min-accumulated: a single timed
-// sample on a wandering-clock host mis-reads a true 0.88 as 0.96 one time in four
-// (a loaded Xeon w5-3435X, 2026-09-15), and the re-sample round pulls it back to the
-// per-arm min.
+// 1 +- kLargeRouteProbeTieTol is a tie, and a tie goes dif-side. The probe re-samples once any
+// rung whose first-pass ratio lands inside the wider kLargeRouteProbeAmbigTol band,
+// min-accumulated: a single timed sample on a wandering-clock host can mis-read the ratio, and
+// the re-sample round pulls it back to the per-arm min.
+// Ratio. measured: Rome, Icelake, Genoa, 2026-09.
 inline constexpr double kLargeRouteProbeTieTol = 0.05;
+// Ratio. measured: Rome, Icelake, Genoa, 2026-09.
 inline constexpr double kLargeRouteProbeAmbigTol = 0.10;
 
 [[nodiscard]] constexpr bool large_route_rung_dif_side(double fs_over_dif) {
@@ -501,9 +481,10 @@ large_route_serial_from_ladder(const std::size_t* ladder_bytes, const bool* dif_
     return 2 * ladder_bytes[count - 1];
 }
 
-// Below this byte count no probed line can ever admit (the probe answers at least
-// ladder-bottom/2), so the router consults the probe only above it: small plans -- the
-// digest cases, the unit sizes, CI's shape sweeps -- never pay or observe the probe.
+// Bytes. derived: ladder[0] / 2, the lowest probe answer.
+// Below this byte count no probed line can ever admit, so the router consults the probe only
+// above it: small plans -- the digest cases, the unit sizes, CI's shape sweeps -- never pay or
+// observe the probe.
 [[nodiscard]] constexpr std::size_t large_route_serial_min_bytes(std::size_t elem_bytes) {
     return (elem_bytes == 16 ? kLargeRouteProbeLadderF64[0] : kLargeRouteProbeLadderF32[0]) /
            2;
@@ -691,15 +672,13 @@ struct four_step_large_plan {
         twist_logM = static_cast<std::size_t>(detail::countr_zero(twist_M));
         lotab.resize(twist_M);
         for (std::size_t j = 0; j < twist_M; ++j) {
-            const auto [sn, cs] = fwd ? portable_trig::sincos_turns<true>(j, N)
-                                      : portable_trig::sincos_turns<false>(j, N);
+            const auto [sn, cs] = portable_trig::sincos_turns(j, N, fwd);
             lotab[j] = std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
         }
         const std::size_t nhi = ((N - 1) >> twist_logM) + 1;
         hitab.resize(nhi);
         for (std::size_t h = 0; h < nhi; ++h) {
-            const auto [sn, cs] = fwd ? portable_trig::sincos_turns<true>(h * twist_M, N)
-                                      : portable_trig::sincos_turns<false>(h * twist_M, N);
+            const auto [sn, cs] = portable_trig::sincos_turns(h * twist_M, N, fwd);
             hitab[h] = std::complex<T>(static_cast<T>(cs), static_cast<T>(sn));
         }
     }

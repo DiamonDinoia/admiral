@@ -29,6 +29,7 @@ namespace detail {
 
 template<typename T>
 class r2r_plan {
+    friend struct route_census_access; // test/transforms/test_route_census.cpp reads the pool
 public:
     r2r_plan(std::size_t N, r2r_kind kind, std::size_t rows = 1,
              admiral::effort eff = admiral::effort::estimate, std::size_t nthreads = 1,

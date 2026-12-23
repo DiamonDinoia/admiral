@@ -89,8 +89,7 @@ ADM_ALWAYS_INLINE void vpass_one(const V* src_re, const V* src_im,
             }
             // One butterfly, one sink: the inverse feeds the same code the swapped planes
             // (br/bi) and swaps the two store expressions (the fma/fnma role swap); every
-            // discarded arm vanishes at instantiation, so one direction's kept text matches
-            // the historical twin it replaces exactly.
+            // discarded arm vanishes at instantiation.
             const auto [br, bi] = admiral::detail::plane_refs<Forward>(tr, ti);
             admiral::detail::dif_butterfly<T, IP, V>(br, bi,
                 [&](const auto k, V sr, V si) {

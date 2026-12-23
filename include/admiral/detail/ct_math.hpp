@@ -13,6 +13,7 @@
 #endif
 
 #include "cxx_compat.hpp"
+#include "route_data.hpp"
 
 namespace admiral {
 namespace detail {
@@ -66,18 +67,19 @@ struct ct_dd {
 // them.
 ADM_FP_PRECISE_BEGIN
 
+// One volatile round trip: the compiler cannot fold or reassociate across it.
+ADM_COMPAT_INLINE double dd_pinned(double v) {
+    volatile double x = v;
+    return x;
+}
+
 constexpr ct_dd dd_two_sum(double a, double b) {
     if (!ADM_IS_CONSTANT_EVALUATED()) {
-        volatile double s0 = a + b;
-        const double s = s0;
-        volatile double bb0 = s - a;
-        const double bb = bb0;
-        volatile double sb0 = s - bb;
-        const double sb = sb0;
-        volatile double e10 = a - sb;
-        const double e1 = e10;
-        volatile double e20 = b - bb;
-        const double e2 = e20;
+        const double s = dd_pinned(a + b);
+        const double bb = dd_pinned(s - a);
+        const double sb = dd_pinned(s - bb);
+        const double e1 = dd_pinned(a - sb);
+        const double e2 = dd_pinned(b - bb);
         return {s, e1 + e2};
     }
     const double s = a + b, bb = s - a;
@@ -86,10 +88,8 @@ constexpr ct_dd dd_two_sum(double a, double b) {
 
 constexpr ct_dd dd_fast_two_sum(double a, double b) {
     if (!ADM_IS_CONSTANT_EVALUATED()) {
-        volatile double s0 = a + b;
-        const double s = s0;
-        volatile double t0 = s - a;
-        const double t = t0;
+        const double s = dd_pinned(a + b);
+        const double t = dd_pinned(s - a);
         return {s, b - t};
     }
     const double s = a + b;
@@ -105,43 +105,26 @@ constexpr ct_dd dd_two_prod(double a, double b) {
     if (!ADM_IS_CONSTANT_EVALUATED()) {
 #ifdef __FAST_MATH__
         constexpr double split = 0x1p27 + 1;
-        volatile double ta0 = split * a;
-        const double ta = ta0;
-        volatile double tb0 = split * b;
-        const double tb = tb0;
-        volatile double da0 = ta - a;
-        const double da = da0;
-        volatile double db0 = tb - b;
-        const double db = db0;
-        volatile double ah0 = ta - da;
-        const double ah = ah0;
-        volatile double bh0 = tb - db;
-        const double bh = bh0;
-        volatile double al0 = a - ah;
-        const double al = al0;
-        volatile double bl0 = b - bh;
-        const double bl = bl0;
-        volatile double p0 = a * b;
-        const double p = p0;
+        const double ta = dd_pinned(split * a);
+        const double tb = dd_pinned(split * b);
+        const double da = dd_pinned(ta - a);
+        const double db = dd_pinned(tb - b);
+        const double ah = dd_pinned(ta - da);
+        const double bh = dd_pinned(tb - db);
+        const double al = dd_pinned(a - ah);
+        const double bl = dd_pinned(b - bh);
+        const double p = dd_pinned(a * b);
         // Every elementary op pins like dd_two_sum: a plain chain lets -ffast-math distribute
         // the four products back to (ah + al) * (bh + bl), and ah + al rebuilds a exactly, so
         // the residual collapses to 0.
-        volatile double t10 = ah * bh;
-        const double t1 = t10;
-        volatile double t20 = ah * bl;
-        const double t2 = t20;
-        volatile double t30 = al * bh;
-        const double t3 = t30;
-        volatile double t40 = al * bl;
-        const double t4 = t40;
-        volatile double s10 = t1 - p;
-        const double s1 = s10;
-        volatile double s20 = s1 + t2;
-        const double s2 = s20;
-        volatile double s30 = s2 + t3;
-        const double s3 = s30;
-        volatile double s40 = s3 + t4;
-        return {p, s40};
+        const double t1 = dd_pinned(ah * bh);
+        const double t2 = dd_pinned(ah * bl);
+        const double t3 = dd_pinned(al * bh);
+        const double t4 = dd_pinned(al * bl);
+        const double s1 = dd_pinned(t1 - p);
+        const double s2 = dd_pinned(s1 + t2);
+        const double s3 = dd_pinned(s2 + t3);
+        return {p, dd_pinned(s3 + t4)};
 #else
         const double p = a * b;
         return {p, std::fma(a, b, -p)};
@@ -261,8 +244,7 @@ template <typename G>
 [[nodiscard]] constexpr ct_sincos_v<G> sincos_octant_mix(std::size_t oct, const ct_sincos_v<G>& r) {
     // const, not constexpr: G's arithmetic must not be forced into constant evaluation.
     // ct_dd_plain's product runs std::fma, which is not a constant expression in clang.
-    // A constexpr local here rejected every clang cell (CI E1/E3). The compile-time folds
-    // (double, long double, ct_dd) still constant-fold this initializer.
+    // The compile-time folds (double, long double, ct_dd) still constant-fold this initializer.
     const G inv_sqrt2 = ct_sqrt2<G> / G(2);
     G bc = 0, bs = 0;
     switch (oct) {
@@ -428,8 +410,7 @@ template<typename F = double>
 // form from the folded pair through the arms' own FP conditions, in the arms' own order, so
 // the two spellings agree on every root the fold can produce. test/kernels/test_ct_root.cpp
 // sweeps the lattice over every shipped denominator; the consumers key their arms on the
-// descriptor and carry no per-instantiation assert (a consumer-side static_assert pin was
-// measured to renumber gcc rodata, so the lattice test is the pin).
+// descriptor and carry no per-instantiation assert: the lattice test is the pin.
 enum class root_form { one, neg_one, neg_i, pos_i, diag, anti_diag, generic };
 
 [[nodiscard]] constexpr root_form ct_root_form(std::size_t num, std::size_t den, bool conj) {
@@ -492,14 +473,16 @@ template<typename F>
 }
 
 [[nodiscard]] constexpr std::size_t codelet_radix(std::size_t N) {
-    if (N == 60) return 5;
-    if (N == 32) return 8;
+    if (const std::size_t i = route_find(kCodeletRadix, N); i != kRouteNone)
+        return kCodeletRadix[i].radix;
     return smallest_radix(N);
 }
 
 template<typename T>
 [[nodiscard]] ADM_CONSTEVAL std::size_t codelet_radix_for(std::size_t N) {
-    if (N == 54 && std::is_same_v<T, float>) return 6;
+    if (const std::size_t i = route_find(kCodeletRadixF32, N);
+        i != kRouteNone && std::is_same_v<T, float>)
+        return kCodeletRadixF32[i].radix;
     return codelet_radix(N);
 }
 
@@ -517,9 +500,8 @@ template<typename T>
         // Multiply in 64 bits so the residue is correct.
         return width_cast<std::size_t>((std::uint64_t{a} * b) % m);
     }
-    // Keep the old form on 64-bit targets: same value, and a constexpr evaluator
-    // counts the same steps as before (apple-clang 16.4 hits its step limit in
-    // make_rader_bhat<97U> when the op sequence changes).
+    // Keep this form on 64-bit targets: a changed op sequence makes a constexpr evaluator count
+    // more steps, and apple-clang 16.4 hits its step limit in make_rader_bhat<97U>.
     return (a * b) % m;
 }
 
@@ -619,6 +601,7 @@ inline void powmod_table(std::size_t g, std::size_t p, std::size_t* out, std::si
                : 0;
 }
 
+// Ratio. guess: no fit.
 inline constexpr double kRegUsableFraction = 0.75;
 
 [[nodiscard]] constexpr std::size_t usable_vector_regs(std::size_t vregs) {

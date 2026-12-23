@@ -17,7 +17,7 @@ public:
     // The destructor is the key function: a dispatch build emits the typeinfo and the vtable
     // only in src/errors.cpp, built once at the floor, so no engine tier carries a copy
     // (renamed tier copies would defeat catch by type). Defined only when the library itself
-    // is built with ADM_DISPATCH; consumers and ADM_DISPATCH=OFF builds keep master's form.
+    // is built with ADM_DISPATCH; consumers and ADM_DISPATCH=OFF builds keep the implicit one.
     ~error() override;
 #endif
 };

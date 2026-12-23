@@ -327,6 +327,15 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N) {
     const auto es_bit = [&](std::size_t p) { return static_cast<unsigned>(es2 >> p & 1u); };
     const auto b8 = [](bool b) { return static_cast<std::uint8_t>(b); };
     std::size_t k = 0;
+    // Appends st as the blk step, then as the flat step with the given sim and dim and no es.
+    const auto push = [&](dif_step<T>& st, std::uint8_t flat_sim, std::uint8_t flat_dim) {
+        tp.blk[k] = st;
+        st.sim = flat_sim;
+        st.dim = flat_dim;
+        st.es = 0;
+        tp.flat[k] = st;
+        ++k;
+    };
 
     {
         dif_step<T> st{};
@@ -335,11 +344,7 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N) {
         st.es = static_cast<std::uint8_t>(es_bit(0) << 1);
         st.ido = N / dtw.radices[0];
         st.fn = dif_tape_end<T, Forward, false>(dtw.radices[0]);
-        tp.blk[k] = st;
-        st.dim = 0;
-        st.es = 0;
-        tp.flat[k] = st;
-        ++k;
+        push(st, 0, 0);
     }
 
     if (n_passes == 1) {
@@ -371,12 +376,7 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N) {
         if (dif_is_generic_radix(ip)) {
             st.fn = dif_thunk<T>::chiplet(ip);
             st.n = ip;
-            tp.blk[k] = st;
-            st.sim = sim_flat;
-            st.dim = b8(!ping);
-            st.es = 0;
-            tp.flat[k] = st;
-            ++k;
+            push(st, sim_flat, b8(!ping));
             l1 *= ip;
             ping = !ping;
             continue;
@@ -386,23 +386,13 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N) {
             st.dim = st.sim;
             st.es = static_cast<std::uint8_t>(es_bit(p) << 1);
             st.fn = dif_thunk<T>::in_place(ip);
-            tp.blk[k] = st;
-            st.sim = sim_flat;
-            st.dim = sim_flat;
-            st.es = 0;
-            tp.flat[k] = st;
-            ++k;
+            push(st, sim_flat, sim_flat);
             l1 *= ip;
             continue;
         }
         if (dtw.sched[p] == dif_fuse::f3head) {
             st.fn = dif_thunk<T>::fused3(tile);
-            tp.blk[k] = st;
-            st.sim = sim_flat;
-            st.dim = b8(!ping);
-            st.es = 0;
-            tp.flat[k] = st;
-            ++k;
+            push(st, sim_flat, b8(!ping));
             l1 *= 64u;
             ping = !ping;
             p += 2;
@@ -410,24 +400,14 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N) {
         }
         if (dtw.sched[p] == dif_fuse::f2head) {
             st.fn = dif_thunk<T>::fused2(ip, dtw.radices[p + 1], tile);
-            tp.blk[k] = st;
-            st.sim = sim_flat;
-            st.dim = b8(!ping);
-            st.es = 0;
-            tp.flat[k] = st;
-            ++k;
+            push(st, sim_flat, b8(!ping));
             l1 *= ip * dtw.radices[p + 1];
             ping = !ping;
             ++p;
             continue;
         }
         st.fn = dif_thunk<T>::body(ip);
-        tp.blk[k] = st;
-        st.sim = sim_flat;
-        st.dim = b8(!ping);
-        st.es = 0;
-        tp.flat[k] = st;
-        ++k;
+        push(st, sim_flat, b8(!ping));
         l1 *= ip;
         ping = !ping;
     }
@@ -480,12 +460,10 @@ template<typename T>
 void dif_dispatch(bool forward, const std::complex<T>* in, std::complex<T>* out, std::size_t N,
                   T* cc0re, T* cc0im, T* cc1re, T* cc1im, const dif_twiddle_set<T>& dtw,
                   T scale_val = T(1), std::size_t soa_stride = 0) {
-    if (forward)
-        iterative_dif_execute_ws<T, true>(in, out, N, cc0re, cc0im, cc1re, cc1im, dtw, scale_val,
-                                          soa_stride);
-    else
-        iterative_dif_execute_ws<T, false>(in, out, N, cc0re, cc0im, cc1re, cc1im, dtw, scale_val,
-                                           soa_stride);
+    with_direction(forward, [&](auto fwd) {
+        iterative_dif_execute_ws<T, fwd>(in, out, N, cc0re, cc0im, cc1re, cc1im, dtw, scale_val,
+                                         soa_stride);
+    });
 }
 
 // The direction is fixed for a plan's life (Forward is a template argument at the plan's
@@ -510,10 +488,7 @@ void dif_execute_in_place(const std::complex<T>* in, std::complex<T>* out, std::
 template<typename T>
 void dif_execute_in_place(bool forward, const std::complex<T>* in, std::complex<T>* out,
                           std::size_t N, const dif_twiddle_set<T>& tw, T scale = T(1)) {
-    if (forward)
-        dif_execute_in_place<T, true>(in, out, N, tw, scale);
-    else
-        dif_execute_in_place<T, false>(in, out, N, tw, scale);
+    with_direction(forward, [&](auto fwd) { dif_execute_in_place<T, fwd>(in, out, N, tw, scale); });
 }
 }
 }

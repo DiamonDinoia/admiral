@@ -1,6 +1,6 @@
 // Norm-gate accuracy test for one-shot plan builds (spec change 4, plan-fast).
 // The transform's relative L2 error against a naive reference DFT at double-double (ct_dd)
-// precision must sit at machine precision in norm: rel_err <= 4 * eps * log2(n), on random
+// precision must sit at machine precision in norm: rel_err <= gate(eps, n) below, on random
 // normal input, three seeds per size, for r2c and inverse c2c in the numpy one-shot
 // configuration (effort::estimate, nthreads 0). The roots of unity fold at ct_dd (about
 // 2^-100, ct_math.hpp) because long double is double on MSVC and aarch64 macOS and 53 bits
@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdio>
 #include <limits>
 #include <random>
 #include <string>
@@ -49,6 +50,21 @@ std::vector<std::complex<double>> root_table(std::size_t n, bool conjugate) {
     return w;
 }
 
+// Gate on e = ||y^ - y||_2 / ||y||_2 of one n-point transform. The worst-case bound (Higham,
+// Accuracy and Stability of Numerical Algorithms, 2002, Thm 24.2) holds for radix 2 only:
+// e <= t eta / (1 - t eta), t = log2 n, eta = mu + gamma_4 (sqrt(2) + mu), with mu the twiddle
+// error. The twiddle bound mu = 8.28 eps of test_iterative.cpp gives about 11 eps log2 n. The
+// routes here are mixed radix, so Thm 24.2 does not cover them.
+// This gate is statistical. Take the rounding errors as independent and of mean zero. Then the
+// errors of the t stages add in quadrature, and the RMS of e over random input grows as
+// eps sqrt(log2 n) (Schatzman, SIAM J. Sci. Comput. 17 (1996) 1150). The constant 4 is the one
+// of test_ulp.cpp. Calibration (2026-12): c = e / (eps sqrt(log2 n)) is at most 0.7 in every
+// case here. This holds with gcc 14 and clang 19 at x86-64 SSE2, AVX2 and AVX-512. The gate is
+// 5 times above it.
+double gate(double eps, std::size_t n) {
+    return 4.0 * eps * std::sqrt(std::log2(static_cast<double>(n)));
+}
+
 double rel_err(const std::complex<double>* got, const std::vector<dd>& rre,
                const std::vector<dd>& rim) {
     dd num{0.0}, den{0.0};
@@ -73,6 +89,8 @@ void require_real_close(const T* out, const std::vector<dd>& rre, int shift, dou
     }
     REQUIRE(finite);
     const double e = rel_err(got.data(), rre, std::vector<dd>(n));
+    std::printf("norm gate real overflow n=%zu %s: e = %.3f gate\n", n,
+                sizeof(T) == 4 ? "float" : "double", e / tol);
     INFO("rel_err " << e);
     REQUIRE(e <= tol);
 }
@@ -91,20 +109,37 @@ TEST_CASE("one-shot plan transforms stay at machine precision in norm", "[norm_g
             std::vector<double> x(n);
             for (auto& v : x) v = nd(rng);
             const std::size_t m = n / 2 + 1;
+            // hit[k] is x_j at the j with j k = 1 (mod n), the one term of bin k that reads w^1.
             std::vector<dd> rre(m), rim(m);
+            std::vector<double> hit(m);
             for (std::size_t k = 0; k < m; ++k)
                 for (std::size_t j = 0; j < n; ++j) {
-                    const std::complex<double> wj = w[(j * k) % n];
+                    const std::size_t t = (j * k) % n;
+                    const std::complex<double> wj = w[t];
                     const dd xj{x[j]};
                     rre[k] += xj * dd{wj.real()};
                     rim[k] += xj * dd{wj.imag()};
+                    if (t == 1)
+                        hit[k] = x[j];
                 }
             std::vector<std::complex<double>> out(m);
             admiral::plan_r2c<double> p(n, opts);
             p.forward(x.data(), out.data());
-            const double e = rel_err(out.data(), rre, rim);
-            INFO("r2c n=" << n << " seed=" << seed << " rel_err " << e);
-            REQUIRE(e <= 4.0 * eps * std::log2(static_cast<double>(n)));
+            const double e = rel_err(out.data(), rre, rim), g = gate(eps, n);
+            // Control: a DFT with one wrong twiddle, w^2 in place of w^1, must fail the gate.
+            std::vector<dd> bre(rre), bim(rim);
+            for (std::size_t k = 0; k < m; ++k) {
+                bre[k] += dd{hit[k]} * dd{w[2].real() - w[1].real()};
+                bim[k] += dd{hit[k]} * dd{w[2].imag() - w[1].imag()};
+            }
+            const double e_bad = rel_err(out.data(), bre, bim);
+            std::printf("norm gate r2c n=%zu seed=%u: e = %.3f gate = %.2f eps sqrt(log2 n); one "
+                        "wrong twiddle: e = %.2e gate\n",
+                        n, seed, e / g, 4 * e / g, e_bad / g);
+            INFO("r2c n=" << n << " seed=" << seed << " rel_err " << e << ", wrong twiddle "
+                          << e_bad);
+            REQUIRE(e <= g);
+            REQUIRE(e_bad > g);
         }
     }
     for (const std::size_t n : {500u, 1000u}) {
@@ -131,9 +166,12 @@ TEST_CASE("one-shot plan transforms stay at machine precision in norm", "[norm_g
             std::vector<std::complex<double>> out(n);
             admiral::plan<double> p(n, opts);
             p.inverse(x.data(), out.data(), admiral::detail::inv_extent<double>(n));
-            const double e = rel_err(out.data(), rre, rim);
+            const double e = rel_err(out.data(), rre, rim), g = gate(eps, n);
+            std::printf("norm gate c2c inverse n=%zu seed=%u: e = %.3f gate = %.2f eps "
+                        "sqrt(log2 n)\n",
+                        n, seed, e / g, 4 * e / g);
             INFO("c2c inverse n=" << n << " seed=" << seed << " rel_err " << e);
-            REQUIRE(e <= 4.0 * eps * std::log2(static_cast<double>(n)));
+            REQUIRE(e <= g);
         }
     }
 }
@@ -167,7 +205,7 @@ TEMPLATE_TEST_CASE("real transforms stay finite and accurate with a bin near the
     for (const std::size_t n : {128u, 256u, 1024u, 11u, 15u, 17u, 45u}) {
         const std::size_t m = n / 2 + 1;
         const double dn = static_cast<double>(n);
-        const double tol = 4.0 * eps * std::log2(dn);
+        const double tol = gate(eps, n);
         std::mt19937 rng(4321u);
         std::normal_distribution<double> nd(0.0, 1.0);
         SECTION("r2c n=" + std::to_string(n)) {
@@ -197,6 +235,8 @@ TEMPLATE_TEST_CASE("real transforms stay finite and accurate with a bin near the
             }
             REQUIRE(finite);
             const double e = rel_err(got.data(), rre, rim);
+            std::printf("norm gate overflow n=%zu %s: e = %.3f gate\n", n,
+                        sizeof(T) == 4 ? "float" : "double", e / tol);
             INFO("rel_err " << e);
             REQUIRE(e <= tol);
         }
@@ -295,7 +335,7 @@ TEMPLATE_TEST_CASE("normalized inverse c2c stays finite and accurate with bins n
     for (const auto& [n, name, route] : cases)
         SECTION(std::string(name ? name : "plan") + " n=" + std::to_string(n)) {
         const double dn = static_cast<double>(n);
-        const double tol = 4.0 * eps * std::log2(dn);
+        const double tol = gate(eps, n);
         std::mt19937 rng(4321u);
         std::normal_distribution<double> nd(0.0, 1.0);
         // x_j = cpeak cis(-2 pi j / n), with noise 1e-3 of it. w[j] is cis(2 pi j / n).
@@ -341,6 +381,8 @@ TEMPLATE_TEST_CASE("normalized inverse c2c stays finite and accurate with bins n
             }
             REQUIRE(finite);
             const double e = rel_err(got.data(), rre, rim);
+            std::printf("norm gate overflow n=%zu %s: e = %.3f gate\n", n,
+                        sizeof(T) == 4 ? "float" : "double", e / tol);
             INFO("rel_err " << e);
             REQUIRE(e <= tol);
         }

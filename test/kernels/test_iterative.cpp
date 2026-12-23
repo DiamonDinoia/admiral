@@ -1,7 +1,8 @@
 
+#include "utils/reference.hpp"
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include "utils/reference.hpp"
 
 #include <admiral/detail/dif_col_driver.hpp>
 #include <admiral/detail/dif_driver.hpp>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdio>
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
@@ -156,6 +158,230 @@ TEST_CASE("the factored pass-0 row matches the flat one at every column",
     CHECK(first_pass_factored_dev<float, 16>(4096) < factored_tol<float>);
     CHECK(first_pass_factored_dev<float, 7>(7817) < factored_tol<float>);
     CHECK(first_pass_factored_dev<float, 5>(11017) < factored_tol<float>);
+}
+
+namespace {
+
+// exp(-2 pi i k / den) for k < den at double-double, from the ct_dd fold of ct_math.hpp. Against
+// binary128 sinq/cosq on 2.4e6 entries, the fold is within 2^-103.9 of the exact value, which is
+// 2.3e-16 eps(double). The tables come from other code: the turns_memo series and product, the
+// baked circle, or the fold of sincos_turns_eval. No long double here: the reference is the same
+// on every platform.
+struct exact_tw {
+    ct_dd re, im;
+};
+
+std::vector<exact_tw> exact_circle(std::size_t den) {
+    std::vector<exact_tw> w(den);
+    for (std::size_t k = 0; k < den; ++k) {
+        const auto r = sincos_turns_fold<ct_dd>(true, k, den);
+        w[k] = {r.c, r.s};
+    }
+    return w;
+}
+
+// |v - w| in eps(T). Each subtraction rounds at most once in double. So up to 10 eps(T), the
+// measured error is within 5e-15 eps(T) of the true error. This includes the reference error.
+template<typename T>
+double tw_dist(T vr, T vi, const exact_tw& w) {
+    const double dr = (static_cast<double>(vr) - w.re.hi) - w.re.lo;
+    const double di = (static_cast<double>(vi) - w.im.hi) - w.im.lo;
+    return std::hypot(dr, di) / static_cast<double>(std::numeric_limits<T>::epsilon());
+}
+
+// Bound on |w^ - w| of every table entry, in eps(T), with u = eps(T) / 2. seeded_row writes a
+// tail entry as one double value cast to T. It writes a block entry as one complex product in
+// T of two cast values, a seed and an anchor. No entry comes from another entry: depth 1.
+// - A double value: the turns_memo read is within 2 eps(double) of the fold in each part. The
+//   fold is within 2^-53 of the exact value in each part (both in test_ct_math.cpp). So the
+//   modulus error is at most F = sqrt(2) 2.5 eps(double).
+// - The cast rounds each part with relative error u, so it moves the value by at most u |z|.
+//   One operand has error e = F + u (1 + F), and e = F for T = double.
+// - Two operands give |a^ b^ - a b| <= 2 e + e^2. The product in T adds c u |a^| |b^|:
+//   c = sqrt(5) with no FMA (Brent, Percival, Zimmermann, Math. Comp. 76 (2007) 1469), c = 2
+//   with an FMA in each part (Jeannerod, Kornerup, Louvet, Muller, Math. Comp. 86 (2017) 881).
+//   The compiler can also fuse one part and not the other. Each part rounds once and each of
+//   its two products at most once, so c = 1 + sqrt(2) (1 + u) holds for every pattern.
+// mu = 2 e + e^2 + c u (1 + e)^2: double 8.28, float 2.21. A tail entry has error e < mu.
+template<typename T>
+constexpr double entry_bound() {
+    constexpr double sqrt2 = 1.4142135623730951;
+    constexpr double eps = static_cast<double>(std::numeric_limits<T>::epsilon()), u = eps / 2;
+    constexpr double F = sqrt2 * 2.5 * std::numeric_limits<double>::epsilon();
+    constexpr double e = std::is_same_v<T, double> ? F : F + u * (1 + F);
+    constexpr double c = 1 + sqrt2 * (1 + u);
+    return (2 * e + e * e + c * u * (1 + e) * (1 + e)) / eps;
+}
+
+// The errors of a set of rows, in eps(T). The quarters count only rows of 8 W entries or more.
+// Each quarter of such a row holds a full block of W seeds, so both quarters hold the same kinds
+// of entry.
+struct tw_err {
+    double worst = 0, first_quarter = 0, last_quarter = 0;
+    std::size_t rows = 0, long_rows = 0;
+};
+
+// The two clauses of the check. Bound: no entry is above mu. Flat: the last quarter of a row is
+// not worse than the first quarter by more than 1 eps. A recurrence grows along the row.
+bool within_bound(const tw_err& e, double mu) {
+    return e.worst <= mu;
+}
+bool flat(const tw_err& e) {
+    return e.last_quarter <= e.first_quarter + 1.0;
+}
+
+// Row w^(step (i0 + i)), i < n: re / im split, or packed pairs when im is null. w is the exact
+// circle of the row's den.
+template<typename T>
+void row_err(tw_err& e, const T* re, const T* im, const std::vector<exact_tw>& w, std::size_t step,
+             std::size_t n, std::size_t i0) {
+    const bool is_long = n >= 8 * xsimd::batch<T>::size;
+    for (std::size_t i = 0; i < n; ++i) {
+        const T vr = im ? re[i] : re[2 * i];
+        const T vi = im ? im[i] : re[2 * i + 1];
+        const double d = tw_dist(vr, vi, w[step * (i0 + i) % w.size()]);
+        e.worst = std::max(e.worst, d);
+        if (is_long && 4 * i < n)
+            e.first_quarter = std::max(e.first_quarter, d);
+        if (is_long && 4 * i >= 3 * n)
+            e.last_quarter = std::max(e.last_quarter, d);
+    }
+    e.rows++;
+    e.long_rows += is_long;
+}
+
+// Every table that geom_twiddle_row and geom_twiddle_row_packed fill, at the six call sites:
+// 1 the r2c recombine row (fill_recombine_tw calls geom_twiddle_row_packed<T, true>(1, N,
+// N / 4 + 1, out, &memo)), 2 and 3 the blocked first-pass head and tail rows, 4 the plain
+// pass rows, 5 and 6 the packed chunks of an f2head pair. The tables of 2 to 6 are decoded
+// from dif_twiddle_set the way build_dif_twiddle_set lays them out.
+template<typename T>
+void check_dif_tables(tw_err (&site)[7], std::size_t N) {
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    const auto d = build_dif_twiddle_set<T>(N, nullptr);
+    const auto w = exact_circle(N);
+    const std::size_t np = d.radices.size();
+    std::size_t l1 = 1;
+    for (std::size_t p = 0; p < np; ++p) {
+        const std::size_t ip = d.radices[p], ido = N / (l1 * ip);
+        const auto& tb = d.passes[p];
+        if (p == 0 && d.p0_block != 0) {
+            const std::size_t bw = d.p0_block, nb = (ido + bw - 1) / bw;
+            REQUIRE(tb.first.size() == (ip - 1) * (bw + nb));
+            for (std::size_t j = 1; j < ip; ++j) {
+                row_err(site[2], tb.first.data() + (j - 1) * bw, tb.second.data() + (j - 1) * bw, w,
+                        j, bw, 0);
+                row_err(site[3], tb.first.data() + (ip - 1) * bw + (j - 1) * nb,
+                        tb.second.data() + (ip - 1) * bw + (j - 1) * nb, w, j * bw, nb, 0);
+            }
+        } else if (!tb.first.empty()) {
+            REQUIRE(tb.first.size() == (ip - 1) * ido);
+            for (std::size_t j = 1; j < ip; ++j)
+                row_err(site[4], tb.first.data() + (j - 1) * ido, tb.second.data() + (j - 1) * ido,
+                        w, j * l1, ido, 0);
+        }
+        if (d.sched[p] == dif_fuse::f2head) {
+            const std::size_t ip2 = d.radices[p + 1], ido2 = ido / ip2;
+            const T* packed = d.packed_pair[p].data();
+            std::size_t off = 0;
+            for (std::size_t ac = 0; ac < ido / W; ++ac)
+                for (std::size_t k = 1; k < ip; ++k, off += 2 * W)
+                    row_err(site[5], packed + off, packed + off + W, w, k * l1, W, ac * W);
+            for (std::size_t ac = 0; ac < ido2 / W; ++ac)
+                for (std::size_t k = 1; k < ip2; ++k, off += 2 * W)
+                    row_err(site[6], packed + off, packed + off + W, w, k * l1 * ip, W, ac * W);
+        }
+        l1 *= ip;
+    }
+}
+
+// The recombine row of fill_recombine_tw and its error.
+template<typename T>
+std::vector<std::complex<T>> recombine_row(std::size_t N) {
+    portable_trig::turns_memo memo;
+    std::vector<std::complex<T>> out(N / 4 + 1);
+    geom_twiddle_row_packed<T, true>(1, N, N / 4 + 1, out.data(), &memo);
+    return out;
+}
+
+template<typename T>
+void recombine_err(tw_err& e, const std::vector<std::complex<T>>& row,
+                   const std::vector<exact_tw>& w) {
+    row_err(e, reinterpret_cast<const T*>(row.data()), static_cast<const T*>(nullptr), w, 1,
+            row.size(), 0);
+}
+
+} // namespace
+
+// The tables of the r2c recombine row and of the f2head packed chunks (twiddle_row.hpp) carry
+// no output of their own that a transform test sees closely: a defect of a few eps in one entry
+// moves the transform error by far less than its bound. This test compares every entry with
+// the exact twiddle in eps(T), against the bound entry_bound.
+TEMPLATE_TEST_CASE("every twiddle table fill stays within the seeded-row error bound",
+                   "[iterative_dif][twiddles][numerics]", float, double) {
+    using T = TestType;
+    tw_err site[7];
+    for (const std::size_t N : {std::size_t{16}, std::size_t{100}, std::size_t{1000},
+                                std::size_t{4096}, std::size_t{20000}, std::size_t{65536}})
+        recombine_err(site[1], recombine_row<T>(N), exact_circle(N));
+    // Sizes from 2100 to 65536 reach the blocked first pass, the plain passes and the f2head
+    // chunks at W = 4 and 8.
+    for (const std::size_t N : {std::size_t{2304}, std::size_t{4096}, std::size_t{5000},
+                                std::size_t{8192}, std::size_t{20000}, std::size_t{65536}})
+        check_dif_tables<T>(site, N);
+    const double mu = entry_bound<T>();
+    for (int s = 1; s <= 6; ++s) {
+        const tw_err& e = site[s];
+        std::printf("twiddle %s site %d: %zu rows, worst %.3f <= bound %.3f eps; %zu rows of 8 W "
+                    "or more, quarters %.3f -> %.3f eps\n",
+                    sizeof(T) == 4 ? "float" : "double", s, e.rows, e.worst, mu, e.long_rows,
+                    e.first_quarter, e.last_quarter);
+        INFO("site " << s << " worst " << e.worst << " eps, bound " << mu << ", quarters "
+                     << e.first_quarter << " -> " << e.last_quarter);
+        // An empty site is a defect of the sizes above, not a pass.
+        REQUIRE(e.rows != 0);
+        CHECK(within_bound(e, mu));
+        CHECK(flat(e));
+    }
+}
+
+// One planted defect per clause, each just past its edge. The recombine row of N = 4096 holds
+// w^0 = 1 at entry 0 and w^1024 = -i at its last entry. Both are exact in T. So the error of a
+// planted entry is the planted value.
+TEMPLATE_TEST_CASE("the twiddle bound check fails on a defect just past each clause",
+                   "[iterative_dif][twiddles][numerics]", float, double) {
+    using T = TestType;
+    constexpr std::size_t N = 4096, last = N / 4;
+    const auto w = exact_circle(N);
+    const auto row = recombine_row<T>(N);
+    const double mu = entry_bound<T>(),
+                 eps = static_cast<double>(std::numeric_limits<T>::epsilon());
+    tw_err clean;
+    recombine_err(clean, row, w);
+    REQUIRE(clean.long_rows == 1);
+    REQUIRE(within_bound(clean, mu));
+    REQUIRE(flat(clean));
+
+    // Bound clause: entry 0 at 1.1 mu.
+    auto bad = row;
+    bad[0] = {T(1), static_cast<T>(1.1 * mu * eps)};
+    tw_err b;
+    recombine_err(b, bad, w);
+    CHECK_FALSE(within_bound(b, mu));
+
+    // Flatness clause: the last entry at the worst of the first quarter plus 1.1 eps.
+    bad = row;
+    bad[last] = {static_cast<T>((clean.first_quarter + 1.1) * eps), T(-1)};
+    tw_err f;
+    recombine_err(f, bad, w);
+    CHECK_FALSE(flat(f));
+
+    std::printf("twiddle %s control: one entry at %.3f eps fails the bound %.3f eps (%s); the "
+                "last entry at %.3f eps fails flatness over the first quarter %.3f eps (%s), "
+                "bound clause %s\n",
+                sizeof(T) == 4 ? "float" : "double", b.worst, mu,
+                within_bound(b, mu) ? "NOT FIRED" : "fired", f.last_quarter, clean.first_quarter,
+                flat(f) ? "NOT FIRED" : "fired", within_bound(f, mu) ? "passes" : "fails too");
 }
 
 TEST_CASE("iterative DIF matches the reference DFT: forced staged/first/last radix-32 chains",

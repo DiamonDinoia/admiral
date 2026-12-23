@@ -84,16 +84,16 @@ struct nd_axis_state {
     return p;
 }
 
+// Bytes. measured: three SMT-off hosts, 2026-09-13.
 inline constexpr std::size_t kE2Len64MinL3PerCoreBytes = std::size_t{2} << 20;
 
 [[nodiscard]] constexpr std::size_t e2_len_cap_by_l3(std::size_t l3_per_core_bytes) {
     return l3_per_core_bytes >= kE2Len64MinL3PerCoreBytes ? std::size_t{64} : std::size_t{32};
 }
 
-// Per PHYSICAL core, not per logical cpu. The threshold above was read off a knob A/B on three
-// SMT-off hosts (ice 48 MiB/32c, rome 16 MiB/4c, genoa 32 MiB/6c), where the two counts
-// coincide, so it has always been a per-physical-core quantity. Dividing by SMT siblings halves the
-// slice and caps an SMT host at 32 against its own measurement.
+// Per PHYSICAL core, not per logical cpu. The threshold above was measured on SMT-off hosts,
+// where the two counts coincide. Dividing by SMT siblings halves the slice and caps an SMT
+// host at 32 against its own measurement.
 // Takes the whole probed view rather than a bytes-per-core number the caller already divided:
 // WHICH count is the divisor is the decision under test, and no test can pin that on a machine
 // whose own two counts are equal unless it can hand this function a synthetic SMT topology.
@@ -137,12 +137,12 @@ template<typename T>
     if (axis_dif_wanted(length, innermost, col_ok)) {
         st.dif = true;
         const std::size_t e2_cap = std::min(e2_len_cap(), kFourStepLeafMax);
-        // A col length below 8 pays only when the col body can vectorise the block: with the narrow
-        // arm that needs a sized batch dividing it, the narrowest being min_sized_tail_width<T>().
-        // Below 8 the lengths that pay are 2, 3 and 4. Lengths 5, 6 and 7 were measured on retired
-        // instructions at three vector widths and none of them pays: 6 wins at AVX-512 and loses at
-        // every narrower width, so its sign is set by W and no fixed predicate can admit it.
-        const bool len_ok = length >= 8 || (inner % min_sized_tail_width<T>() == 0 && length <= 4);
+        // A col length below kColCodeletAlways pays only when the col body can vectorise the block:
+        // with the narrow arm that needs a sized batch dividing it, the narrowest being
+        // min_sized_tail_width<T>(). The lengths 5, 6 and 7 never pay, see route_data.hpp.
+        const bool len_ok =
+            length >= kColCodeletAlways ||
+            (inner % min_sized_tail_width<T>() == 0 && length <= kColCodeletBlockMax);
         st.col_codelet = len_ok && length <= e2_cap &&
                          is_codelet_catalog(length) && inner <= 64;
         dif_factor_plan r4;
@@ -176,20 +176,24 @@ ADM_ALWAYS_INLINE void apply_lines_contiguous(std::complex<T>* data, std::size_t
     });
 }
 
+// Bytes. derived: the L2 streamer stops at a page boundary.
+inline constexpr std::size_t kPageBytes = 4096;
+
 template<typename T>
 [[nodiscard]] inline std::size_t transpose_group(std::size_t len, std::size_t run_len,
                                                  std::size_t inner) {
+    // Elements. derived: two cache lines of complex values.
     constexpr std::size_t kTwoLines = 2 * kCacheLine / sizeof(std::complex<T>);
     // The L2 streamer stops at a page boundary, so a strip row longer than one page buys no
     // further run-ahead; the LLC the core owns is what caps it when len makes a page too wide.
-    if (len != 0 && inner * sizeof(std::complex<T>) >= 4096) {
+    if (len != 0 && inner * sizeof(std::complex<T>) >= kPageBytes) {
         constexpr std::size_t W = xsimd::batch<T>::size;
-        constexpr std::size_t kPageCols = 4096 / sizeof(std::complex<T>);
+        // Columns. derived: one page of complex values.
+        constexpr std::size_t kPageCols = kPageBytes / sizeof(std::complex<T>);
         const std::size_t cap =
             (cpu_cache().l3 * 3 / 4 / (len * sizeof(std::complex<T>))) & ~(W - 1);
-        // The strip buffer is 2 * pitch * group complex. Sizing only against L3 let it reach
-        // 2.1 MB at len=256 f64, past this host's 2 MB L2, where every execute_many pass
-        // re-streamed it through L2 (measured: 1.25x of the L2-fitted group at 2d_256 fft).
+        // The strip buffer is 2 * pitch * group complex. Sizing only against L3 let it outgrow
+        // the L2, so every execute_many pass re-streamed it through L2.
         const std::size_t l2cap =
             (cpu_cache().l2 / 2 / (2 * (len + W) * sizeof(std::complex<T>))) & ~(W - 1);
         return std::min(run_len, std::max(kTwoLines, std::min({kPageCols, cap, l2cap})));
@@ -202,12 +206,9 @@ template<typename T>
                                                   std::size_t inner, std::size_t run_len,
                                                   std::size_t nthreads) {
     if (!st.dif) return line_route::transposed;
-    // Col/transposed flip at a 2*W budget block. The earlier max(16, 2*W) widening of
-    // the page branch was fitted before the 2048 B col floor re-priced col_dif; with the floor,
-    // both measured W=4 flips favor col_dif (rome 2d_1024 0.86, SPR-v3 2d_4096 0.92). The
-    // forms coincide wherever a precision's W >= 8; below that (f64 W=2, f32 W=4:
-    // v2/NEON-class targets) this restores the gate before that widening,
-    // unmeasured here.
+    // Col/transposed flip at a 2*W budget block. The forms coincide wherever a precision's
+    // W >= 8. Below that (f64 W=2, f32 W=4: v2/NEON-class targets) the 2*W block is
+    // unmeasured.
     if (nthreads <= 1 && col_budget_block<T>(len, 1) < 2 * xsimd::batch<T>::size)
         return line_route::transposed;
     if (2 * run_len <= xsimd::batch<T>::size
@@ -289,6 +290,7 @@ template<typename T>
     }
     std::size_t group = transpose_group<T>(len, run_len, inner);
     if (has_pool && nruns * ((run_len + group - 1) / group) < 2 * nthreads) {
+        // Elements. derived: one cache line of complex values.
         constexpr std::size_t kLine = kCacheLine / sizeof(std::complex<T>);
         const std::size_t target =
             ((run_len + 2 * nthreads - 1) / (2 * nthreads) + kLine - 1) / kLine * kLine;
@@ -300,10 +302,10 @@ template<typename T>
 // Resolves the route/tile/unit-count for one dispatch of a non-innermost axis. Reads the
 // nd_runtime_plan-populated cache when present (st.route_cached); the axis state's execute()
 // varies run_len/nruns per call on the same nd_axis_state, so it never sets route_cached and
-// always falls through to the live computation below, unchanged from before this was factored
-// out. `allow_col_dif` is apply_lines_strided_oop's pre-existing src_batch/dst_batch == 1 gate,
-// threaded through so a batch mismatch still forces the transposed group computation (with its
-// pool adjustment) instead of ever considering col_dif.
+// always falls through to the live computation below. `allow_col_dif` is the
+// src_batch/dst_batch == 1 gate of apply_lines_strided_oop, threaded through so a batch
+// mismatch still forces the transposed group computation (with its pool adjustment) instead
+// of ever considering col_dif.
 template<typename T>
 [[nodiscard]] inline line_plan resolve_line_plan(const nd_axis_state<T>& st, std::size_t len,
                                                  std::size_t inner, std::size_t run_len,
@@ -322,11 +324,9 @@ template<typename T>
                              allow_col_dif);
 }
 
-// Tile the strip gather/scatter with the tree's own
-// W x W complex blocks (aos_deinterleave + xsimd::transpose + aos_interleave), replacing
-// the 8-insn-per-complex scalar loops. Pure data movement: bits cannot change. The p tail
-// and any gw % W != 0 group keep the scalar loops. Measured at the 2d_8192 geometry
-// (SPR, gcc 14.2): tile arm 0.467x of the scalar mover's cycles.
+// Tile the strip gather/scatter with the tree's own W x W complex blocks
+// (four_step_tile_transpose). Pure data movement: bits cannot change. The p tail and
+// any gw % W != 0 group keep the scalar loops.
 template<bool Gather, typename T>
 void move_run_scalar(std::complex<T>* line, std::size_t inner, std::size_t p_lo, std::size_t len,
                      std::size_t gw, std::complex<T>* buf, std::size_t pitch) {
@@ -345,27 +345,12 @@ void move_run_tiled(std::complex<T>* line, std::size_t inner, std::size_t len, s
     const std::size_t pfull = len - len % W;
     for (std::size_t p0 = 0; p0 < pfull; p0 += W) {
         for (std::size_t g0 = 0; g0 < gw; g0 += W) {
-            V rr[W], ii[W];
-            if constexpr (Gather) {
-                const T* ib = reinterpret_cast<const T*>(line + p0 * inner) + 2 * g0;
-                for (std::size_t l = 0; l < W; ++l)
-                    aos_deinterleave(ib + l * 2 * inner, rr[l], ii[l]);
-                xsimd::transpose(rr, rr + W);
-                xsimd::transpose(ii, ii + W);
-                for (std::size_t k = 0; k < W; ++k)
-                    aos_interleave(reinterpret_cast<T*>(buf + (g0 + k) * pitch + p0),
-                                   rr[k], ii[k]);
-            } else {
-                for (std::size_t k = 0; k < W; ++k)
-                    aos_deinterleave(
-                        reinterpret_cast<const T*>(buf + (g0 + k) * pitch + p0),
-                        rr[k], ii[k]);
-                xsimd::transpose(rr, rr + W);
-                xsimd::transpose(ii, ii + W);
-                T* ob = reinterpret_cast<T*>(line + p0 * inner) + 2 * g0;
-                for (std::size_t l = 0; l < W; ++l) aos_interleave(ob + l * 2 * inner,
-                                                                   rr[l], ii[l]);
-            }
+            auto* const tile = line + p0 * inner + g0;
+            auto* const strip = buf + g0 * pitch + p0;
+            if constexpr (Gather)
+                four_step_tile_transpose<T>(tile, inner, strip, pitch);
+            else
+                four_step_tile_transpose<T>(strip, pitch, tile, inner);
         }
     }
     move_run_scalar<Gather>(line, inner, pfull, len, gw, buf, pitch);
@@ -384,7 +369,7 @@ void move_run(std::complex<T>* line, std::size_t inner, std::size_t len, std::si
 }
 
 // Lines per lane-route slab: a slab row is 4 cache lines of output, so the row copy writes
-// whole lines at any out stride.
+// whole lines at any out stride. Lines. guess: no receipt.
 template<typename T>
 [[nodiscard]] constexpr std::size_t lane_slab_lines() {
     return std::max(xsimd::batch<T>::size, 4 * kCacheLine / sizeof(std::complex<T>));
@@ -402,7 +387,7 @@ template<typename T>
     constexpr std::size_t W = xsimd::batch<T>::size;
     return poet::vector_register_count() < 32 && detail::has_single_bit(len) && len >= 4 * W &&
            len < kColdifDietMinLen && nbatch >= lane_slab_lines<T>() &&
-           4 * sizeof(T) * len * W <= cpu_cache().l1d;
+           fits_l1(4 * sizeof(T) * len * W);
 }
 
 // Runs the first nbatch - nbatch % W lines through the lane route (out_dist 1) and returns that
@@ -444,7 +429,7 @@ std::size_t apply_lines_lanes(const std::complex<T>* src, std::size_t in_dist,
 // dispatch on the tile run [c0, c0 + bc) and rebase the line pointer(s) when the tile
 // wraps. The NTTP Arm selects the arm: 0 ip codelet, 1 ip col_dif, 2 oop codelet,
 // 3 oop col_dif; unused per-arm parameters are inert. The one_tile fast arm stays outside:
-// it is a different loop shape with no tile bookkeeping. Per-arm write order is unchanged.
+// it is a different loop shape with no tile bookkeeping.
 template<int Arm, typename T, typename LineBase, typename SrcBase, typename DstBase>
 ADM_ALWAYS_INLINE void col_tile_loop4(
     std::size_t b, std::size_t e, std::size_t Bt, std::size_t run_len, std::size_t ntiles,
@@ -631,6 +616,7 @@ void nd_apply_axis(std::complex<T>* data, std::size_t total, std::size_t len, st
 
 template<typename T>
 class nd_runtime_plan {
+    friend struct route_census_access; // test/transforms/test_route_census.cpp reads the pool
     struct scale_plan {
         bool custom;
         T fct;
@@ -711,8 +697,8 @@ private:
     // Rank-3 cube fast path: the admission gate runs once in the constructor and
     // execute() only tests the flag. One driver call covers all three axes
     // (src/granule_cube.hpp), with the whole factor folded into the driver's innermost
-    // pass. Below the granule dialect's ISA the admit predicate is compile-time false,
-    // the cube templates never instantiate here, and this TU's text is master's.
+    // pass. Below the granule dialect's ISA the admit predicate is compile-time false and the
+    // cube templates never instantiate.
     template<unsigned N>
     ADM_ALWAYS_INLINE void fast3d_n(const std::complex<T>* src, std::complex<T>* dst,
                                     T f) const {
@@ -780,22 +766,19 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
         batch_threadable |= units >= 2 && m.total >= kThreadMinElems && d > 1;
     }
     if (nthreads == 0 && batch_threadable) {
-        std::size_t dispatches = 0;
-        double work_cyc = 0.0;
-        for (const std::size_t d : m.shape) {
-            if (d <= 1) continue;
-            ++dispatches;
-            work_cyc += double(m.total / d) * line_work_cyc<T>(d);
-        }
-        const unsigned cls = m.shape.size() >= 3 ? 2 : 1;
-        nthreads = resolve_nthreads(
-            0, m.total, dispatches, work_cyc, cls,
+        batch_work<T> w;
+        for (const std::size_t d : m.shape)
+            if (d > 1)
+                w.add(double(m.total / d), d);
+        nthreads = batch_thread_width(
+            m.total, w, m.shape.size(),
             eff == admiral::effort::fast ? sat_elems(m.total, sizeof(std::complex<T>)) : 0);
     }
     if (nthreads > 1 && batch_threadable)
         m.pool = std::make_unique<thread_pool>(nthreads, pin);
     // Run the last two axes plane by plane when the plane fits L2 and the array does not: below
     // that the unfused chain is cache-resident end to end, above it the plane itself spills L2.
+    // Bytes. derived: the plane fits the L2 and the array does not.
     if (m.shape.size() >= 3 && m.pool == nullptr) {
         const std::size_t ndim = m.shape.size();
         const std::size_t plane = m.shape[ndim - 1] * m.shape[ndim - 2];
@@ -997,12 +980,10 @@ void nd_runtime_plan<T>::execute_nd(const std::complex<T>* src, std::complex<T>*
             // The in-place row pass reaches codelet_dispatch_many at every catalog length
             // (plan_impl::execute_many), so this twin must too: same bits in both modes.
             if (batch_takes_codelet(len)) {
-                if (m.is_forward)
-                    codelet_dispatch_many_oop<T, true>(ps + b * len, pd + b * len, e - b, len, len,
-                                                       len, row_fct);
-                else
-                    codelet_dispatch_many_oop<T, false>(ps + b * len, pd + b * len, e - b, len, len,
-                                                        len, row_fct);
+                with_direction(m.is_forward, [&](auto fwd) {
+                    codelet_dispatch_many_oop<T, fwd>(ps + b * len, pd + b * len, e - b, len, len,
+                                                      len, row_fct);
+                });
                 return;
             }
             for (std::size_t r = b; r < e; ++r)

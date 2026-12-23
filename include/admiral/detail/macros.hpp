@@ -41,7 +41,7 @@
 #endif
 
 // ADM_COLD/ADM_NOINLINE mark error arms and once-per-process probes only; a mark re-partitions
-// every clone in its TU, so a hot sibling rules the site out (r6: thread_pool lifecycle marks).
+// every clone in its TU, so a hot sibling rules the site out.
 
 // ADM_HOT marks per-call dispatch hubs; add a site only with a counter A/B at parity or better.
 #if defined(__GNUC__) || defined(__clang__)

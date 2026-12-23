@@ -76,25 +76,24 @@ ADM_ALWAYS_INLINE void bfly_chunk(const T* ADM_RESTRICT twre,
         [&](auto L, V outr, V outi) { sink(L * M + j, outr, outi); });
 }
 
-template<unsigned R, unsigned N, std::size_t J, typename T, typename Sink>
-ADM_ALWAYS_INLINE void bfly_chunk_scalar_ct(const T* yre, const T* yim,
-                                            Sink&& sink) {
+// Butterfly J of the twiddle-first radix-R stage of length N, on V = T or on a batch of T.
+template<unsigned R, unsigned N, std::size_t J, typename T, typename V, typename Sink>
+ADM_ALWAYS_INLINE void bfly_chunk_ct(const V* yre, const V* yim, Sink&& sink) {
     constexpr std::size_t M = N / R;
-    T tr[R], ti[R];
+    V tr[R], ti[R];
     poet::static_for<0, R>([&](const auto q) {
-        const T ar = yre[q * M + J];
-        const T ai = yim[q * M + J];
+        const V ar = yre[q * M + J];
+        const V ai = yim[q * M + J];
         if constexpr (q == 0) {
             tr[0] = ar;
             ti[0] = ai;
         } else {
-            const auto [wr, wi] = apply_stage_twiddle<T, N, q * J, T>(ar, ai);
+            const auto [wr, wi] = apply_stage_twiddle<T, N, q * J, V>(ar, ai);
             tr[q] = wr;
             ti[q] = wi;
         }
     });
-    dif_butterfly<T, R, T>(tr, ti,
-        [&](auto L, T outr, T outi) { sink(L * M + J, outr, outi); });
+    dif_butterfly<T, R, V>(tr, ti, [&](auto L, V outr, V outi) { sink(L * M + J, outr, outi); });
 }
 
 template<typename T, std::size_t Wt = 2>
@@ -165,11 +164,12 @@ template<typename T>
 
 // Block count from which the batched codelet leaves roll their block loop instead of emitting one
 // copy per block (src/codelet_apply.hpp). Measured on retired instructions per call, gcc 14.2
-// x86-64-v3, against a byte-identical control arm reading 1.002: N/W of 7, 8, 15 and 16 cost
-// 0.998-1.037, N/W of 1, 2 and 3 cost 1.06-1.20. Four is the last count that does not clear it.
+// x86-64-v3, against a byte-identical control arm. Four is the last count that does not
+// clear it.
 // The constant and the sweep it was read off are one artifact; re-derive both together.
 // It lives here, not beside the body it gates, so the test that checks both arms names the same
 // value the body does instead of copying it.
+// Blocks. measured: SPR, 2026-09-02.
 inline constexpr std::size_t kManyRollMinBlocks = 5;
 
 template<unsigned R, unsigned N, typename T, typename Sink>
@@ -209,9 +209,8 @@ ADM_ALWAYS_INLINE void radix_butterfly_ct(T* ADM_RESTRICT yre, T* ADM_RESTRICT y
         constexpr std::size_t smask = min_sized_tail_width<T>() - 1;
         constexpr std::size_t nscal = rem & smask;
         constexpr std::size_t jscal = nfull * W + (rem & ~smask);
-        poet::static_for<0, nscal>([&](auto I) {
-            bfly_chunk_scalar_ct<R, N, jscal + I, T>(yre, yim, sink);
-        });
+        poet::static_for<0, nscal>(
+            [&](auto I) { bfly_chunk_ct<R, N, jscal + I, T, T>(yre, yim, sink); });
     } else {
         // The scalar tail's count is rem minus the walk's cover, so walk plus scalars cover
         // every lane of [0, rem) exactly once. The static_assert pins the walk side of the
@@ -233,9 +232,8 @@ ADM_ALWAYS_INLINE void radix_butterfly_ct(T* ADM_RESTRICT yre, T* ADM_RESTRICT y
             }
         });
         if constexpr (cover < rem) {
-            poet::static_for<0, rem - cover>([&](auto I) {
-                bfly_chunk_scalar_ct<R, N, nfull * W + cover + I, T>(yre, yim, sink);
-            });
+            poet::static_for<0, rem - cover>(
+                [&](auto I) { bfly_chunk_ct<R, N, nfull * W + cover + I, T, T>(yre, yim, sink); });
         }
     }
 }
@@ -301,35 +299,12 @@ template<typename T, std::size_t R, std::size_t W = 1>
         return cofactor_batch_width<T, R, W * 2>();
 }
 
-template<unsigned R, unsigned N, std::size_t J, typename T, typename V, typename Sink>
-ADM_ALWAYS_INLINE void bfly_chunk_batched_ct(const V* yre, const V* yim,
-                                             Sink&& sink) {
-    constexpr std::size_t M = N / R;
-    V tr[R], ti[R];
-    poet::static_for<0, R>([&](const auto q) {
-        const V ar = yre[q * M + J];
-        const V ai = yim[q * M + J];
-        if constexpr (q == 0) {
-            tr[0] = ar;
-            ti[0] = ai;
-        } else {
-            const auto [wr, wi] = apply_stage_twiddle<T, N, q * J, V>(ar, ai);
-            tr[q] = wr;
-            ti[q] = wi;
-        }
-    });
-    dif_butterfly<T, R, V>(tr, ti,
-        [&](auto L, V outr, V outi) { sink(L * M + J, outr, outi); });
-}
-
 template<unsigned R, unsigned N, typename T, typename V, typename Sink>
 ADM_ALWAYS_INLINE void radix_butterfly_batched_ct(const V* ADM_RESTRICT yre,
                                                   const V* ADM_RESTRICT yim,
                                                   Sink&& sink) {
     constexpr std::size_t M = N / R;
-    poet::static_for<0, M>([&](auto J) {
-        bfly_chunk_batched_ct<R, N, J, T, V>(yre, yim, sink);
-    });
+    poet::static_for<0, M>([&](auto J) { bfly_chunk_ct<R, N, J, T, V>(yre, yim, sink); });
 }
 
 template<typename V>
@@ -466,6 +441,7 @@ struct kernel_batched<N, T, false, V> {
     }
 };
 
+// Elements. guess: empirical, no sweep.
 inline constexpr unsigned kNoinlineMinSize = 16;
 
 static_assert(kNoinlineMinSize >= xsimd::batch<float>::size && kNoinlineMinSize <= CODELET_CATALOG_MAX,
@@ -480,6 +456,7 @@ static_assert(kNoinlineMinSize >= xsimd::batch<float>::size && kNoinlineMinSize 
     return M >= kNoinlineMinSize && radix_spills(codelet_radix(M));
 }
 
+// Complex ops. guess: no sweep.
 inline constexpr std::size_t kMaskedLoad256MinWork = 27;
 
 template<typename T, unsigned R>
@@ -504,7 +481,8 @@ template<typename T, unsigned R>
 template<typename T>
 [[nodiscard]] ADM_CONSTEVAL std::size_t kernel_peel_radix(std::size_t N) {
     constexpr std::size_t W = xsimd::batch<T>::size;
-    if (N == 64 && 8 <= W && cofactor_simd_profitable<T, 8u>(8)) return 8;
+    if (N == kPeel8Length && 8 <= W && cofactor_simd_profitable<T, 8u>(8))
+        return 8;
     if (N % 8 == 0 && (N / 8) % 2 == 1 && 8 <= W && cofactor_simd_profitable<T, 8u>(N / 8))
         return 8;
     if (N % 4 == 0 && (N / 4) % 2 == 1 && 4 <= W && cofactor_simd_profitable<T, 4u>(N / 4))
@@ -654,7 +632,7 @@ struct kernel {
                     constexpr std::size_t nscal = C & smask;
                     poet::static_for<0, nscal>([&](auto I) {
                         constexpr std::size_t J = nft * Wc + (C & ~smask) + I;
-                        bfly_chunk_scalar_ct<r, N, J, T>(yre, yim, sink);
+                        bfly_chunk_ct<r, N, J, T, T>(yre, yim, sink);
                     });
                 } else {
                     constexpr std::size_t cover = sized_walk_cover<sized_rungs<T>, Wc / 2>(C);
@@ -678,7 +656,7 @@ struct kernel {
                     if constexpr (cover < C) {
                         poet::static_for<0, C - cover>([&](auto I) {
                             constexpr std::size_t J = nft * Wc + cover + I;
-                            bfly_chunk_scalar_ct<r, N, J, T>(yre, yim, sink);
+                            bfly_chunk_ct<r, N, J, T, T>(yre, yim, sink);
                         });
                     }
                 }
@@ -743,27 +721,16 @@ ADM_NOINLINE void kernel_apply_boundary(const T* xre, const T* xim, std::size_t 
     kernel<N, T, true>::apply(xre, xim, xstride, yre, yim);
 }
 
-template<unsigned P, unsigned L = P - 1>
-ADM_CONSTEVAL std::array<std::size_t, L> rader_gpow_table() {
+// g^q mod P for q < P - 1, g the primitive root of P, or its inverse when Inv.
+template<unsigned P, bool Inv, unsigned L = P - 1>
+ADM_CONSTEVAL std::array<std::size_t, L> rader_pow_table() {
     constexpr std::size_t g = ct_primitive_root(P);
+    const std::size_t base = Inv ? ct_powmod(g, P - 2, P) : g;
     std::array<std::size_t, L> t{};
     std::size_t e = 1;
     for (unsigned q = 0; q < L; ++q) {
         t[q] = e;
-        e = e * g % P;
-    }
-    return t;
-}
-
-template<unsigned P, unsigned L = P - 1>
-ADM_CONSTEVAL std::array<std::size_t, L> rader_ginvpow_table() {
-    constexpr std::size_t g = ct_primitive_root(P);
-    const std::size_t gi = ct_powmod(g, P - 2, P);
-    std::array<std::size_t, L> t{};
-    std::size_t e = 1;
-    for (unsigned m = 0; m < L; ++m) {
-        t[m] = e;
-        e = e * gi % P;
+        e = e * base % P;
     }
     return t;
 }
@@ -777,8 +744,8 @@ ADM_NOINLINE void rader_apply(const V* xre, const V* xim, std::size_t xstride,
                               V* yre, V* yim) {
     constexpr unsigned L = P - 1;
 
-    static constexpr std::array<std::size_t, L> gpow = rader_gpow_table<P>();
-    static constexpr std::array<std::size_t, L> ginvpow = rader_ginvpow_table<P>();
+    static constexpr std::array<std::size_t, L> gpow = rader_pow_table<P, false>();
+    static constexpr std::array<std::size_t, L> ginvpow = rader_pow_table<P, true>();
     static constexpr std::array<T, L> Bre = make_rader_bhat<P, T, false>();
     static constexpr std::array<T, L> Bim = make_rader_bhat<P, T, true>();
 

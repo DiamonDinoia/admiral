@@ -224,7 +224,7 @@ template<>
 // w^e = w^(B (e / B)) w^(e % B). Each table fills by one complex multiply per entry from a
 // single sincos anchor (w^B for coarse, w^1 for fine), so the build runs one dd sincos fold
 // and its powering instead of 2 sqrt(n). The arithmetic is ct_dd_plain: the fills run inside
-// one plan build and the pinned ct_dd costs about 14 store round trips per add. A fill is a
+// one plan build, where the volatile pins of ct_dd do not pay. A fill is a
 // unit-circle rotation, so a table drifts about length * 2^-104 in magnitude and phase; at
 // length <= sqrt(n) that stays far inside the long double class (measured max error in
 // tools/ check). ponytail: re-anchor each table per block if a plan ever exceeds n ~ 2^28,
@@ -420,6 +420,7 @@ inline dd_const dd_const_cmul(const dd_const& a, const dd_const& b) {
 
 // The reseed stride of the power fills: the recurrence restarts from the root table every
 // kDdReSeed entries, so a fill chains at most kDdReSeed multiplies onto exact table values.
+// Entries. guess: no receipt.
 inline constexpr std::size_t kDdReSeed = 16;
 
 // Writes put(l, j, w^(base(l) + j * stride(l))) for l < lanes and j < m: one complex
@@ -658,16 +659,6 @@ ADM_ALWAYS_INLINE void dd_store_ld(const double* src, const dd_grid& g,
                 slow(src[i * kDdW + l], src[(i + 1) * kDdW + l])};
 }
 
-// v > 0 has no prime factor above 7. The route model runs this test on every pad candidate.
-// The divisors are constants, so each test compiles to a multiply, not a division.
-[[nodiscard]] inline bool dd_seven_smooth(std::size_t v) {
-    v >>= countr_zero(v);
-    while (v % 3 == 0) v /= 3;
-    while (v % 5 == 0) v /= 5;
-    while (v % 7 == 0) v /= 7;
-    return v == 1;
-}
-
 // Plan build work in route model units. The route model adds it under effort::fast. One unit
 // is one floating-point operation: a radix-2 element of dd_lines::cost is 16 units and runs 16
 // vector operations (per pair, 24 in the dd_cmul twiddle and 2 in each of four gdd sums). The
@@ -676,11 +667,13 @@ ADM_ALWAYS_INLINE void dd_store_ld(const double* src, const dd_grid& g,
 // ct_dd_plain: two_sum 6; product 9 (two_prod 2, cross terms 3, sum 1, fast_two_sum 3); sum
 // 20 (two two_sums, two sums, two fast_two_sums). A dd_roots read is one complex product of
 // ct_dd_plain: four products and two sums.
+// Ops. derived: the scalar operations of each ct_dd_plain formula, counted above.
 inline constexpr std::size_t kDdTwoSumOps = 6;
 inline constexpr std::size_t kDdPlainMulOps = 9;
 inline constexpr std::size_t kDdRootReadOps = 4 * kDdPlainMulOps + 2 * 20;
 // Root: one output of dd_fill_powers, one dd_const_cmul (40), and one dd_roots read for each
 // kDdReSeed outputs.
+// Model units. derived: one dd_const_cmul (40) and one root read for each kDdReSeed outputs.
 inline constexpr std::size_t kDdRootUnits = 40 + kDdRootReadOps / kDdReSeed;
 
 // The Bluestein tables of length m on pad P. Each chirp element: one dd_roots read and four
@@ -704,7 +697,7 @@ public:
         static_assert(kDdStrictFp<T>, "the dd engine needs -fno-fast-math");
         std::size_t m = n_;
         while (m > 1) {
-            const std::size_t p = factor(m);
+            const std::size_t p = pick_radix(m);
             if (p == 0) break;
             level_state ls{p, m, std::vector<dd_const>(m)};
             dd_fill_powers(m, 0, (n_ / m) * step, w,
@@ -757,9 +750,10 @@ public:
     [[nodiscard]] static std::size_t cost(std::size_t n) {
         std::size_t c = 0;
         std::size_t m = n;
-        for (std::size_t p; m > 1 && (p = factor(m)) != 0; m /= p) c += n * radix_log2_w(p);
+        for (std::size_t p; m > 1 && (p = pick_radix(m)) != 0; m /= p)
+            c += n * radix_log2_w(p);
         if (m > kDirectMax) {
-            const std::size_t pad = blue_pad(m);
+            const std::size_t pad = bluestein_pad_7smooth(m);
             c += (n / m) * (2 * pad * log2_w(pad) + 96 * pad);
         } else if (m > 1) {
             c += n * m * 8;
@@ -772,9 +766,10 @@ public:
     [[nodiscard]] static std::size_t build_cost(std::size_t n) {
         std::size_t c = 0;
         std::size_t m = n;
-        for (std::size_t p; m > 1 && (p = factor(m)) != 0; m /= p) c += kDdRootUnits * m;
+        for (std::size_t p; m > 1 && (p = pick_radix(m)) != 0; m /= p)
+            c += kDdRootUnits * m;
         if (m > kDirectMax) {
-            const std::size_t pad = blue_pad(m);
+            const std::size_t pad = bluestein_pad_7smooth(m);
             return c + build_cost(pad) + dd_blue_table_units(m, pad) + cost(pad);
         }
         return m > 1 ? c + kDdRootUnits * m : c;
@@ -786,18 +781,6 @@ public:
     }
 
 private:
-    static std::size_t factor(std::size_t m) {
-        for (const std::size_t p : {8u, 3u, 5u, 7u, 4u, 2u})
-            if (m % p == 0) return p;
-        return 0;
-    }
-
-    static std::size_t blue_pad(std::size_t n) {
-        std::size_t pad = 2 * n - 1;
-        while (!dd_seven_smooth(pad)) ++pad;
-        return pad;
-    }
-
     void leaf(double* x, double* work) const {
         if (blue_) blue_->run(x, work);
         else if (leaf_ > 1) direct(x);
@@ -906,7 +889,7 @@ private:
     // Bluestein's chirp-z leaf. The inverse transform is swap(forward(swap)). Both runs stay on
     // the grid of the line, see dd_c2c::build_blue.
     struct blue_state {
-        explicit blue_state(std::size_t len) : m(len), pad(blue_pad(len)), inner(pad) {
+        explicit blue_state(std::size_t len) : m(len), pad(bluestein_pad_7smooth(len)), inner(pad) {
             const dd_roots w(2 * m);
             chirp.resize(m);
             // ce steps through k * k mod 2m. The product overflows a 32-bit size_t. ce < 2m and
@@ -1028,6 +1011,7 @@ public:
     }
 
     // Panel lines above this length leave L2: 4096 * kDdElem doubles is 1 MiB at kDdW = 8.
+    // Elements. derived: 4096 * kDdElem doubles is 1 MiB at kDdW 8.
     static constexpr std::size_t kLineCap = 4096;
 
     // blocked: n1 and n2 are multiples of kDdW, so the lanes of every element are one aligned
@@ -1181,6 +1165,7 @@ ADM_ALWAYS_INLINE void dd_cmul_table(const double* w, double* x) {
 // than the dd engine: the panels fill few lanes, and the conversions and transposes cost more
 // than the transform. The codelet keeps the norm-wise error within a few eps, but it does not
 // round each output once as the dd engine does.
+// Elements. guess: no receipt.
 inline constexpr std::size_t kX87MaxLen = 17;
 
 // Selects the dd engine at every length.
@@ -1194,7 +1179,8 @@ struct dd_engine_tag {};
 template<typename T>
 [[nodiscard]] bool dd_rader_fits(std::size_t n) {
     const std::size_t m = n - 1;
-    if (!dd_seven_smooth(m)) return false;
+    if (!is_smooth<7>(m))
+        return false;
     const std::size_t n1 = dd_four_step<T>::split(m, false).n1;
     return n1 % kDdW == 0 && m / n1 % kDdW == 0;
 }
@@ -1247,8 +1233,7 @@ public:
     }
 
     // The dd path at scale fct / div. ADM_NOINLINE keeps its 64-byte stack realignment and
-    // register saves off the x87 branch of execute: inlined, they cost 59 instructions a call
-    // up to kX87MaxLen.
+    // register saves off the x87 branch of execute, which runs up to kX87MaxLen.
     template<bool forward>
     ADM_NOINLINE void execute_dd(std::complex<T>* x, T fct, std::size_t div,
                                  thread_pool* pool) const {
@@ -1337,10 +1322,12 @@ public:
                          bool price_build = false) {
         const auto dir = dd_four_step<T>::split(n, false);
         // A 7-smooth n runs the direct four-step and skips the Bluestein split search.
-        if (n < 2 || dd_seven_smooth(n)) return {0, dir.n1};
+        if (n < 2 || is_smooth<7>(n))
+            return {0, dir.n1};
         constexpr std::size_t blk = kDdW * kDdW;
         std::size_t pad = (2 * n - 1 + blk - 1) / blk * blk;
-        while (!dd_seven_smooth(pad / blk)) pad += blk;
+        while (!is_smooth<7>(pad / blk))
+            pad += blk;
         const auto blue = dd_four_step<T>::split(pad, true);
         std::size_t cost = 2 * blue.cost + kBlueOps * (2 * n + pad) * 16 / kDdW +
                            spill(2 * n + 4 * pad, 4 * n + 9 * pad, l2);
@@ -1358,6 +1345,7 @@ public:
 private:
     // Vector operations of the chirp and spectrum products per element, against the units of
     // dd_lines::cost.
+    // Ops. guess: no sweep.
     static constexpr std::size_t kBlueOps = 2;
 
     // A route whose buffers exceed L2 streams each pass over them through L3. elems counts the
@@ -1365,11 +1353,11 @@ private:
     // chirp, bmul, z and the transpose and twiddles of pad. passes counts the element reads and
     // writes of one run. Each pass costs kSpillUnits, the L3 time of one element in model units.
     // The timings fit this all-or-nothing charge better than a charge on the part past L2.
-    // Sapphire Rapids, 2 MiB L2: a unit takes 1.02 cycles at kDdW 8 and 0.80 at kDdW 4. The fit
-    // at kDdW 8 gives 4 units, about 8 cycles for each 64-byte line. These cycles give 5.1 units
-    // at kDdW 4. The kDdW 4 timings agree for 5 to 8 units; 6 keeps a margin from 4.
+    // Sapphire Rapids, 2 MiB L2: the fit at kDdW 8 gives 4 units, about 8 cycles for each
+    // 64-byte line. The kDdW 4 timings agree for 5 to 8 units; 6 keeps a margin from 4.
     // shortcut: fitted on Sapphire Rapids, per-core L2 at any thread count; measure again on
     // other cores and for threaded plans.
+    // Model units. measured: SPR, 2026-12-02. The 6 at kDdW 4 is a margin over a prediction of 5.1.
     static constexpr std::size_t kSpillUnits = kDdW == 8 ? 4 : 6;
     static std::size_t spill(std::size_t elems, std::size_t passes, std::size_t l2) {
         return elems * (kDdElem / kDdW * sizeof(double)) > l2 ? kSpillUnits * passes : 0;
@@ -1682,8 +1670,178 @@ using ld_c2c_t = std::conditional_t<kDdLongDouble, dd_c2c<T>, scalar_c2c<T>>;
 template<typename T>
 using ld_r2c_t = std::conditional_t<kDdLongDouble, dd_r2c<T>, scalar_r2c_1d<T>>;
 
-#include "dd_rader.hpp"
+// Rader's algorithm for prime N in the dd (double-double) engine.
+// Replaces Bluestein when dd_rader_fits(N): the callbacks below then get aligned blocks of
+// kDdW consecutive indices. Other splits give them partial blocks, and the result is wrong.
+// The route runs on one dd grid: the load and the scatter are the only long double boundaries.
+template<typename T>
+class dd_rader {
+public:
+    explicit dd_rader(std::size_t p) : p_(p), L_(p - 1) {
+        inner_.emplace(L_, dd_engine_tag{});
+        build_perms();
+        build_bhat();
+    }
 
+    [[nodiscard]] std::size_t size() const { return p_; }
+
+    // The route at the scale fct / div: the scatter store folds the scale in without a rounded
+    // long double factor. The grid carries the convolution, which holds at most p times the
+    // largest input.
+    template<bool forward>
+    void execute(std::complex<T>* x, T fct, std::size_t div, thread_pool* pool) const {
+        // The constructor engages inner_; the guard keeps the two accesses below checked.
+        if (!inner_.has_value())
+            return;
+        const dd_grid g(ld_max_exponent(x, p_), p_, fct, 0, div);
+        const std::size_t nb = (L_ + kDdW - 1) / kDdW;
+        auto z_sc = make_aligned_buffer<double>(nb * kDdElem);
+        double* z = z_sc.get();
+        // The DC bin is the transform's bin 0 (the sum of the gathered inputs) plus x0.
+        double bin0[4] = {};
+
+        double x0r[2], x0i[2];
+        grid_ld(x[0].real(), g.s, x0r);
+        grid_ld(x[0].imag(), g.s, x0i);
+        const gdd x0g_r{dd_batch(x0r[0]), dd_batch(x0r[1])};
+        const gdd x0g_i{dd_batch(x0i[0]), dd_batch(x0i[1])};
+
+        // Forward FFT of the permuted inputs; the sink multiplies by the kernel spectrum, whose
+        // table carries the 1 / L of the convolution, and stages the products in z.
+        const double* bhat = forward ? bhat_fwd_.get() : bhat_inv_.get();
+        inner_->transform(
+            [&](std::size_t j, std::size_t lanes, double* dst) {
+                std::complex<T> w[kDdW];
+                for (std::size_t l = 0; l < lanes; ++l)
+                    w[l] = x[gpow_[j + l]];
+                dd_load_ld<true>(w, lanes, g.s, dst);
+            },
+            [&](std::size_t k, std::size_t, double* src) {
+                if (k == 0) {
+                    bin0[0] = src[0];
+                    bin0[1] = src[kDdW];
+                    bin0[2] = src[2 * kDdW];
+                    bin0[3] = src[3 * kDdW];
+                }
+                dd_cmul_table(bhat + k / kDdW * kDdElem, src);
+                std::copy_n(src, kDdElem, z + k / kDdW * kDdElem);
+            },
+            pool);
+        // The unscaled inverse of the products: the engine runs forward, and the swaps at the
+        // two boundaries conjugate around it. The scatter adds x0 on the grid and stores.
+        inner_->transform(
+            [&](std::size_t j, std::size_t, double* dst) {
+                std::copy_n(z + j / kDdW * kDdElem, kDdElem, dst);
+                for (std::size_t l = 0; l < kDdW; ++l) {
+                    std::swap(dst[l], dst[2 * kDdW + l]);
+                    std::swap(dst[kDdW + l], dst[3 * kDdW + l]);
+                }
+            },
+            [&](std::size_t k, std::size_t lanes, double* src) {
+                gdd re, im;
+                dd_load(src, re, im);
+                std::swap(re, im);
+                dd_store(src, re + x0g_r, im + x0g_i);
+                std::complex<T> w[kDdW];
+                dd_store_ld<true>(src, g, w, lanes);
+                for (std::size_t l = 0; l < lanes; ++l)
+                    x[ginvpow_[k + l]] = w[l];
+            },
+            pool);
+        alignas(dd_batch::arch_type::alignment()) double sp[kDdElem] = {};
+        sp[0] = bin0[0] + x0r[0];
+        sp[kDdW] = bin0[1] + x0r[1];
+        sp[2 * kDdW] = bin0[2] + x0i[0];
+        sp[3 * kDdW] = bin0[3] + x0i[1];
+        std::complex<T> dc[kDdW];
+        dd_store_ld<true>(sp, g, dc, 1);
+        x[0] = dc[0];
+    }
+
+private:
+    // hi + lo = v exactly.
+    static void split_ld(T v, double& h, double& l) {
+        h = static_cast<double>(v);
+        l = static_cast<double>(v - static_cast<T>(h));
+    }
+
+    // The grid pair of v: the hi half an integer number of grid units, the residual in lo, so
+    // the plain pair adds of the engine stay exact. Exact as a whole.
+    static void grid_ld(T v, int s, double out[2]) {
+        double h, l;
+        split_ld(v, h, l);
+        const double a = std::ldexp(h, s), r = std::nearbyint(a);
+        out[0] = r;
+        out[1] = (a - r) + std::ldexp(l, s);
+    }
+
+    void build_perms() {
+        const std::size_t g = ct_primitive_root(p_);
+        gpow_.resize(L_);
+        ginvpow_.resize(L_);
+        powmod_table(g, p_, gpow_.data(), L_);
+        for (std::size_t q = 0; q < L_; ++q)
+            ginvpow_[q] = gpow_[q == 0 ? 0 : L_ - q];
+    }
+
+    // The kernel spectra on the build grid sb, then true values carrying the 1 / L of the
+    // convolution: every product constant stays below 1, and the products of the route keep
+    // the grid bound.
+    void build_bhat() {
+        const std::size_t nb = (L_ + kDdW - 1) / kDdW, elems = nb * kDdElem;
+        bhat_fwd_ = make_aligned_buffer<double>(elems);
+        bhat_inv_ = make_aligned_buffer<double>(elems);
+        auto kern = make_aligned_buffer<double>(elems);
+        auto conj = make_aligned_buffer<double>(elems);
+        // The loop writes the elements [0, L); zero the lanes past L in the last block.
+        std::fill_n(kern.get() + (nb - 1) * kDdElem, kDdElem, 0.0);
+        std::fill_n(conj.get() + (nb - 1) * kDdElem, kDdElem, 0.0);
+        const int sb = 48 - bit_width(L_ - 1);
+        const double sb_scale = std::ldexp(1.0, sb);
+        const auto put = [sb_scale](double* p, double h, double l) {
+            const double v = h * sb_scale, r = std::nearbyint(v);
+            p[0] = r;
+            p[kDdW] = (v - r) + l * sb_scale;
+        };
+        const dd_roots w(p_);
+        for (std::size_t j = 0; j < L_; ++j) {
+            const dd_const c = w(ginvpow_[j]);
+            double* fk = kern.get() + j / kDdW * kDdElem + j % kDdW;
+            double* fj = conj.get() + j / kDdW * kDdElem + j % kDdW;
+            put(fk, c.rh, c.rl);
+            put(fk + 2 * kDdW, c.ih, c.il);
+            put(fj, c.rh, c.rl);
+            put(fj + 2 * kDdW, -c.ih, -c.il);
+        }
+        const auto fill = [&](const aligned_buffer<double>& src, aligned_buffer<double>& dst) {
+            inner_->transform(
+                [&](std::size_t j, std::size_t, double* p) {
+                    std::copy_n(src.get() + j / kDdW * kDdElem, kDdElem, p);
+                },
+                [&](std::size_t k, std::size_t, double* p) {
+                    std::copy_n(p, kDdElem, dst.get() + k / kDdW * kDdElem);
+                },
+                nullptr);
+            const ct_dd_plain scale = ct_dd_plain(std::ldexp(1.0, -sb)) / ct_dd_plain(L_);
+            for (std::size_t k = 0; k < L_; ++k) {
+                double* e = dst.get() + k / kDdW * kDdElem + k % kDdW;
+                const ct_dd_plain re = dd_plain_two_sum(e[0], e[kDdW]) * scale;
+                const ct_dd_plain im = dd_plain_two_sum(e[2 * kDdW], e[3 * kDdW]) * scale;
+                e[0] = re.hi;
+                e[kDdW] = re.lo;
+                e[2 * kDdW] = im.hi;
+                e[3 * kDdW] = im.lo;
+            }
+        };
+        fill(kern, bhat_fwd_);
+        fill(conj, bhat_inv_);
+    }
+
+    std::size_t p_, L_;
+    std::vector<std::size_t> gpow_, ginvpow_;
+    aligned_buffer<double> bhat_fwd_, bhat_inv_;
+    std::optional<dd_c2c<T>> inner_;
+};
 }
 }
 

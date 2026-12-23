@@ -118,10 +118,10 @@ TEST_CASE("Bluestein inner route in the hardware band", "[bluestein][route]") {
     for (const std::size_t line : {std::size_t{1} << 20, std::numeric_limits<std::size_t>::max()}) {
         CAPTURE(line, cc.l3, cc.l3_phys_cores, six);
         const large_route_serial_override_scope pin(line, 0);
-        CHECK_FALSE(bluestein_inner_six_step_admits<T>(below));
+        CHECK_FALSE(bluestein_inner_six_step_admits<T>(below, cc));
         if (3 * band * elem < cc.l3)
-            CHECK(bluestein_inner_six_step_admits<T>(band) == six);
-        CHECK(bluestein_inner_six_step_admits<T>(past) == (line < past * elem));
+            CHECK(bluestein_inner_six_step_admits<T>(band, cc) == six);
+        CHECK(bluestein_inner_six_step_admits<T>(past, cc) == (line < past * elem));
     }
 }
 
@@ -152,7 +152,8 @@ TEST_CASE("Bluestein pad on the six-step delegate", "[coverage][large][bluestein
         ++ran;
         const bool plan_large =
             std::string(plan_impl<T>(pad, true).route_name()) == std::string("four_step_large");
-        REQUIRE(bluestein_inner_six_step_admits<T>(pad) == plan_large);
+        REQUIRE(bluestein_inner_six_step_admits<T>(pad, admiral::detail::cpu_cache()) ==
+                plan_large);
     }
     REQUIRE(ran > 0);
 

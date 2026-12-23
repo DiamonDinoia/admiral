@@ -44,7 +44,7 @@ struct top_bit_at {
 // every odd output of the 12-point col body at v3). The integer mask folds identically
 // on every compiler, and the integer xor lowers to the same vxorps-class op. The mask is a
 // batch constant: gcc keeps it in a register over a loop. The lddqu of a static array that
-// load_unaligned emits stays at each use (3 in each recombine loop, 33 in inst_nd_f at v4).
+// load_unaligned emits stays at each use.
 template<std::size_t Parity, typename V>
 ADM_ALWAYS_INLINE V granule_flip(V u) {
     using T = typename V::value_type;
@@ -186,7 +186,6 @@ inline constexpr bool kFusedFma = XSIMD_WITH_FMA3_SSE || XSIMD_WITH_FMA3_AVX
 // carve-out: piece_* instantiate with V = scalar T (scalar_fft's long double engine);
 // std::fma(long double) is a libm call on every FMA-capable x86 ABI (no x87 FMA), so the
 // fused arm there is a regression AND a behavior change; keep the raw expression.
-// (evidence: wrap lane scalar_fft probes — mulp+addp inline vs fmal PLT.)
 template<typename V>
 [[nodiscard]] ADM_ALWAYS_INLINE V piece_fnma(V a, V b, V c) {
     if constexpr (kFusedFma && !(std::is_floating_point_v<V> && sizeof(V) > sizeof(double))) {
@@ -205,18 +204,9 @@ template<typename V>
     }
 }
 
-template<typename V>
-[[nodiscard]] ADM_ALWAYS_INLINE V piece_fms(V a, V b, V c) {
-    if constexpr (kFusedFma && !(std::is_floating_point_v<V> && sizeof(V) > sizeof(double))) {
-        return xsimd::fms(a, b, c);
-    } else {
-        return a * b - c;
-    }
-}
-
-// Wrap-rule (round wrap lane, user directive): every runtime mul+add/shape routes through
-// these so FMA targets fuse explicitly and non-FMA targets textually keep the old
-// expression (v2 has no FMA3: its objects must stay byte-identical).
+// Wrap-rule: every runtime mul+add/shape routes through these so FMA targets fuse explicitly
+// and non-FMA targets textually keep the plain expression (v2 has no FMA3: its objects must
+// stay byte-identical).
 // Canonical twiddle spellings (the col TU pin's text cites these):
 //   re-side: piece_fnma(twim, sim, twre * sre)  im-side: piece_fma(twre, sim, twim * sre).
 // fnms is deliberately absent: every A*B - C*D site rewrites as fms or fnma.
@@ -225,14 +215,14 @@ template<typename V>
 // interleaved kernels (flat_row's fr_cmul) already sit at the 2-instruction cmul minimum:
 // xsimd::fmas (real _mm_fmaddsub kernels + portable fma+select fallback, both exist API-
 // level) would refold cmul into 3 shuffles + mul + fmas vs the current shuffle-in-table +
-// mul + fma: count-neutral or worse, never landed without counter proof. piece_fmas is
+// mul + fma: count-neutral or worse. piece_fmas is
 // deliberately absent: its portable fallback is not textually a*b+/-c, so any use breaks
 // the v2 byte-identity gate.
 
 // The one compile-time ISA probe: the arch families in which the pinned xsimd emits
 // vfmaddsub-class for the pooled fmas forms. Same spelling class as kFusedFma
 // (above), minus NEON/SVE/RVV/VSX/VXE: those lower the fmas idiom through
-// select+neg (gate-synthesis measurements), unmeasured for this dialect, so excluded in v1.
+// select+neg (gate-synthesis measurements), unmeasured for this dialect, so excluded.
 // Below AVX2/FMA3 (e.g. x86-64-v2) the whole family is if constexpr-dead.
 inline constexpr bool kGranuleFmaddsub = XSIMD_WITH_FMA3_SSE || XSIMD_WITH_FMA3_AVX
                                          || XSIMD_WITH_FMA3_AVX2 || XSIMD_WITH_FMA4

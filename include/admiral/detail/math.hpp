@@ -16,16 +16,41 @@
 namespace admiral {
 namespace detail {
 
-// N has no prime factor above 11. Every power of two passes.
-[[nodiscard]] constexpr bool is_11_smooth(std::size_t N) {
+// N > 0 has no prime factor above Max, 7 or 11. Every power of two passes.
+// The route model runs this on every pad candidate.
+template<unsigned Max>
+[[nodiscard]] constexpr bool is_smooth(std::size_t N) {
+    static_assert(Max == 7 || Max == 11, "is_smooth: Max is 7 or 11");
     if (N == 0) return false;
     // Literal divisors: gcc turns each into a multiply; a loop variable divisor costs a div.
     while (N % 2 == 0) N /= 2;
     while (N % 3 == 0) N /= 3;
     while (N % 5 == 0) N /= 5;
     while (N % 7 == 0) N /= 7;
-    while (N % 11 == 0) N /= 11;
+    if constexpr (Max == 11)
+        while (N % 11 == 0)
+            N /= 11;
     return N == 1;
+}
+
+[[nodiscard]] constexpr bool is_11_smooth(std::size_t N) {
+    return is_smooth<11>(N);
+}
+
+// The radix the scalar and double-double engines peel from m, or 0 when none divides m.
+[[nodiscard]] inline std::size_t pick_radix(std::size_t m) {
+    for (const std::size_t p : {8u, 3u, 5u, 7u, 4u, 2u})
+        if (m % p == 0)
+            return p;
+    return 0;
+}
+
+// Smallest 7-smooth length >= 2n - 1: the Bluestein pad of the scalar and double-double engines.
+[[nodiscard]] inline std::size_t bluestein_pad_7smooth(std::size_t n) {
+    std::size_t pad = 2 * n - 1;
+    while (!is_smooth<7>(pad))
+        ++pad;
+    return pad;
 }
 
 [[nodiscard]] inline std::optional<std::size_t> extent_product(
@@ -87,10 +112,12 @@ template<std::size_t... N>
     return ((v % N == 0) || ...);
 }
 
+// Elements. derived: the largest entry of the codelet cost table.
 inline constexpr std::size_t kFourStepLeafMax = 64;
 
 // Measured cycles for one codelet call at length n, indexed by n. Absolute, not relative weights:
 // codelet-versus-iterative_dif turns on their magnitude, so never import another host's numbers.
+// Cycles. measured: EPYC 7742, 2026-08-14.
 inline constexpr std::array<double, kFourStepLeafMax + 1> codelet_cost_cyc_f64 = {
     0, 0, 11.3, 13.6, 14.8, 52.9, 20.9, 63.0, 37.7, 101.4, 57.9, 114.2, 118.7, 134.6, 71.7,
     141.1, 40.4, 210.4, 114.3, 327.3, 87.5, 193.3, 127.3, 387.9, 173.8, 197.8, 149.5, 219.7,
@@ -98,6 +125,7 @@ inline constexpr std::array<double, kFourStepLeafMax + 1> codelet_cost_cyc_f64 =
     528.8, 217.9, 553.9, 219.0, 287.6, 455.9, 1047.5, 157.9, 243.4, 254.3, 438.9, 245.5,
     683.5, 275.7, 310.9, 240.6, 508.0, 526.2, 1286.5, 223.0, 646.7, 640.7, 313.0, 182.5};
 
+// Cycles. measured: EPYC 7742, 2026-08-14. The f32 table of the same fit.
 inline constexpr std::array<double, kFourStepLeafMax + 1> codelet_cost_cyc_f32 = {
     0, 0, 12.9, 13.0, 14.8, 43.7, 19.2, 49.4, 32.3, 93.7, 97.9, 126.2, 61.0, 152.2, 129.5,
     105.1, 33.9, 233.9, 169.1, 425.4, 75.4, 165.3, 252.9, 578.2, 185.7, 205.1, 245.5, 158.4,
@@ -107,6 +135,7 @@ inline constexpr std::array<double, kFourStepLeafMax + 1> codelet_cost_cyc_f32 =
 
 // Frozen leaf cycles the compile-time N > 512 gates were fitted against. Refreshing it
 // de-calibrates that band; it is deliberately not the live table above.
+// Cycles. measured: EPYC 7742, 2026-08-13.
 inline constexpr std::array<double, kFourStepLeafMax + 1> gate_leaf_cyc_ref = {
     0, 0, 13.8, 45.0, 24.4, 62.9, 114.8, 74.7, 92.4, 103.8, 102.0, 102.6, 130.7,
     272.6, 133.1, 136.0, 119.1, 294.6, 193.1, 436.2, 168.0, 177.0, 185.1, 437.1,
@@ -158,6 +187,7 @@ template<typename T>
 }
 
 // Vector bytes of the ISA that measured the codelet catalog (SPR, AVX-512).
+// Bytes. guess: no receipt.
 inline constexpr std::size_t kCatalogVectorBytes = 64;
 
 template<typename T>
@@ -196,6 +226,7 @@ static_assert([] {
     return true;
 }());
 
+// Ratio. guess: hand-set.
 inline constexpr double kFourStepOverhead = 1.13;
 
 template<typename T>
@@ -299,7 +330,9 @@ static_assert([] {
     return work[nd - 1];
 }
 
+// Factors of 3. guess: no sweep.
 inline constexpr unsigned kPadMaxV3 = 4;
+// Factors of 7. guess: no sweep.
 inline constexpr unsigned kPadMaxV7 = 2;
 
 // Smallest 7-smooth pad >= 2n-1 within the 3^4 and 7^2 caps, else the power of two above it.
@@ -318,15 +351,6 @@ inline constexpr unsigned kPadMaxV7 = 2;
     return ceil2;
 }
 
-inline constexpr double kBluesteinCostPerPadLog = 1.53;
-
-// Cycles for Bluestein at N, priced pad*log2(pad) on the POWER-OF-TWO pad. base_cost_model's
-// bluestein form prices the smooth pad from bluestein_choose_pad instead.
-[[nodiscard]] constexpr double bluestein_model_cost(std::size_t N) {
-    const std::size_t pad = detail::bit_ceil(2 * N - 1);
-    return kBluesteinCostPerPadLog * double(pad) * double(detail::countr_zero(pad));
-}
-
 [[nodiscard]] constexpr double ct_log2(double x) {
     if (!(x > 0.0)) return 0.0;
     if (!ADM_IS_CONSTANT_EVALUATED()) return std::log2(x);
@@ -340,11 +364,11 @@ inline constexpr double kBluesteinCostPerPadLog = 1.53;
         term *= t2;
         sum += term / double(k);
     }
-    return double(e) + 2.0 * sum * detail::numbers::log2e;
+    return double(e) + 2.0 * sum * 1.442695040888963407359924681001892137;
 }
 
 [[nodiscard]] constexpr double ct_exp(double x) {
-    constexpr double ln2 = detail::numbers::ln2;
+    constexpr double ln2 = 0.693147180559945309417232121458176568;
     if (x > 700.0) return 1e308;
     if (x < -700.0) return 0.0;
     if (!ADM_IS_CONSTANT_EVALUATED()) return std::exp(x);

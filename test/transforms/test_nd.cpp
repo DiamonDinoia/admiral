@@ -755,7 +755,7 @@ TEMPLATE_TEST_CASE("col_dif tile sizing laws", "[nd][col_dif]", float, double) {
         }
     }
 
-    // An l2_resident in-place array whose run of scratch would pass half the L2 keeps the col_dif
+    // A fits_l2_half in-place array whose run of scratch would pass half the L2 keeps the col_dif
     // scratch in L1 (W columns at least). Out of place the same lines touch twice the bytes, which
     // here pass half the L2, so the tile stays at the budget. The run is the widest multiple of W
     // whose array fits half the L2. A run whose array and scratch (6 * sizeof(T) * len bytes per
@@ -765,8 +765,8 @@ TEMPLATE_TEST_CASE("col_dif tile sizing laws", "[nd][col_dif]", float, double) {
         const admiral::detail::cache_bytes& cc = admiral::detail::cpu_cache();
         const std::size_t run = cc.l2 / 2 / (len * elem) / W * W;
         REQUIRE(run > W);
-        REQUIRE(admiral::detail::l2_resident(len * run * elem));
-        REQUIRE(!admiral::detail::l2_resident(2 * len * run * elem));
+        REQUIRE(admiral::detail::fits_l2_half(len * run * elem));
+        REQUIRE(!admiral::detail::fits_l2_half(2 * len * run * elem));
         const std::size_t l1_cols = std::max(W, cc.l1d / (4 * sizeof(T) * len));
         const std::size_t ip = nd_col_block<T>(len, run, 1, 1, true, true);
         const std::size_t oop = nd_col_block<T>(len, run, 1, 1, true, false);

@@ -8,10 +8,8 @@
 // The split-plane batched arms price one lane transposition per row batch instead: this arm
 // trades a handful of in-flight twiddle registers for the entire gather/scatter transpose
 // class and for the flat_leaf spill boundary (2N planes), at the cost of log2(C) lift
-// shuffles per row. That is the inverse trade of the rejected packed prototype (pk_dif_run):
-// its intra stages paid one shuffle per butterfly through XOR-lane exchanges plus selects and
-// a separate bit-reversal tree, so its shuffle count went UP; here every stage below the
-// register boundary is exactly the two-source lane merge the lift was built for.
+// shuffles per row. Every stage below the register boundary is exactly the two-source lane
+// merge the lift was built for.
 
 #include <array>
 #include <cstddef>
@@ -30,7 +28,7 @@ namespace detail {
 // Admission: powers of two covering whole batches with the lift group intact, sized by the
 // register model. Live set is K = 2N/W data registers plus a working set of four (twiddle
 // operands fold from memory as FMA sources; gcc needs two table loads and two temporaries in
-// flight), priced against the same 3/4-file budget usable_vector_regs gives flat_leaf. The
+// flight), priced against the same 3/4-file budget usable_vector_regs gives flat_leaf.
 // The K whitelist is kernel shape, not register price: the intra-store maps are derived for
 // K in {2, 4, 8} (see the static_asserts), and it is what keeps 128-bit ISAs with 32+ vector
 // registers (arm_neon, ppc_vsx/altivec, mips_msa) from admitting f32 N = 32 at K = 16, a
@@ -39,13 +37,13 @@ namespace detail {
 // the equality set is exactly pow2-K-at-most-8 — and MSVC's C4296 fires on a folded
 // relational compare, never on `==`. XSIMD_TARGET_X86 caps admission to the measured family:
 // the header compiles generically, but no build leg ever compiled or ran it off-x86, so
-// other families keep today's code until a cross-compile sweep
-// flips the clause.
+// other families are not admitted until a cross-compile sweep flips the clause.
 template<unsigned N, typename V>
 [[nodiscard]] ADM_CONSTEVAL bool fr_shape() {
     constexpr std::size_t K = 2u * N / V::size;
     return K == 2u || K == 4u || K == 8u;
 }
+// Admission. derived: the register model and the kernel shape, as above.
 template<unsigned N, typename V>
 inline constexpr bool kFlatRow =
     XSIMD_TARGET_X86 != 0 && (N & (N - 1u)) == 0u && N >= 16u && N <= 32u && V::size >= 4 &&
@@ -54,6 +52,7 @@ inline constexpr bool kFlatRow =
 
 // One whole line of 64 at C == 4 (K == 16). Only the single-line codelet takes it; the batched
 // path keeps kFlatRow.
+// Admission. derived: one line of 64 at K == 16 with four working registers.
 template<unsigned N, typename V>
 inline constexpr bool kFlatRow64 =
     XSIMD_TARGET_X86 != 0 && N == 64u && V::size == 8 &&
@@ -125,7 +124,7 @@ struct tw_num_const {  // broadcast: every complex lane shares the one factor w_
 };
 
 // One AoS twiddle-pair row: u = [wr, wr] per pair, v = [-wi, +wi] (sign-flipped when
-// swapped); serves fr_tw, fr_splat and flat_tiny's ft_tw.
+// swapped); serves the stage, broadcast and pair tables here and flat_tiny's intra table.
 template<std::size_t Den, bool Conj, typename T, std::size_t W, typename Num>
 [[nodiscard]] ADM_CONSTEVAL std::array<T, W> flat_tw_row(bool swapped) {
     constexpr std::size_t C = W / 2;
@@ -138,29 +137,12 @@ template<std::size_t Den, bool Conj, typename T, std::size_t W, typename Num>
     return a;
 }
 
-// Stage twiddle for DIF sub-length 2M, diff-register I: complex lanes j = I*C + c get
-// w_{2M}^j. The AoS multiply needs u = [wr, wr] per pair and v = [-wi, +wi].
-template<unsigned M, std::size_t I, bool Conj, typename T, std::size_t W>
-[[nodiscard]] ADM_CONSTEVAL std::array<T, W> fr_tw(bool swapped) {
-    return flat_tw_row<2 * M, Conj, T, W, tw_num_stage<I>>(swapped);
-}
-
-// Broadcast twiddle w_Den^Num: every complex lane of the lifted cell shares one factor.
-template<std::size_t Num, std::size_t Den, bool Conj, typename T, std::size_t W>
-[[nodiscard]] ADM_CONSTEVAL std::array<T, W> fr_splat(bool swapped) {
-    return flat_tw_row<Den, Conj, T, W, tw_num_const<Num>>(swapped);
-}
-
 // Composed twiddle of a folded stage pair: the stage-M diff factor w_{2M}^{I*C+c} times the
 // stage-M/2 diff factor w_M^{I*C+c} is w_{2M}^{3(I*C+c)}; one table per fold.
 template<std::size_t I>
 struct tw_num_pair {
     static constexpr std::size_t get(std::size_t c, std::size_t C) { return 3 * (I * C + c); }
 };
-template<unsigned M, std::size_t I, bool Conj, typename T, std::size_t W>
-[[nodiscard]] ADM_CONSTEVAL std::array<T, W> fr_tw_pair(bool swapped) {
-    return flat_tw_row<2 * M, Conj, T, W, tw_num_pair<I>>(swapped);
-}
 
 // The stage-pair grid ratio is w_{2M}^{M/2} = -i forward and +i inverse; both are one swap
 // of q times this sign row. The row is the rotation constant of the fold, an algorithm fact
@@ -224,18 +206,18 @@ ADM_ALWAYS_INLINE void fr_stages(V* d) {
             constexpr std::size_t a = G * 2 * S2 + I;
             const V p = d[a], q = d[a + S2];
             if constexpr (G % 2 == 0) {
-                constexpr auto tu = fr_tw<M / 2, I, Forward, T, W>(false);
-                constexpr auto tv = fr_tw<M / 2, I, Forward, T, W>(true);
+                constexpr auto tu = flat_tw_row<M, Forward, T, W, tw_num_stage<I>>(false);
+                constexpr auto tv = flat_tw_row<M, Forward, T, W, tw_num_stage<I>>(true);
                 d[a] = p + q;
                 d[a + S2] = fr_cmul(p - q, V::load_unaligned(tu.data()),
                                     V::load_unaligned(tv.data()));
             } else {
                 using index = xsimd::as_unsigned_integer_t<T>;
                 using arch = typename V::arch_type;
-                constexpr auto tu = fr_tw<M, I, Forward, T, W>(false);
-                constexpr auto tv = fr_tw<M, I, Forward, T, W>(true);
-                constexpr auto cu = fr_tw_pair<M, I, Forward, T, W>(false);
-                constexpr auto cv = fr_tw_pair<M, I, Forward, T, W>(true);
+                constexpr auto tu = flat_tw_row<2 * M, Forward, T, W, tw_num_stage<I>>(false);
+                constexpr auto tv = flat_tw_row<2 * M, Forward, T, W, tw_num_stage<I>>(true);
+                constexpr auto cu = flat_tw_row<2 * M, Forward, T, W, tw_num_pair<I>>(false);
+                constexpr auto cv = flat_tw_row<2 * M, Forward, T, W, tw_num_pair<I>>(true);
                 constexpr auto sg = fr_isgn<Forward, T, W>();
                 const V rq =
                     xsimd::swizzle(q, xsimd::make_batch_constant<index, fr_swap_pair, arch>());
@@ -256,15 +238,15 @@ ADM_ALWAYS_INLINE void fr_stages(V* d) {
             constexpr std::size_t G = t / S;
             constexpr std::size_t I = t % S;
             constexpr std::size_t a = G * 2 * S + I;
-            static constexpr auto tu = fr_tw<M, I, Forward, T, W>(false);
-            static constexpr auto tv = fr_tw<M, I, Forward, T, W>(true);
+            static constexpr auto tu = flat_tw_row<2 * M, Forward, T, W, tw_num_stage<I>>(false);
+            static constexpr auto tv = flat_tw_row<2 * M, Forward, T, W, tw_num_stage<I>>(true);
             const V x = d[a], y = d[a + S];
             d[a] = x + y;
             d[a + S] = fr_cmul(x - y, V::load_unaligned(tu.data()),
                                V::load_unaligned(tv.data()));
         });
         if constexpr (!Fold) {
-            // Plain form: one stage per call, the original recursion.
+            // Plain form: one stage per call, the plain recursion.
             fr_stages<N, M / 2, Forward, T, V>(d);
         }
     }
@@ -289,8 +271,8 @@ ADM_ALWAYS_INLINE void fr_dif_regs(V* t) {
                 t[j + M] = x - y;
             } else {
                 constexpr std::size_t W = V::size;
-                static constexpr auto tu = fr_splat<j, D, Forward, T, W>(false);
-                static constexpr auto tv = fr_splat<j, D, Forward, T, W>(true);
+                static constexpr auto tu = flat_tw_row<D, Forward, T, W, tw_num_const<j>>(false);
+                static constexpr auto tv = flat_tw_row<D, Forward, T, W, tw_num_const<j>>(true);
                 t[j + M] = fr_cmul(x - y, V::load_unaligned(tu.data()),
                                    V::load_unaligned(tv.data()));
             }

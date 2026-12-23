@@ -6,8 +6,8 @@
 // xsimd's run-time pick (hwcap + rdvl) takes sve<N> only at VL == N; any other VL falls
 // back to NEON. The SVE tiers share one xsimd name(), so the tag is
 // the type. sve512 stays out: gcc 14.2 ICEs ("unrecognizable insn", UNSPEC_TRN1_CONV on
-// VNx4BI) in inst_gt_f.cpp at 512 bits, and 61 wrong results at VL 512 under qemu wait on
-// job sve512-diag. Re-adding it is one tag in cmake/tiers/aarch64.cmake and one row here.
+// VNx4BI) in inst_gt_f.cpp at 512 bits, and VL 512 gives wrong results under qemu. Re-adding it
+// is one tag in cmake/tiers/aarch64.cmake and one row here.
 
 #include "admiral/detail/simd.hpp"
 

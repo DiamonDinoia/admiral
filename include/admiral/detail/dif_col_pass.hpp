@@ -27,9 +27,7 @@ namespace detail {
 // per (T [, Forward] [, PW]) instead of one closure type per enclosing pass instantiation.
 // The texts duplicated across passes (mid-pass twiddle stores : batch, piece and masked;
 // terminal scale+interleave : piece and masked) collapse to one functor per shape; every
-// capture is a call argument, never member state (member state defeats gcc's SRA). The
-// piece_fma/piece_fnma spellings are the baseline's, token-wise: the inst_col_* numerics pin
-// blocks compiler contraction, so the source fixes the FMA form.
+// capture is a call argument, never member state (member state defeats gcc's SRA).
 template<typename T>
 struct col_emit_twiddle_t {
     template<typename K, typename V>
@@ -696,13 +694,14 @@ void dif_col_pass_first_lines(const std::complex<T>* src, std::size_t line_dist,
     }
 }
 
-
 // Staged last-pass admission floor: the staged split wins from chain length 1024 on both wide
 // hosts and regresses the 8 MiB L3-resident class below it.
+// Elements. measured: Icelake, 2026-09-07.
 inline constexpr std::size_t kColdifDietMinLen = 1024;
 
 // Staged first-pass admission floor, below kColdifDietMinLen on purpose: 1024 prices the last
 // pass's L3-resident regression class, while the first pass's wins sit at chains 128/256.
+// Elements. measured: Icelake, 2026-09-08.
 inline constexpr std::size_t kColdifFirstMinLen = 128;
 
 // The last-pass c-walk is one call site per pass: the peel shifts block boundaries so full
@@ -745,10 +744,7 @@ void dif_col_pass_last(const T* ccre, const T* ccim,
                                               scale_val);
             });
         };
-        // One call site: the peel shifts the block boundaries so full blocks store
-        // cache-line-aligned segments, and every block runs the same full-tile body. The
-        // later stores overwrite the earlier ones in a fixed order, so the address never
-        // changes the code that computes a column.
+        // One call site, see the note above this function.
         std::size_t c = 0;
         for (;;) {
             vec_block(c);

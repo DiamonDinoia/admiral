@@ -150,15 +150,9 @@ std::size_t plan_r2r<T>::size() const noexcept {
     return m->size();
 }
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-forward(detail::type_identity_t<span<const std::complex<T>>> input,
-        span<std::complex<T>> output, const options& opts, T fct) {
+detail::precision_void_t<T> forward(detail::type_identity_t<span<const std::complex<T>>> input,
+                                    span<std::complex<T>> output, const options& opts, T fct) {
     if (input.size() != output.size()) ADM_UNLIKELY
         throw size_error("Input and output sizes must match");
     if (input.empty()) ADM_UNLIKELY
@@ -166,15 +160,9 @@ forward(detail::type_identity_t<span<const std::complex<T>>> input,
     ops<T>().one_1d(input.data(), output.data(), output.size(), true, opts, fct);
 }
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-inverse(detail::type_identity_t<span<const std::complex<T>>> input,
-        span<std::complex<T>> output, const options& opts, T fct) {
+detail::precision_void_t<T> inverse(detail::type_identity_t<span<const std::complex<T>>> input,
+                                    span<std::complex<T>> output, const options& opts, T fct) {
     if (input.size() != output.size()) ADM_UNLIKELY
         throw size_error("Input and output sizes must match");
     if (input.empty()) ADM_UNLIKELY
@@ -182,46 +170,26 @@ inverse(detail::type_identity_t<span<const std::complex<T>>> input,
     ops<T>().one_1d(input.data(), output.data(), output.size(), false, opts, fct);
 }
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-forward(std::complex<T>* data, span<const std::size_t> shape, const options& opts, T fct) {
+detail::precision_void_t<T> forward(std::complex<T>* data, span<const std::size_t> shape,
+                                    const options& opts, T fct) {
     ops<T>().one_nd(data, shape, true, opts, fct);
 }
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-inverse(std::complex<T>* data, span<const std::size_t> shape, const options& opts, T fct) {
+detail::precision_void_t<T> inverse(std::complex<T>* data, span<const std::size_t> shape,
+                                    const options& opts, T fct) {
     ops<T>().one_nd(data, shape, false, opts, fct);
 }
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-forward(const T* in, std::complex<T>* out, span<const std::size_t> shape, const options& opts, T fct) {
+detail::precision_void_t<T> forward(const T* in, std::complex<T>* out,
+                                    span<const std::size_t> shape, const options& opts, T fct) {
     ops<T>().one_r2c(in, out, shape, opts, fct);
 }
 
-#if ADM_CXX20
-template<detail::precision T>
-void
-#else
 template<typename T>
-detail::precision_void_t<T>
-#endif
-inverse(std::complex<T>* spec, T* out, span<const std::size_t> shape, const options& opts, T fct) {
+detail::precision_void_t<T> inverse(std::complex<T>* spec, T* out, span<const std::size_t> shape,
+                                    const options& opts, T fct) {
     ops<T>().one_c2r(spec, out, shape, opts, fct);
 }

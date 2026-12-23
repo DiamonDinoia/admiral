@@ -19,19 +19,25 @@
 namespace admiral {
 namespace detail {
 
+// Bytes. derived: the cache line of x86-64.
 inline constexpr std::size_t kCacheLine = 64;
 
+// The column strip of an out-of-place pass that splits its butterfly (dif_pass_body).
+// Bytes. guess: no receipt.
 inline constexpr std::size_t kIpTileBytes = 32u * 1024u;
 
 // The sizes of one fused-pass L1 tile, both planes. Each size has its own compiled fused passes.
+// Bytes. guess: the clamp, no receipt.
 inline constexpr std::size_t kFusedTileMinBytes = 8u * 1024u;
 inline constexpr std::size_t kFusedTileMaxBytes = 16u * 1024u;
 using fused_tile_set = std::integer_sequence<std::size_t, kFusedTileMinBytes, kFusedTileMaxBytes>;
 
+// Bytes. guess: SPR values, used when the probe fails.
 inline constexpr std::size_t kFallbackL2Bytes = std::size_t{2} << 20;
 inline constexpr std::size_t kFallbackL3Bytes = std::size_t{45} << 20;
 inline constexpr std::size_t kFallbackL1DBytes = std::size_t{32} << 10;
 
+// Bytes. derived: four live planes in L1.
 // Per tile, a fused pass also streams one tile of input, one tile of output and a twiddle slice
 // through L1D: 62 KiB at a 16 KiB tile, about 3.9x the tile. So the tile is bit_floor(L1D/4).
 // shortcut: an L1D below 32 KiB gets the 8 KiB tile, which overflows it; add a 4 KiB size to
@@ -124,9 +130,22 @@ struct cache_bytes { std::size_t l2, l3, l3_cores, l3_phys_cores, l1d; };
     return c;
 }
 
-// Bytes a serial transform keeps in the caller's L2: half of it, the other half holds the
-// transform's scratch and twiddles and the caller's other operands.
-[[nodiscard]] inline bool l2_resident(std::size_t bytes) { return bytes <= cpu_cache().l2 / 2; }
+// Cache-fit tests of the planner: true when a working set of `bytes` stays in one cache level.
 
+// Bytes. derived: the slab kernel of the lane route keeps only its chain scratch in the L1D.
+[[nodiscard]] inline bool fits_l1(std::size_t bytes) {
+    return bytes <= cpu_cache().l1d;
+}
+
+// Bytes. derived: a serial transform keeps half the L2 for its array. The other half holds the
+// scratch and twiddles of the transform and the other operands of the caller.
+[[nodiscard]] inline bool fits_l2_half(std::size_t bytes) {
+    return bytes <= cpu_cache().l2 / 2;
+}
+
+// Bytes. derived: a larger array comes from DRAM on each pass. An unprobed L3 (0) fits nothing.
+[[nodiscard]] inline bool fits_l3(std::size_t bytes) {
+    return bytes <= cpu_cache().l3;
+}
 }
 }

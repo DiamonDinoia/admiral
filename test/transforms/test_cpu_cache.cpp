@@ -65,3 +65,14 @@ TEST_CASE("fused_tile_bytes: bit_floor(L1D/4), clamped to the compiled tile size
     // cpu_cache() reads an unknown L1D as kFallbackL1DBytes.
     CHECK(fused_tile_bytes(admiral::detail::kFallbackL1DBytes) == 8 * KiB);
 }
+
+TEST_CASE("fits_l1, fits_l2_half, fits_l3: a working set fits up to its byte limit inclusive") {
+    using namespace admiral::detail;
+    const cache_bytes& cc = cpu_cache();
+    CHECK(fits_l1(cc.l1d));
+    CHECK(!fits_l1(cc.l1d + 1));
+    CHECK(fits_l2_half(cc.l2 / 2));
+    CHECK(!fits_l2_half(cc.l2 / 2 + 1));
+    CHECK(fits_l3(cc.l3));
+    CHECK(!fits_l3(cc.l3 + 1));
+}

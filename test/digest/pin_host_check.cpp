@@ -14,7 +14,11 @@ int main() {
     const bool passes = bad == nullptr;
     if (bad)
         std::fclose(bad);
+#ifdef _SC_LEVEL2_CACHE_SIZE
     const bool sized = sysconf(_SC_LEVEL3_CACHE_SIZE) == 45L << 20 && sysconf(_SC_PAGESIZE) > 0;
+#else
+    const bool sized = sysconf(_SC_PAGESIZE) > 0; // no cache names here: the pin answers none
+#endif
     std::printf("exact path pinned: %d, path with a suffix passes through: %d, "
                 "L3 size pinned and page size passes through: %d\n",
                 pinned, passes, sized);

@@ -251,7 +251,7 @@ ADM_ALWAYS_INLINE void pow2_dif_butterfly(const V (&xr)[IP],
                                           const V (&xi)[IP],
                                           Emit&& emit) {
     static_assert(IP >= 2 && detail::has_single_bit(IP), "pow2_dif_butterfly: IP must be a power of two >= 2");
-    // The split-radix form wins at IP >= 16 (paired leaf benchmark); smaller radices keep the
+    // The split-radix form wins at IP >= 16; smaller radices keep the
     // radix-2 recursion, whose free twiddles already match split-radix there.
     if constexpr (IP >= 16) {
         sr_dif_butterfly<T, IP, V>(xr, xi, std::forward<Emit>(emit));
@@ -415,7 +415,7 @@ ADM_ALWAYS_INLINE void staged_dif_butterfly(Load&& load, Emit&& emit) {
 
 // Register budget for the small-N scalar butterfly. On x86-64, long double runs on the
 // 8-register x87 FPU stack, so a monolithic 2*N working set spills once 2*N > 8. float and
-// double keep the monolithic small path (their code is unchanged), so they get a budget that
+// double keep the monolithic small path, so they get a budget that
 // keeps the staged split off for N <= 16.
 template<typename T>
 [[nodiscard]] constexpr std::size_t scalar_dif_registers() {
@@ -474,8 +474,7 @@ ADM_ALWAYS_INLINE void scalar_staged_dif(const T (&tr)[N], const T (&ti)[N], Emi
 // live set is at least four register files wide (2N >= 4*regs), so the 80-bit spill traffic
 // saved outweighs one full extra pass over the intermediate. The split wins only when both
 // stages then fit the register file (2*max(N1,N2) <= regs): a stage that still spills pays the
-// extra pass and the spills at once. float and double keep the monolithic path unchanged (their
-// small-N code is byte-identical to base).
+// extra pass and the spills at once. float and double keep the monolithic path.
 template<typename T, std::size_t N>
 [[nodiscard]] constexpr bool use_scalar_staged() {
     constexpr std::size_t N2 = staged_dif_n2<N>();
@@ -777,8 +776,7 @@ ADM_ALWAYS_INLINE void c2c_small_strided(const std::complex<T>* x, Emit&& emit) 
 // the two fold accumulators and the shared product live together, a 2 * M + 4 wide window. The
 // monolithic body keeps its 2 * N live set. Take the pairs form when its window fits the
 // register file while the monolithic live set spills, and when the odd bins pair up (H even);
-// every other N keeps the current body. Calibrated against the count.py census of the N 2 to 16
-// bodies.
+// every other N keeps the current body.
 template<std::size_t N, typename T>
 [[nodiscard]] constexpr bool use_c2c_pairs() {
     constexpr std::size_t regs = scalar_dif_registers<T>();

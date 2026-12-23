@@ -28,19 +28,11 @@
 namespace admiral {
 namespace detail {
 
-// Admission: an equality whitelist per (N, W, sizeof(T)). A static census kept every
-// (N, W, T) whose shuffles+spills fell against the batched incumbent; a measured
-// A/B then cut the default-on set by measured floor, landing on f64 at
-// W <= 4 only:
+// Admission: an equality whitelist per (N, W, sizeof(T)):
 //   ADMIT:  N in {4, 8}, sizeof(T) == 8, W in {2, 4}.
-//   EXCLUDED W = 8 f64 (v4 class): ice 3d_8 -3.3% WIN vs genoa +3.1% REAL-REGRESSION
-//     (the sign agrees on both instruments of each host).
-//     Same (N, W, T), opposite sign, no geometry key separates them; 3d_4 at-best-noise
-//     both hosts (ice +2.0% / genoa -0.9%, under the 2% lottery tolerance).
-//   EXCLUDED all f32: never reached a beyond-floor measurement; static-only wins stay
-//     off by default.
-//   Census losers excluded at that stage: N4 W8 f32 (48 = 48 sh per block, +15% instr),
-//   N8 W16 (sh 64 -> 96 UP).
+//   EXCLUDED W = 8 f64 (v4 class): the sign of the gain differs between two hosts for the same
+//     (N, W, T), and no geometry key separates them.
+//   EXCLUDED all f32: no measurement beyond the floor; static-only wins stay off by default.
 template<unsigned N, typename V>
 [[nodiscard]] ADM_CONSTEVAL bool ft_shape() {
     constexpr std::size_t W = V::size;
@@ -48,6 +40,7 @@ template<unsigned N, typename V>
     if constexpr (N == 4 || N == 8) return B == 8u && (W == 2u || W == 4u);
     else return false;
 }
+// Admission. measured: CPU not recorded, date not recorded.
 template<unsigned N, typename V>
 inline constexpr bool kFlatTiny =
     XSIMD_TARGET_X86 != 0 && (N & (N - 1u)) == 0u && ft_shape<N, V>() &&
@@ -90,14 +83,6 @@ struct ft_sel {
         return (((i / 2u) & M) != 0u ? size : 0u) + i;
     }
 };
-
-// Per-lane stage twiddle for intra sub-length 2M: the diff at complex lane c gets
-// w_{2M}^{c mod M}; the register index cancels because C is a multiple of 2M. Same AoS
-// [u, v] pair form as fr_tw.
-template<std::size_t M, bool Conj, typename T, std::size_t W>
-[[nodiscard]] ADM_CONSTEVAL std::array<T, W> ft_tw(bool swapped) {
-    return flat_tw_row<2 * M, Conj, T, W, tw_num_mod<M>>(swapped);
-}
 
 // Bit-reversed complex lane permutation of a C-complex register (the K == 1 output order).
 // The reverse is spelled out rather than routed through ft_rev: inside a make_batch_constant
@@ -159,8 +144,8 @@ ADM_ALWAYS_INLINE void ft_intra_stage(V& d) {
     const V s = d + p;
     V df = p - d;
     if constexpr (M > 1) {
-        static constexpr auto tu = ft_tw<M, Forward, T, W>(false);
-        static constexpr auto tv = ft_tw<M, Forward, T, W>(true);
+        static constexpr auto tu = flat_tw_row<2 * M, Forward, T, W, tw_num_mod<M>>(false);
+        static constexpr auto tv = flat_tw_row<2 * M, Forward, T, W, tw_num_mod<M>>(true);
         df = fr_cmul(df, V::load_unaligned(tu.data()), V::load_unaligned(tv.data()));
     }
     d = xsimd::shuffle(s, df, xsimd::make_batch_constant<index, ft_sel<M>, arch>());

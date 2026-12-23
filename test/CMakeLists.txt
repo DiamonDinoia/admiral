@@ -11,6 +11,8 @@ set(ADM_TEST_SOURCES
     transforms/test_nd.cpp
     transforms/test_fct.cpp
     accuracy/test_sweeps.cpp
+    transforms/test_bluestein_band.cpp
+    transforms/test_thread_request.cpp
     transforms/test_route_forced.cpp
     kernels/test_codelet.cpp
     api/test_api_cxx.cpp
@@ -59,6 +61,9 @@ set(ADM_TEST_EXTRA_LIBS_test_api_fftw       admiral_fftw_objects)
 # committed positive control on the dialect's constant folding.
 set(ADM_TEST_EXTRA_INCLUDES_test_granule        ${PROJECT_SOURCE_DIR}/src)
 set(ADM_TEST_EXTRA_INCLUDES_test_granule_poison ${PROJECT_SOURCE_DIR}/src)
+# test_thread_request builds the batch and r2r plan bodies of src/cpp_api.hpp.
+set(ADM_TEST_EXTRA_INCLUDES_test_thread_request        ${PROJECT_SOURCE_DIR}/src)
+set(ADM_TEST_EXTRA_INCLUDES_test_thread_request_poison ${PROJECT_SOURCE_DIR}/src)
 
 # clang's default constant-evaluation budgets cap library code, not whole-lattice test
 # sweeps: test_ct_root folds an 8-chunk 512-den lattice at namespace scope (clang 19:
@@ -184,6 +189,18 @@ adm_add_test(test_ct_root_poison kernels/test_ct_root.cpp POISON ADM_CT_ROOT_POI
 # sym dialect records nodes identically at every ISA, and the oracle bias is ISA-free.
 adm_add_test(test_dag_census_poison kernels/test_dag_census.cpp POISON ADM_DAG_TEST_POISON)
 
+# Positive control for the Bluestein band ceiling. Under ADM_BAND_TEST_POISON the test applies
+# the `<=` rule of fits_l3, so the edge at three pads == L3 fails and the binary exits nonzero;
+# WILL_FAIL makes that the asserted outcome. No arch gate: the rule is integer arithmetic.
+adm_add_test(test_bluestein_band_poison transforms/test_bluestein_band.cpp
+    POISON ADM_BAND_TEST_POISON)
+
+# Positive control for the explicit thread count. Under ADM_THREAD_REQUEST_POISON the test
+# expects the pools of the other build (threaded or serial), so its pool checks fail and the
+# binary exits nonzero; WILL_FAIL makes that the asserted outcome.
+adm_add_test(test_thread_request_poison transforms/test_thread_request.cpp
+    POISON ADM_THREAD_REQUEST_POISON)
+
 foreach(test_src IN LISTS ADM_TEST_SOURCES)
     get_filename_component(test_name ${test_src} NAME_WE)
     adm_add_test(${test_name} ${test_src})
@@ -274,7 +291,11 @@ endif()
 add_executable(admiral_digest digest/digest.cpp)
 target_link_libraries(admiral_digest PRIVATE admiral::admiral)
 # The planner reads the host cache sizes. pin_host.cpp gives the golden host values on Linux.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# It binds through the dynamic linker (dlsym, memfd_create, glibc names), which Emscripten lacks.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^wasm")
+    set(ADM_PIN_HOST ON)
+endif()
+if(ADM_PIN_HOST)
     target_sources(admiral_digest PRIVATE digest/pin_host.cpp)
     # A sanitizer runtime calls sysconf while it starts, before instrumented code can run.
     set_source_files_properties(digest/pin_host.cpp PROPERTIES COMPILE_OPTIONS -fno-sanitize=all)
@@ -312,4 +333,56 @@ if(ADM_NM AND ADM_HAVE_VERSION_SCRIPT AND NOT WIN32 AND NOT CMAKE_SYSTEM_PROCESS
 else()
     message(STATUS "ABI export gate: SKIPPED (nm=${ADM_NM}, version-script=${ADM_HAVE_VERSION_SCRIPT}, "
                    "win32=${WIN32})")
+endif()
+
+# Route census: the planner decision for n = 2..4096 and the large sizes, against the committed
+# golden of this register width. pin_host.cpp fixes the host cache inputs, as in the digest.
+# Each cache view of pin_host.cpp is one more process (the planner reads the caches once) that
+# runs the route census case with ADM_PIN_VIEW=<view>.
+# Batch census: the pool width of the batch plans. ADM_PIN_THREADS also fixes the thread topology.
+# Positive controls: each poison twin moves one input of a census. The twin passes only when the
+# golden compare of that census reports differing lines. Only x86_64 must have goldens, and a
+# trimmed catalog (sanitizers) skips the compare, so no twin runs there.
+if(ADM_PIN_HOST)
+    set(adm_census_targets test_route_census)
+    adm_add_test(test_route_census transforms/test_route_census.cpp)
+    if(NOT ADM_CODELET_CATALOG_TRIMMED AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        set(adm_census_poisons route)
+        if(ADM_ENABLE_THREADS)
+            list(APPEND adm_census_poisons batch)
+        endif()
+        foreach(kind ${adm_census_poisons})
+            string(TOUPPER ${kind} KIND)
+            adm_add_test(test_route_census_poison_${kind} transforms/test_route_census.cpp
+                POISON ADM_CENSUS_POISON_${KIND})
+            set_tests_properties(test_route_census_poison_${kind} PROPERTIES WILL_FAIL FALSE
+                PASS_REGULAR_EXPRESSION "${kind}_census[^ ]* differing lines: [1-9]")
+            list(APPEND adm_census_targets test_route_census_poison_${kind})
+        endforeach()
+    endif()
+    foreach(census_target ${adm_census_targets})
+        target_sources(${census_target} PRIVATE digest/pin_host.cpp)
+        # The batch census builds the batch, strides and r2r bodies of src/cpp_api.hpp.
+        target_include_directories(${census_target} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+        target_link_libraries(${census_target} PRIVATE ${CMAKE_DL_LIBS})
+        target_compile_definitions(${census_target} PRIVATE ADM_PIN_THREADS
+            ADM_CENSUS_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/transforms/census")
+        if(ADM_CODELET_CATALOG_TRIMMED)
+            target_compile_definitions(${census_target} PRIVATE ADM_CENSUS_TRIMMED_CATALOG=1)
+        endif()
+    endforeach()
+    # Under qemu a view costs minutes, and only x86_64 and aarch64 have view goldens.
+    if(NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$")
+        foreach(view l3_8m l3_32m l2_512k)
+            add_test(NAME test_route_census.view.${view}
+                COMMAND test_route_census "route census equals the golden table")
+            set_tests_properties(test_route_census.view.${view} PROPERTIES
+                ENVIRONMENT ADM_PIN_VIEW=${view} LABELS "plan;census" SKIP_RETURN_CODE 4)
+        endforeach()
+        # The base view runs this case too, with an L1D of 48 KiB in place of 32 KiB.
+        add_test(NAME test_route_census.l1d_32k
+            COMMAND test_route_census "the in-place join reads the L1D size")
+        set_tests_properties(test_route_census.l1d_32k PROPERTIES
+            ENVIRONMENT ADM_PIN_VIEW=l2_512k LABELS "plan;census")
+    endif()
 endif()

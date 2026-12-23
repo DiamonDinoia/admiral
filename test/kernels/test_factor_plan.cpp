@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <vector>
 
+#include <admiral/detail/base_cost_model.hpp>
 #include <admiral/detail/four_step.hpp>
 #include <admiral/detail/twiddles.hpp>
 
@@ -240,7 +242,8 @@ TEMPLATE_TEST_CASE("four_step split: argmin, admissible, and order-blind",
             if (N % n1 == 0)
                 any = any || admissible(n1, N / n1);
         REQUIRE(ex.valid() == any);
-        REQUIRE(four_step_supported(N) == (N > kFourStepLeafMax && any));
+        if (four_step_supported(N))
+            REQUIRE(any);
         if (!any) continue;
 
         REQUIRE(ex.n1 * ex.n2 == N);
@@ -255,6 +258,58 @@ TEMPLATE_TEST_CASE("four_step split: argmin, admissible, and order-blind",
         }
         REQUIRE(fwd <= floor_cost * (1 + 1e-12));
     }
+}
+
+// The four_step route runs balanced_split, so four_step_supported must test the leaves of that
+// split. A trimmed catalog can hold another split of the length only: the route must refuse it.
+TEST_CASE("four_step route: admission tests the split that runs", "[factor_plan]") {
+    using namespace admiral::detail;
+    const auto ok = [](std::size_t a, std::size_t b) {
+        return b <= kFourStepLeafMax && is_codelet_catalog(a) && is_codelet_catalog(b);
+    };
+    std::size_t admitted = 0, other_split_only = 0;
+    for (std::size_t N = kFourStepLeafMax + 1; N <= 6000; ++N) {
+        const auto [n1, n2] = balanced_split(N);
+        const bool runs = ok(n1, n2);
+        CAPTURE(N, n1, n2);
+        REQUIRE(four_step_supported(N) == runs);
+        admitted += runs;
+        bool any = false;
+        for (std::size_t a = 2; a * a <= N; ++a)
+            any = any || (N % a == 0 && ok(a, N / a));
+        other_split_only += any && !runs;
+    }
+    CHECK(admitted > 0);
+    // The full catalog loses no length. The trimmed one does, so there the check above can fail.
+    CHECK((other_split_only == 0) == is_codelet_catalog(kFourStepLeafMax));
+    std::printf("four_step admits %zu lengths up to 6000 and refuses %zu that have another split\n",
+                admitted, other_split_only);
+}
+
+// gate_rank (plan.hpp) has no four_step arm. Each length past the model domain with a four-step
+// split must be composite, so no rader form holds the chain seat, and must have a relaxed chain.
+TEMPLATE_TEST_CASE("a relaxed chain covers every four_step length past the model domain",
+                   "[factor_plan]", float, double) {
+    using namespace admiral::detail;
+    std::size_t split = 0, no_chain = 0;
+    for (std::size_t N = BASE_MODEL_NMAX + 1; N <= 6000; ++N) {
+        const bool chain = dif_chain_shape_ok<TestType>(N, dif_elected_chain_relaxed<TestType>(N));
+        if (!four_step_supported(N)) {
+            no_chain += !chain;
+            continue;
+        }
+        ++split;
+        CAPTURE(N);
+        REQUIRE(lpf_nfac(N)[1] > 1);
+        REQUIRE(chain);
+    }
+    // A trimmed catalog can have no such length.
+    CHECK((split > 0 || !is_codelet_catalog(kFourStepLeafMax)));
+    // Control: a length with a prime factor above the dif radices has no chain.
+    CHECK(no_chain > 0);
+    std::printf("four_step lengths past %zu: %zu, all with a relaxed chain; %zu other lengths have "
+                "none\n",
+                BASE_MODEL_NMAX, split, no_chain);
 }
 
 TEMPLATE_TEST_CASE("baked elected chain table rows match this build's live election",
@@ -304,11 +359,11 @@ TEMPLATE_TEST_CASE("DIF factor planner elects over more than 128 divisors", "[fa
                    double) {
     using namespace admiral::detail;
     constexpr std::size_t N = 110880;
-    const std::vector<std::size_t> divs = ascending_divisors(N);
+    std::vector<std::size_t> divs; // the reference: every d that divides N
+    for (std::size_t d = 1; d <= N; ++d)
+        if (N % d == 0)
+            divs.push_back(d);
     REQUIRE(divs.size() == 144);
-    REQUIRE(std::is_sorted(divs.begin(), divs.end()));
-    for (const std::size_t d : divs)
-        REQUIRE(N % d == 0);
 
     std::size_t stack[128];
     REQUIRE(ascending_divisors_into(N, stack, 128) == 0);

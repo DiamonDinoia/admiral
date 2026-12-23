@@ -17,7 +17,7 @@ using codelet_catalog_seq = @ADM_CODELET_SEQUENCE@;
 
 // The catalog extras, the sparse sizes outside the dense range. Every dispatch below tests them
 // first, in a compare chain, so its poet::dispatch stays a dense jump table (appending them to the
-// sequence degrades it to a compare chain: +12-14 cyc every call).
+// sequence degrades it to a compare chain).
 using codelet_extras_seq = @ADM_CODELET_EXTRAS_SEQUENCE@;
 
 // The compare chain: f(std::integral_constant<std::size_t, E>{}) for the extra E equal to N.
@@ -27,26 +27,34 @@ ADM_ALWAYS_INLINE bool codelet_extra(std::size_t N, F f, std::integer_sequence<s
     return ((N == E && f(std::integral_constant<std::size_t, E>{})) || ...);
 }
 
-// Functor: turn the runtime N into the compile-time codelet_apply<N> call.
-template<typename T, bool Forward>
-struct codelet_apply_invoke {
-    template<std::size_t N>
-    void operator()(const std::complex<T>* in, std::complex<T>* out) const {
-        codelet_apply<N, T, Forward>(in, out);
+// Functor: turn the runtime N into the compile-time body call. An N above Max gets no arm.
+template<std::size_t Max, typename F>
+struct catalog_arm : F {
+    template<std::size_t N, typename... A>
+    void operator()(A... args) const {
+        if constexpr (N <= Max) F::operator()(std::integral_constant<std::size_t, N>{}, args...);
     }
 };
 
-template<typename T, bool Forward>
-void codelet_dispatch(const std::complex<T>* in, std::complex<T>* out, std::size_t N) {
+// Calls body(std::integral_constant<std::size_t, N>{}, args...) for the catalog size N, and does
+// nothing on a miss. The dense-jump-table + extras-if-chain shape is the same for every caller. Max
+// is the largest size with an arm. The col and tile codelets stop at kFourStepLeafMax. They are
+// never asked for a larger extra, and an arm there would burn compile time. Such an extra falls
+// through to the jump table, which misses.
+template<std::size_t Max = ~std::size_t{0}, typename F, typename... A>
+ADM_ALWAYS_INLINE void catalog_dispatch(std::size_t N, F body, A... args) {
     const auto extra = [&](auto e) {
         constexpr std::size_t E = e;
-        codelet_apply<E, T, Forward>(in, out);
-        return true;
+        if constexpr (E <= Max) body(e, args...);
+        return E <= Max;
     };
     if (codelet_extra(N, extra, codelet_extras_seq{})) return;
-    poet::dispatch(codelet_apply_invoke<T, Forward>{},
-                   poet::dispatch_param<codelet_catalog_seq>{N},
-                   in, out);
+    poet::dispatch(catalog_arm<Max, F>{body}, poet::dispatch_param<codelet_catalog_seq>{N}, args...);
+}
+
+template<typename T, bool Forward>
+void codelet_dispatch(const std::complex<T>* in, std::complex<T>* out, std::size_t N) {
+    catalog_dispatch(N, [](auto n, auto... a) { codelet_apply<n, T, Forward>(a...); }, in, out);
 }
 
 template<typename T, bool Forward>
@@ -97,52 +105,25 @@ codelet_scaled_fn_t<T> codelet_scaled_fn(std::size_t N) {
 template codelet_scaled_fn_t<float>  codelet_scaled_fn<float >(std::size_t);
 template codelet_scaled_fn_t<double> codelet_scaled_fn<double>(std::size_t);
 
-// Lanes-as-lines twin. Same dense-jump-table + extras-if-chain shape.
-template<typename T, bool Forward>
-struct codelet_apply_many_invoke {
-    template<std::size_t N>
-    void operator()(std::complex<T>* data, std::size_t nlines, std::size_t stride, T fct) const {
-        codelet_apply_many<N, T, Forward>(data, nlines, stride, fct);
-    }
-};
-
+// In-place batch codelet: transforms nlines lines of catalog length N, one lane per line.
+// Inputs: data holds the lines `stride` complex elements apart, fct scales every output.
+// Output: data. A length outside the catalog transforms nothing. Needed by
+// plan_impl::execute_many and by the row pass of the n-D plans.
 template<typename T, bool Forward>
 void codelet_dispatch_many(std::complex<T>* data, std::size_t nlines, std::size_t stride,
                            std::size_t N, T fct) {
-    const auto extra = [&](auto e) {
-        constexpr std::size_t E = e;
-        codelet_apply_many<E, T, Forward>(data, nlines, stride, fct);
-        return true;
-    };
-    if (codelet_extra(N, extra, codelet_extras_seq{})) return;
-    poet::dispatch(codelet_apply_many_invoke<T, Forward>{},
-                   poet::dispatch_param<codelet_catalog_seq>{N},
-                   data, nlines, stride, fct);
+    catalog_dispatch(N, [](auto n, auto... a) { codelet_apply_many<n, T, Forward>(a...); },
+                     data, nlines, stride, fct);
 }
 
-// Out-of-place lanes-as-lines twin. Same dense-jump-table + extras-if-chain shape.
-template<typename T, bool Forward>
-struct codelet_apply_many_oop_invoke {
-    template<std::size_t N>
-    void operator()(const std::complex<T>* in, std::complex<T>* out, std::size_t nlines,
-                    std::size_t in_stride, std::size_t out_stride, T fct) const {
-        codelet_apply_many_oop<N, T, Forward>(in, out, nlines, in_stride, out_stride, fct);
-    }
-};
-
+// Out-of-place form of codelet_dispatch_many: reads nlines lines from `in` (`in_stride` apart)
+// and writes them to `out` (`out_stride` apart). Needed by the row pass of the n-D plans.
 template<typename T, bool Forward>
 void codelet_dispatch_many_oop(const std::complex<T>* in, std::complex<T>* out,
                                std::size_t nlines, std::size_t in_stride,
                                std::size_t out_stride, std::size_t N, T fct) {
-    const auto extra = [&](auto e) {
-        constexpr std::size_t E = e;
-        codelet_apply_many_oop<E, T, Forward>(in, out, nlines, in_stride, out_stride, fct);
-        return true;
-    };
-    if (codelet_extra(N, extra, codelet_extras_seq{})) return;
-    poet::dispatch(codelet_apply_many_oop_invoke<T, Forward>{},
-                   poet::dispatch_param<codelet_catalog_seq>{N},
-                   in, out, nlines, in_stride, out_stride, fct);
+    catalog_dispatch(N, [](auto n, auto... a) { codelet_apply_many_oop<n, T, Forward>(a...); },
+                     in, out, nlines, in_stride, out_stride, fct);
 }
 
 template void codelet_dispatch_many<float,  true >(std::complex<float>*,  std::size_t, std::size_t, std::size_t, float);
@@ -155,66 +136,30 @@ template void codelet_dispatch_many_oop<float,  false>(const std::complex<float>
 template void codelet_dispatch_many_oop<double, true >(const std::complex<double>*, std::complex<double>*, std::size_t, std::size_t, std::size_t, std::size_t, double);
 template void codelet_dispatch_many_oop<double, false>(const std::complex<double>*, std::complex<double>*, std::size_t, std::size_t, std::size_t, std::size_t, double);
 
-// Column-codelet dispatch (ND col axis). Same dense-jump-table + extras-if-chain shape as its
-// siblings: a catalog extra at or below the col cap of 64 (every sanitizer catalog keeps 45) is
-// outside the dense range, so without the chain poet::dispatch would miss it and transform
-// nothing. Col instantiations stop at 64, so the chain covers every extra the col route can meet.
-template<typename T>
-struct col_codelet_invoke {
-    template<std::size_t N>
-    void operator()(bool forward, const std::complex<T>* in, std::size_t in_inner,
-                    std::complex<T>* out, std::size_t out_inner, std::size_t ncols,
-                    T scale) const {
-        // An extra past 64 gets no col arm: the col route never asks for it
-        // (gated at kFourStepLeafMax), and instantiating there would burn compile time.
-        if constexpr (N <= kFourStepLeafMax) {
-            if (forward) col_codelet_apply<N, T, true >(in, in_inner, out, out_inner, ncols, scale);
-            else         col_codelet_apply<N, T, false>(in, in_inner, out, out_inner, ncols, scale);
-        }
-    }
-};
-
+// Column-codelet dispatch (ND col axis). A catalog extra at or below the col cap of 64 (every
+// sanitizer catalog keeps 45) is outside the dense range, so without the chain poet::dispatch would
+// miss it and transform nothing. Col instantiations stop at 64, so the chain covers every extra
+// the col route can meet.
 template<typename T>
 void col_codelet_dispatch(bool forward, const std::complex<T>* in, std::size_t in_inner,
                           std::complex<T>* out, std::size_t out_inner, std::size_t ncols,
                           std::size_t N, T scale) {
-    // An extra past 64 has no col codelet: the lambda returns false, so N falls through.
-    const auto extra = [&](auto e) {
-        constexpr std::size_t E = e;
-        col_codelet_invoke<T>{}.template operator()<E>(forward, in, in_inner, out, out_inner,
-                                                       ncols, scale);
-        return E <= kFourStepLeafMax;
-    };
-    if (codelet_extra(N, extra, codelet_extras_seq{})) return;
-    poet::dispatch(col_codelet_invoke<T>{}, poet::dispatch_param<codelet_catalog_seq>{N},
-                   forward, in, in_inner, out, out_inner, ncols, scale);
+    catalog_dispatch<kFourStepLeafMax>(N, [](auto n, bool fwd, auto... a) {
+        if (fwd) col_codelet_apply<n, T, true >(a...);
+        else     col_codelet_apply<n, T, false>(a...);
+    }, forward, in, in_inner, out, out_inner, ncols, scale);
 }
 
 template void col_codelet_dispatch<float >(bool, const std::complex<float>*,  std::size_t, std::complex<float>*,  std::size_t, std::size_t, std::size_t, float);
 template void col_codelet_dispatch<double>(bool, const std::complex<double>*, std::size_t, std::complex<double>*, std::size_t, std::size_t, std::size_t, double);
 
 // Tile-codelet dispatch (r2c/c2r W-row tiles): the same catalog and the same cap of 64 as the
-// col dispatch, so an extra at or below 64 takes the chain and nothing past 64 gets an arm.
-template<typename T>
-struct tile_codelet_invoke {
-    template<std::size_t N>
-    void operator()(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
-                    xsimd::batch<T>* yre, xsimd::batch<T>* yim) const {
-        if constexpr (N <= kFourStepLeafMax) tile_codelet_apply<N, T>(xre, xim, yre, yim);
-    }
-};
-
+// col dispatch.
 template<typename T>
 void tile_codelet_dispatch(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
                            xsimd::batch<T>* yre, xsimd::batch<T>* yim, std::size_t N) {
-    const auto extra = [&](auto e) {
-        constexpr std::size_t E = e;
-        tile_codelet_invoke<T>{}.template operator()<E>(xre, xim, yre, yim);
-        return E <= kFourStepLeafMax;
-    };
-    if (codelet_extra(N, extra, codelet_extras_seq{})) return;
-    poet::dispatch(tile_codelet_invoke<T>{}, poet::dispatch_param<codelet_catalog_seq>{N},
-                   xre, xim, yre, yim);
+    catalog_dispatch<kFourStepLeafMax>(N, [](auto n, auto... a) { tile_codelet_apply<n, T>(a...); },
+                                       xre, xim, yre, yim);
 }
 
 template void tile_codelet_dispatch<float >(const xsimd::batch<float>*,  const xsimd::batch<float>*,  xsimd::batch<float>*,  xsimd::batch<float>*,  std::size_t);

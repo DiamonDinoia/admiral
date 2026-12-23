@@ -250,21 +250,20 @@ inline constexpr std::size_t kManyUnroll =
 
 // The fused gather holds 2W batches live per block, so the whole codelet needs 2 * ceil(N / W) * W
 // of them, which is the same 2N <= regs bound flat_leaf uses. Past it gcc runs out of vector
-// registers and lowers xsimd::transpose through the stack: at N = 32, W = 8 the shuffles fall
-// 386 -> 2 and the stack traffic rises 135 -> 366 memory operations, which costs 19% on 2d_32.
+// registers and lowers xsimd::transpose through the stack.
 template<unsigned N, typename V>
 inline constexpr bool kManyXpose =
     2 * V::size * ((N + V::size - 1) / V::size) <= poet::vector_register_count();
 
-// The fused gather is one transpose per row group where the split gather priced two plane
-// transposes plus a per-row deinterleave pair, so at N = 2/4 the block costs less than the
-// scalar per-line fallback this exclusion was written for.
+// Whether the blocked arm serves N at width V. The fused gather is one transpose per row
+// group, so at N = 2 and 4 the block costs less than the scalar per-line fallback when the
+// transpose fits the register file (kManyXpose).
 template<unsigned N, typename V>
 inline constexpr bool kManyBlocked =
     kManyXpose<N, V> || (N != 2 && N != 4);
 
 // ADM_NOINLINE is load-bearing: `fwd` arrives as a constant from each leaf wrapper, so a compiler
-// free to inline this body would fold it and re-specialise, putting back the copy the merge cut.
+// free to inline this body would fold it and re-specialise, giving each direction its own copy.
 template<unsigned N, typename T>
 ADM_NOINLINE void codelet_many_body(const std::complex<T>* in, std::complex<T>* out,
                                     std::size_t nlines, std::size_t in_stride,
@@ -361,10 +360,12 @@ inline constexpr bool kManyNarrow<N, void> = false;
 // One block of V::size lines. V-generic so a batch narrower than the native one serves it with the
 // same text: every helper it calls takes its width from V::size, not from xsimd::batch<T>::size.
 // Scaled folds the unit-scale multiply out of the scatter; at inverse the fi = -fct plane cannot
-// be elided, so the static arm's predicate is Forward && fct == 1.
-template<unsigned N, typename T, bool Forward, bool Scaled, typename V>
+// be elided, so the static arm's predicate is Forward && fct == 1. With Partial the split-gather
+// arm takes a line count below V::size, see codelet_many_static.
+template<unsigned N, typename T, bool Forward, bool Scaled, typename V, bool Partial = false>
 ADM_ALWAYS_INLINE void codelet_many_block(const T* ibase, T* obase, std::size_t in_stride,
-                                          std::size_t out_stride, V fr, V fi) {
+                                          std::size_t out_stride, V fr, V fi,
+                                          std::size_t lines = V::size) {
     constexpr std::size_t W = V::size;
     constexpr std::size_t kBlocks = (N + W - 1) / W;
     V re[N], im[N], yr[N], yi[N];
@@ -400,10 +401,14 @@ ADM_ALWAYS_INLINE void codelet_many_block(const T* ibase, T* obase, std::size_t 
             constexpr std::size_t j0 = B * W;
             constexpr std::size_t cols = (N - j0 < W) ? N - j0 : W;
             V rb[W], ib[W];
-            for (std::size_t l = 0; l < W; ++l)
-                aos_deinterleave_masked<(2 * cols > W), T>(
-                    ibase + l * 2 * in_stride + 2 * j0, rb[l], ib[l],
-                    aos_ct_masks<cols, T>{});
+            // Lanes past the line count repeat the last live line, never uninitialised memory
+            // and never an out-of-range read: the transpose puts the line index in the lane
+            // index, so those lanes carry real finite input whose results are never stored.
+            for (std::size_t l = 0; l < W; ++l) {
+                const std::size_t ll = !Partial || l < lines ? l : lines - 1;
+                aos_deinterleave_masked<(2 * cols > W), T>(ibase + ll * 2 * in_stride + 2 * j0,
+                                                           rb[l], ib[l], aos_ct_masks<cols, T>{});
+            }
             xsimd::transpose(rb, rb + W);
             xsimd::transpose(ib, ib + W);
             poet::static_for<0, cols>([&](auto J) {
@@ -428,7 +433,7 @@ ADM_ALWAYS_INLINE void codelet_many_block(const T* ibase, T* obase, std::size_t 
             });
             xsimd::transpose(tr, tr + W);
             xsimd::transpose(ti, ti + W);
-            for (std::size_t l = 0; l < W; ++l)
+            for (std::size_t l = 0; l < (Partial ? lines : W); ++l)
                 aos_interleave_prefix<cols, T, V>(obase + l * 2 * out_stride + 2 * j0,
                                                   tr[l], ti[l]);
         });
@@ -471,7 +476,7 @@ void codelet_many_static(const std::complex<T>* in, std::complex<T>* out,
     // Only where the NATIVE width already runs a blocked arm. Where it does not, a narrow rung
     // introduces an arm family the native path lacks: at N=32 f32 the native arm is split-gather
     // while W/2 reaches kFlatRow, and instantiating it moves gcc's inline budget over the whole TU
-    // (the native block body outlines into .isra clones), costing 8.6% at 32^2 -- a cell where the
+    // (the native block body outlines into .isra clones) and slows 32^2, a cell where the
     // ladder cannot execute. f32 N=32 is the only pair this excludes at v4.
     poet::static_for<1, bit_width(W)>([&](auto S) {
         constexpr std::size_t Wv = W >> S;
@@ -497,54 +502,13 @@ void codelet_many_static(const std::complex<T>* in, std::complex<T>* out,
     // aos_deinterleave_masked take no Batch parameter, so no narrower width reaches them. One
     // native-width block with a runtime line bound does, because the width never changes. The
     // block costs kBlocks column blocks of W lanes whatever the line count, so it needs both a
-    // remainder of half a block and a block cost of two column blocks to pay: at 20^2 f32 (4 lines
-    // left of 16) it loses 1.14x, at 24/28/30^2 f32 (kBlocks 2) it wins 1.24/1.12/1.34x, and at
-    // 20^2 and 24^2 f64 (kBlocks 3) it loses 1.10x and 1.02x.
+    // remainder of half a block and a block cost of two column blocks to pay.
     if constexpr (kManyBlocked<N, V> && !kManyNarrow<N, V> && (N + W - 1) / W == 2) {
-        constexpr std::size_t kBlocks = (N + W - 1) / W;
         if (r < nlines && 2 * (nlines - r) >= W) {
-            const std::size_t lines = nlines - r;
-            const V fr(fct), fi(Forward ? fct : -fct);
-            const T* ibase = reinterpret_cast<const T*>(in + r * in_stride);
-            T* obase = reinterpret_cast<T*>(out + r * out_stride);
-            V re[N], im[N], yr[N], yi[N];
-            poet::static_for<0, kBlocks>([&](auto B) {
-                constexpr std::size_t j0 = B * W;
-                constexpr std::size_t cols = (N - j0 < W) ? N - j0 : W;
-                V rb[W], ib[W];
-                // Lanes past the line count repeat the last live line, never uninitialised memory
-                // and never an out-of-range read: the transpose puts the line index in the lane
-                // index, so those lanes carry real finite input whose results are never stored.
-                for (std::size_t l = 0; l < W; ++l) {
-                    const std::size_t ll = l < lines ? l : lines - 1;
-                    aos_deinterleave_masked<(2 * cols > W), T>(
-                        ibase + ll * 2 * in_stride + 2 * j0, rb[l], ib[l],
-                        aos_ct_masks<cols, T>{});
-                }
-                xsimd::transpose(rb, rb + W);
-                xsimd::transpose(ib, ib + W);
-                poet::static_for<0, cols>([&](auto J) {
-                    re[j0 + J] = rb[J];
-                    im[j0 + J] = Forward ? ib[J] : -ib[J];
-                });
-            });
-            kernel_batched<N, T, true, V>::apply(re, im, 1, yr, yi);
-            poet::static_for<0, kBlocks>([&](auto B) {
-                constexpr std::size_t j0 = B * W;
-                constexpr std::size_t cols = (N - j0 < W) ? N - j0 : W;
-                V tr[W], ti[W];
-                poet::static_for<0, W>([&](auto J) {
-                    constexpr std::size_t j = J;
-                    constexpr std::size_t k = (j < cols) ? IC<B * W>{} + j : 0;
-                    tr[J] = yr[k] * fr;
-                    ti[J] = yi[k] * fi;
-                });
-                xsimd::transpose(tr, tr + W);
-                xsimd::transpose(ti, ti + W);
-                for (std::size_t l = 0; l < lines; ++l)
-                    aos_interleave_prefix<cols, T, V>(obase + l * 2 * out_stride + 2 * j0,
-                                                      tr[l], ti[l]);
-            });
+            codelet_many_block<N, T, Forward, true, V, true>(
+                reinterpret_cast<const T*>(in + r * in_stride),
+                reinterpret_cast<T*>(out + r * out_stride), in_stride, out_stride, V(fct),
+                V(Forward ? fct : -fct), nlines - r);
             r = nlines;
         }
     }
@@ -560,7 +524,7 @@ void codelet_apply_many_oop(const std::complex<T>* in, std::complex<T>* out,
                             std::size_t nlines, std::size_t in_stride,
                             std::size_t out_stride, T fct) {
     // The AoS-granule dialect serves its (measured, closed-list) admission set and
-    // leaves; every other (N, T, ISA) falls through to the unchanged SoA arms.
+    // leaves; every other (N, T, ISA) falls through to the SoA arms.
     if constexpr (granule_rows_admit_v<N, T>) {
         granule_apply_rows_oop<N, T, Forward>(in, out, nlines, in_stride, out_stride, fct);
         return;
@@ -571,11 +535,10 @@ void codelet_apply_many_oop(const std::complex<T>* in, std::complex<T>* out,
         codelet_many_static<N, T, Forward>(in, out, nlines, in_stride, out_stride, fct);
 }
 
-
 // In place is the out-of-place body with one buffer. Every block reads all W lines of its own
 // column range before the kernel runs and writes only that same range, so no write can precede a
 // read it feeds, and the residual loop already transforms line r onto itself. Forwarding costs one
-// extra stride argument and removes a 54 KB near-duplicate of the body above from every catalog TU.
+// extra stride argument and avoids a second near-duplicate body in every catalog TU.
 template<unsigned N, typename T, bool Forward>
 void codelet_apply_many(std::complex<T>* data, std::size_t nlines, std::size_t stride, T fct) {
     codelet_apply_many_oop<N, T, Forward>(data, data, nlines, stride, stride, fct);
@@ -658,7 +621,7 @@ ADM_NOINLINE void col_codelet_narrow(const std::complex<T>* in, std::size_t in_i
 }
 
 // ADM_NOINLINE is load-bearing: `fwd` arrives as a constant from each leaf wrapper, so a compiler
-// free to inline this body would fold it and re-specialise, putting back the copy the merge cut.
+// free to inline this body would fold it and re-specialise, giving each direction its own copy.
 template<unsigned N, typename T>
 ADM_NOINLINE void col_codelet_body(const std::complex<T>* in, std::size_t in_inner,
                                    std::complex<T>* out, std::size_t out_inner,

@@ -20,6 +20,8 @@
 namespace admiral {
 namespace detail {
 
+// Bytes. measured: SPR, 2026-12-22, for all of L2 at one thread. Half of L2 loses 12 of 40 cells by
+// up to 45%. guess: the 1/6 of L3, no receipt.
 [[nodiscard]] inline std::size_t col_cache_budget(std::size_t nthreads) {
     const cache_bytes& cc = cpu_cache();
     const std::size_t nt = std::max<std::size_t>(1, nthreads);
@@ -29,15 +31,20 @@ namespace detail {
     return cc.l3 == 0 ? cc.l2 : std::min(cc.l2, (cc.l3 / 6) / sharing);
 }
 
+// Tiles. guess: no sweep.
 inline constexpr std::size_t kTilesPerWorker = 4;
 // Floor on a col_dif tile row (bt elements contiguous at the axis stride). Below it the per-row
 // cost (prologue, prefetch ramp, DRAM page open) is not amortized. The wider tile spills the
 // scratch out of L2, which pays back only while the rows come from DRAM: hence the L3 test.
+// Bytes. measured: Genoa, Rome, 2026-09-06.
 inline constexpr std::size_t kColDifMinRowBytes = 2048;
+
+// Reals of T per column element. guess: no receipt.
+inline constexpr std::size_t kColRealsPerElem = 6;
 
 template<typename T>
 [[nodiscard]] inline std::size_t col_budget_block(std::size_t len, std::size_t nthreads) {
-    constexpr std::size_t per_col = 6 * sizeof(T);
+    constexpr std::size_t per_col = kColRealsPerElem * sizeof(T);
     return len == 0 ? 0 : col_cache_budget(nthreads) / (len * per_col);
 }
 
@@ -45,7 +52,7 @@ template<typename T>
 // with row stride B, and a B that is not a multiple of W starts most rows off a vector boundary.
 // A run that is not a multiple of W leaves its remainder columns to a last tile of their own.
 // A col codelet works on the lines in place (scratch false): no plane, so the whole run stays.
-// The lines the dispatch touches are src and dst, one array in place. When they are l2_resident
+// The lines the dispatch touches are src and dst, one array in place. When they fit (fits_l2_half)
 // but they and the scratch of the tile (4 * sizeof(T) * len bytes per column) are not, the
 // scratch pushes the array out of L2. The tile then keeps its scratch in L1.
 template<typename T>
@@ -57,11 +64,12 @@ template<typename T>
     std::size_t bt = col_budget_block<T>(len, nthreads);
     constexpr std::size_t elem = sizeof(std::complex<T>);
     const std::size_t bytes = len * run_len * nruns * elem;
-    if (bytes > cpu_cache().l3) bt = std::max(bt, kColDifMinRowBytes / elem);
+    if (!fits_l3(bytes))
+        bt = std::max(bt, kColDifMinRowBytes / elem);
     const std::size_t touched = in_place ? bytes : 2 * bytes;
     const std::size_t scratch_col = 4 * sizeof(T) * len;
-    if (scratch && l2_resident(touched) &&
-        !l2_resident(touched + scratch_col * std::min(bt, run_len)))
+    if (scratch && fits_l2_half(touched) &&
+        !fits_l2_half(touched + scratch_col * std::min(bt, run_len)))
         bt = std::min(bt, cpu_cache().l1d / scratch_col);
     if (nthreads > 1) {
         const std::size_t tiles = (kTilesPerWorker * nthreads + nruns - 1) / nruns;
@@ -192,14 +200,11 @@ void col_dif_dispatch(bool forward, std::complex<T>* data,
                       const dif_twiddle_set<T>& dtw, T scale_val = T(1),
                       const std::complex<T>* first_src = nullptr,
                       std::size_t first_src_stride = 0, bool first_src_lines = false) {
-    if (forward)
-        col_dif_execute_ws<T, true>(data, axis_extent, axis_stride, batch_count, cc0re, cc0im,
-                                    cc1re, cc1im, dtw, scale_val, first_src, first_src_stride,
-                                    first_src_lines);
-    else
-        col_dif_execute_ws<T, false>(data, axis_extent, axis_stride, batch_count, cc0re, cc0im,
-                                     cc1re, cc1im, dtw, scale_val, first_src, first_src_stride,
-                                     first_src_lines);
+    with_direction(forward, [&](auto fwd) {
+        col_dif_execute_ws<T, fwd>(data, axis_extent, axis_stride, batch_count, cc0re, cc0im, cc1re,
+                                   cc1im, dtw, scale_val, first_src, first_src_stride,
+                                   first_src_lines);
+    });
 }
 
 extern template void col_dif_execute_ws<float, true>(

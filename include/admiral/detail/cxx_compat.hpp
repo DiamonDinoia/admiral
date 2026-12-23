@@ -54,18 +54,13 @@
 #endif
 
 // The compiler pragmas of the library. ADM_FP_PRECISE_BEGIN/END: the precise fp model for a
-// region on cl and clang-cl. ADM_RESET_FP_OPTIONS: gcc only, see simd.hpp.
+// region on cl and clang-cl.
 #if defined(_MSC_VER)
 #  define ADM_FP_PRECISE_BEGIN __pragma(float_control(precise, on, push))
 #  define ADM_FP_PRECISE_END __pragma(float_control(pop))
 #else
 #  define ADM_FP_PRECISE_BEGIN
 #  define ADM_FP_PRECISE_END
-#endif
-#if defined(__GNUC__) && !defined(__clang__)
-#  define ADM_RESET_FP_OPTIONS _Pragma("GCC reset_options")
-#else
-#  define ADM_RESET_FP_OPTIONS
 #endif
 
 #if defined(__x86_64__) || defined(__i386__)
@@ -150,7 +145,6 @@ public:
     constexpr iterator end() const noexcept { return p_ + n_; }
     constexpr T* data() const noexcept { return p_; }
     constexpr std::size_t size() const noexcept { return n_; }
-    constexpr std::size_t size_bytes() const noexcept { return n_ * sizeof(T); }
     constexpr bool empty() const noexcept { return n_ == 0; }
     constexpr T& back() const noexcept { return p_[n_ - 1]; }
     constexpr T& operator[](std::size_t i) const noexcept { return p_[i]; }
@@ -292,12 +286,8 @@ namespace numbers {
 namespace impl {
 inline constexpr long double pi_ld = 3.141592653589793238462643383279502884L;
 inline constexpr long double sqrt2_ld = 1.414213562373095048801688724209698079L;
-inline constexpr long double ln2_ld = 0.693147180559945309417232121458176568L;
-inline constexpr long double log2e_ld = 1.442695040888963407359924681001892137L;
 }
 inline constexpr double pi = static_cast<double>(impl::pi_ld);
-inline constexpr double ln2 = static_cast<double>(impl::ln2_ld);
-inline constexpr double log2e = static_cast<double>(impl::log2e_ld);
 template <class T>
 inline constexpr T pi_v = static_cast<T>(impl::pi_ld);
 template <class T>
@@ -334,20 +324,6 @@ template <class T>
 }
 #endif
 
-#if defined(__cpp_lib_integer_comparison_functions) && \
-    __cpp_lib_integer_comparison_functions >= 202002L
-using std::cmp_less;
-#else
-template <class A, class B>
-[[nodiscard]] constexpr bool cmp_less(A a, B b) noexcept {
-    if constexpr (std::is_signed_v<A> == std::is_signed_v<B>) return a < b;
-    else if constexpr (std::is_signed_v<A>)
-        return a < 0 || static_cast<std::make_unsigned_t<A>>(a) < b;
-    else
-        return b >= 0 && a < static_cast<std::make_unsigned_t<B>>(b);
-}
-#endif
-
 template <class T>
 inline constexpr bool is_simd_precision_v =
     std::is_same_v<T, float> || std::is_same_v<T, double>;
@@ -362,6 +338,13 @@ template <class It, class V>
 
 template <std::size_t N>
 using IC = std::integral_constant<std::size_t, N>;
+
+// Calls f(std::true_type{}) when forward, else f(std::false_type{}): a run-time direction
+// as a constant. The two calls must return one type.
+template<typename F>
+decltype(auto) with_direction(bool forward, F&& f) {
+    return forward ? f(std::true_type{}) : f(std::false_type{});
+}
 
 // A cast between two integer types that are one type on some targets (size_t and unsigned on
 // 32-bit, ptrdiff_t and int). A static_cast written inline is a -Wuseless-cast error there.

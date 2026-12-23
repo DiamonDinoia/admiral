@@ -3,21 +3,7 @@
 namespace admiral::detail {
 
 // inst_dif_thunks_ip.cpp.in compiles these seven pass bodies. Its comment gives the reason.
-extern template void dif_tape_step_body<@T@, 29, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                       const dif_step<@T@>&, const dif_rt<@T@>&);
-extern template void dif_tape_step_body<@T@, 43, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                       const dif_step<@T@>&, const dif_rt<@T@>&);
-extern template void dif_tape_step_body<@T@, 59, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                       const dif_step<@T@>&, const dif_rt<@T@>&);
-extern template void dif_tape_step_body<@T@, 71, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                       const dif_step<@T@>&, const dif_rt<@T@>&);
-extern template void dif_tape_step_body<@T@, 73, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                       const dif_step<@T@>&, const dif_rt<@T@>&);
-extern template void dif_tape_step_body<@T@, 83, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                       const dif_step<@T@>&, const dif_rt<@T@>&);
-extern template void dif_tape_step_body<@T@, 97, true>(const @T@*, const @T@*, @T@*, @T@*,
-                                                       const dif_step<@T@>&, const dif_rt<@T@>&);
-
+@ADM_RADIX_BLOCK@
 template auto dif_thunk<@T@>::chiplet(std::size_t) -> fn_t;
 
 }

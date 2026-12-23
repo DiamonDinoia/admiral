@@ -16,13 +16,7 @@
 
 namespace admiral::detail {
 
-enum class base_form : std::uint8_t { codelet, iterative_dif, good_thomas,
-                                      four_step, four_step_batched, rader, bluestein };
-
-struct base_cost_entry {
-    float cyc;
-    base_form form;
-};
+enum class base_form : std::uint8_t { iterative_dif, four_step, rader, bluestein };
 
 inline constexpr std::size_t BASE_MODEL_NMIN = 2;
 inline constexpr std::size_t BASE_MODEL_NMAX = 512;
@@ -55,29 +49,6 @@ template<typename T, std::size_t K>
     return f;
 }
 
-// One straight-line kernel of length n, priced on the measured leaf table.
-struct codelet {
-    static constexpr base_form tag = base_form::codelet;
-    static constexpr double bias = 1.3585945271309894;
-    static constexpr std::array<double, 9> w = {
-        0.09012900452310776, 0.4623839845795388, 0.016749058074134262, 0.0, 0.0,
-        0.05032943800346652, 0.0, 0.0, -0.09695976468665471,
-    };
-    template<typename T>
-    [[nodiscard]] static constexpr std::array<double, 9> features(std::size_t n) {
-        using e = env<T>;
-        const auto [lpf, nfac] = lpf_nfac(n);
-        return with_tail<T>(std::array<double, 6>{
-            ct_log2(double(n)),
-            ct_log2(leaf_cost_cyc<T>(n)),
-            e::vec(n),
-            e::waste(n),
-            double(nfac),
-            ct_log2(double(lpf)),
-        });
-    }
-};
-
 // The DIF pass chain, priced on chain_work: the cheapest radix path over n's divisors.
 struct iterative_dif {
     static constexpr base_form tag = base_form::iterative_dif;
@@ -98,33 +69,6 @@ struct iterative_dif {
             double(nfac),
             ct_log2(double(lpf)),
             e::waste(lpf),
-        });
-    }
-};
-
-// The prime factor split at balanced_split(n), priced on both sub-transform lengths.
-struct good_thomas {
-    static constexpr base_form tag = base_form::good_thomas;
-    static constexpr double bias = 2.983103271700825;
-    static constexpr std::array<double, 13> w = {
-        0.16284464352859548, 0.0, 0.0, 0.0, 0.0, 0.05706582467934254, 0.0, 0.0,
-        0.06555959451265599, 0.09163401180507977, 0.0, 0.0, -0.07370091659046954,
-    };
-    template<typename T>
-    [[nodiscard]] static constexpr std::array<double, 13> features(std::size_t n) {
-        using e = env<T>;
-        const auto [n1, n2] = balanced_split(n);
-        return with_tail<T>(std::array<double, 10>{
-            ct_log2(double(n)),
-            e::vec(n1) * double(n2) / double(n1),
-            double(n2) * e::vec(n1),
-            double(n1) * e::vec(n2),
-            ct_log2(double(n1)),
-            ct_log2(double(n2)),
-            e::waste(n1),
-            e::waste(n2),
-            double(n) / e::W,
-            ct_log2(four_step_cost<T>(n1, n2)),
         });
     }
 };
@@ -210,7 +154,7 @@ struct bluestein {
     }
 };
 
-using forms = std::tuple<codelet, iterative_dif, good_thomas, four_step, rader, bluestein>;
+using forms = std::tuple<iterative_dif, four_step, rader, bluestein>;
 inline constexpr std::size_t NFORM = std::tuple_size_v<forms>;
 
 // Predicted ln(cycles) for form M at length n: bias + w . features.
@@ -243,19 +187,6 @@ struct base_model_ranking {
     std::size_t count = 0;
     float best_cyc = -1.f;
 };
-
-[[nodiscard]] constexpr const char* base_form_name(base_form f) noexcept {
-    switch (f) {
-    case base_form::codelet:           return "codelet";
-    case base_form::iterative_dif:     return "iterative_dif";
-    case base_form::good_thomas:       return "good_thomas";
-    case base_form::four_step:         return "four_step";
-    case base_form::four_step_batched: return "four_step_batched";
-    case base_form::rader:             return "rader";
-    case base_form::bluestein:         return "bluestein";
-    }
-    return "?";
-}
 
 // Every form scored at n, cheapest first. best_cyc is exp() of the winner, so it is in cycles.
 template<typename T>
@@ -302,13 +233,4 @@ template<typename T>
 [[nodiscard]] inline const base_model_ranking& base_route_ranking(std::size_t n) {
     return base_rank_tab<T>[n <= BASE_MODEL_NMAX ? n : 0];
 }
-
-// The cheapest form at n and its predicted cycles; cyc is -1 outside 2..512.
-template<typename T>
-[[nodiscard]] inline base_cost_entry base_cost_for(std::size_t n) noexcept {
-    const auto& r = base_route_ranking<T>(n);
-    if (r.count == 0) return {-1.f, base_form::codelet};
-    return {r.best_cyc, r.form[0]};
-}
-
 }

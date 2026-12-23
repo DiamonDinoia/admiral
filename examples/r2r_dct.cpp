@@ -12,7 +12,7 @@ int main() {
 
     admiral::plan_r2r<double> dct2(n, admiral::r2r_kind::dct2);
     dct2.forward(in, out);
-    dct2.inverse(out, in);
+    dct2.inverse(out, in, 1.0 / double(2 * n));
 
     double err = 0;
     for (std::size_t i = 0; i < n; ++i) err = std::max(err, std::abs(in[i] - input[i]));

@@ -63,7 +63,7 @@ TEMPLATE_TEST_CASE("DCT/DST match the direct sum in both directions", "[r2r]", f
             admiral::plan_r2r<TestType> p(N, kind);
             std::vector<TestType> y(N), rt(N);
             p.forward(x.data(), y.data());
-            p.inverse(y.data(), rt.data());
+            p.inverse(y.data(), rt.data(), TestType(1) / TestType(2 * N));
             CAPTURE(N, static_cast<int>(kind));
             CHECK(relerrtwonorm(oracle(kind, x), y) < r2r_tol<TestType>());
             CHECK(relerrtwonorm(x, rt) < r2r_tol<TestType>());
@@ -76,7 +76,8 @@ TEMPLATE_TEST_CASE("DCT/DST match the direct sum in both directions", "[r2r]", f
             admiral::plan_r2r<TestType> p(N, kind);
             std::vector<TestType> y(N), rt(N);
             p.forward(admiral::span<const TestType>(x), admiral::span<TestType>(y));
-            p.inverse(admiral::span<const TestType>(y), admiral::span<TestType>(rt));
+            p.inverse(admiral::span<const TestType>(y), admiral::span<TestType>(rt),
+                      TestType(1) / TestType(2 * N));
             CAPTURE(N, static_cast<int>(kind));
             CHECK(relerrtwonorm(oracle(kind, x), y) < r2r_tol<TestType>());
             CHECK(relerrtwonorm(x, rt) < r2r_tol<TestType>());
@@ -116,14 +117,15 @@ TEMPLATE_TEST_CASE("Threaded r2r equals the serial plan", "[r2r]", float, double
         std::vector<TestType> got(N * rows), want(N * rows), rt(N * rows);
         mt.forward(x.data(), got.data());
         st.forward(x.data(), want.data());
-        mt.inverse(got.data(), rt.data());
+        mt.inverse(got.data(), rt.data(), TestType(1) / TestType(2 * N));
         CAPTURE(static_cast<int>(kind));
         CHECK(relerrtwonorm(want, got) < r2r_tol<TestType>());
         CHECK(relerrtwonorm(x, rt) < r2r_tol<TestType>());
     }
 }
 
-TEMPLATE_TEST_CASE("r2r fct replaces the default scale", "[r2r]", float, double) {
+// fct scales the unnormalized kind in both directions, so a default call equals fct 1.
+TEMPLATE_TEST_CASE("r2r fct scales the unnormalized kind", "[r2r]", float, double) {
     constexpr std::size_t N = 24;
     const auto x = make_real_input<TestType>(N, 4242u);
     std::vector<TestType> a(N), b(N);
@@ -138,7 +140,11 @@ TEMPLATE_TEST_CASE("r2r fct replaces the default scale", "[r2r]", float, double)
     admiral::plan_r2r<TestType> p3(N, admiral::r2r_kind::dct3);
     p3.forward(x.data(), a.data());
     p3.forward(x.data(), b.data(), TestType(1));
-    for (std::size_t i = 0; i < N; ++i) CHECK(a[i] == static_cast<TestType>(2 * N) * b[i]);
+    CHECK(a == b);
+    p3.forward(x.data(), b.data(), TestType(3));
+    for (auto& v : a)
+        v *= TestType(3);
+    CHECK(relerrtwonorm(a, b) < r2r_tol<TestType>());
 }
 
 TEMPLATE_TEST_CASE("r2r runs in place", "[r2r]", float, double) {

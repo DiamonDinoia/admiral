@@ -4,6 +4,7 @@
 
 #include <admiral/detail/config.hpp>
 
+#include "cxx_compat.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -11,19 +12,16 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <variant>
 #include <vector>
-#include "cxx_compat.hpp"
 
 #include "base_cost_model.hpp"
 #include "bluestein.hpp"
-#include "debug.hpp"
 #include "dif_driver.hpp"
 #include "four_step.hpp"
 #include "four_step_large.hpp"
-#include "math.hpp"
 #include "good_thomas.hpp"
+#include "math.hpp"
 #include "rader.hpp"
 #include "scratch.hpp"
 #include "thread_pool.hpp"
@@ -34,11 +32,7 @@
 namespace admiral {
 namespace detail {
 
-template<typename T>
-struct exec_options {
-    std::optional<T> fct = std::nullopt;
-    unsigned debug = dbg_off;
-};
+inline constexpr std::size_t kMeasureMaxCandidates = 4;
 
 template<typename T>
 class plan_impl {
@@ -47,7 +41,6 @@ public:
         codelet,
         iterative_dif,
         four_step,
-        four_step_batched,
         four_step_large,
         rader,
         bluestein,
@@ -70,8 +63,8 @@ public:
         case route_kind::codelet:           return is_codelet_catalog(size);
         case route_kind::good_thomas:       return good_thomas_available(size);
         case route_kind::iterative_dif:     return dif_chain_supported(size);
-        case route_kind::four_step:         return four_step_supported(size);
-        case route_kind::four_step_batched: return four_step_batched_supported<T>(size);
+        case route_kind::four_step:
+            return four_step_supported(size);
         case route_kind::four_step_large:   return choose_large_split(size).valid();
         case route_kind::rader:             return rader_supported(size);
         // Pad 2N-1 makes N == 2 a radix-3 inner transform, not bit-exact where codelet and
@@ -95,8 +88,7 @@ private:
     using four_step_large_box = std::unique_ptr<four_step_large_plan<T>>;
     using rader_box = std::unique_ptr<rader_plan<T>>;
     using bluestein_box = std::unique_ptr<bluestein_plan<T>>;
-    using route_state = std::variant<codelet_state, good_thomas_state, dif_state,
-                                     four_step_state, four_step_batched_plan<T>,
+    using route_state = std::variant<codelet_state, good_thomas_state, dif_state, four_step_state,
                                      four_step_large_box, rader_box, bluestein_box>;
 
     struct M {
@@ -105,8 +97,6 @@ private:
         route_kind route;
         route_state st;
         std::unique_ptr<thread_pool> pool;
-        // A function of (is_forward, size), both fixed for the plan's life.
-        T def_fct = default_transform_fct<T>(is_forward, size);
         // Per-call dispatch bound at build: the route and the direction never change after
         // construction, so the variant visit, the direction branch and the runtime codelet
         // jump table move to plan time (codelet_fn is the same idiom as nd's fast1d).
@@ -162,36 +152,27 @@ public:
 private:
     static routed_plan route_plan(std::size_t size, bool is_forward, std::size_t nthreads,
                                   const dif_factor_plan* dif_override, admiral::effort eff) {
-#ifdef ADM_PIN_PLAN_ESTIMATE
-        eff = admiral::effort::estimate;  // measurement knob: measure/automatic cannot race
-#endif
-        const bool measured_eff = eff == admiral::effort::automatic
-                                  || eff == admiral::effort::measure;
+        const bool measured_eff = eff == admiral::effort::measure;
         const bool price_build = eff == admiral::effort::fast;
         if (size == 0) ADM_UNLIKELY return {measured_choice{}, 1, dif_override};
         if (dif_override) return {measured_choice{route_kind::iterative_dif, {}}, nthreads, dif_override};
-        const auto elect = [&](std::size_t nt) {
-            if (measured_eff) return measure_route(size, is_forward, nt);
+        const auto estimate = [&](std::size_t nt) {
             measured_choice ch{};
             ch.route = select_route(size, nt, &ch.dif_chain, price_build);
             if (ch.route == route_kind::iterative_dif && ch.dif_chain.count == 0)
                 ch.dif_chain = detail::dif_elected_chain<T>(size);
             return ch;
         };
+        const auto elect = [&](std::size_t nt) {
+            return measured_eff ? measure_route(size, is_forward, nt) : estimate(nt);
+        };
         if (nthreads != 0) return {elect(nthreads), nthreads, dif_override};
         const std::size_t P = resolve_nthreads(0);
-        measured_choice route_est{};
-        route_est.route = select_route(size, P, &route_est.dif_chain, price_build);
+        const measured_choice route_est = estimate(P);
         if (route_est.route != route_kind::four_step_large) {
             // Auto resolved to serial, so elect at that width. Returning the P-wide estimate
             // would downgrade effort::measure to effort::estimate on every non-large route.
-            if (!measured_eff) {
-                if (route_est.route == route_kind::iterative_dif &&
-                    route_est.dif_chain.count == 0)
-                    route_est.dif_chain = detail::dif_elected_chain<T>(size);
-                return {route_est, 1, dif_override};
-            }
-            return {elect(1), 1, dif_override};
+            return {measured_eff ? elect(1) : route_est, 1, dif_override};
         }
         // Unpriced width even under price_build: large_route_admits keeps a per-call pool off
         // L2-resident sizes. Above them, the cold streaming of a per-call plan, which the in-cache
@@ -227,9 +208,6 @@ private:
                     : build_four_step_twiddles<T, false>(split.n1, split.n2)});
             break;
         }
-        case route_kind::four_step_batched:
-            m.st.template emplace<four_step_batched_plan<T>>(size, is_forward);
-            break;
         case route_kind::four_step_large:
             m.st = std::make_unique<four_step_large_plan<T>>(size, is_forward);
             break;
@@ -241,57 +219,31 @@ private:
             break;
         }
         // One plan-time visit per build replaces the per-call visit and direction branch.
+        // The codelet route never reaches m.run: execute and execute_many return before it.
         m.run = std::visit([&](const auto& st) -> decltype(m.run) {
             using S = std::decay_t<decltype(st)>;
-            return is_forward ? &run_route<S, true> : &run_route<S, false>;
+            if constexpr (std::is_same_v<S, codelet_state>)
+                return nullptr;
+            else
+                return is_forward ? &run_route<S, true> : &run_route<S, false>;
         }, m.st);
         m.run_many = std::visit([&](const auto& st) -> decltype(m.run_many) {
             using S = std::decay_t<decltype(st)>;
-            return is_forward ? &run_route_many<S, true> : &run_route_many<S, false>;
+            if constexpr (std::is_same_v<S, codelet_state>)
+                return nullptr;
+            else
+                return is_forward ? &run_route_many<S, true> : &run_route_many<S, false>;
         }, m.st);
     }
 
 public:
+    void execute(span<std::complex<T>> data, T fct = T(1)) const;
 
-    void execute(span<std::complex<T>> data, const exec_options<T>& opts = {}) const;
+    void execute(const std::complex<T>* src, std::complex<T>* dst, T fct = T(1)) const;
 
-    void execute(const std::complex<T>* src, std::complex<T>* dst,
-                 const exec_options<T>& opts = {}) const;
-
-    void execute_many(std::complex<T>* data, std::size_t n, std::size_t stride,
-                      const exec_options<T>& opts = {}) const;
+    void execute_many(std::complex<T>* data, std::size_t n, std::size_t stride, T fct = T(1)) const;
 
 private:
-    ADM_NOINLINE ADM_COLD void trace(unsigned level, const char* how, T fct,
-                                     std::size_t lines = 1, std::size_t stride = 0) const {
-        dbg_print("N=", m.size, m.is_forward ? " fwd " : " inv ", route_name(), " ", how,
-                  " fct=", static_cast<double>(fct), m.pool ? " threaded" : " serial");
-        if (lines != 1) dbg_print("  lines=", lines, " stride=", stride);
-        if (level < dbg_shape) return;
-        std::visit([](const auto& st) {
-            using S = std::decay_t<decltype(st)>;
-            if constexpr (std::is_same_v<S, dif_state>) dbg_print_seq("  radices", st.tw.radices);
-            else if constexpr (std::is_same_v<S, four_step_state>)
-                dbg_print("  n1=", st.split.n1, " n2=", st.split.n2);
-        }, m.st);
-        if (level < dbg_cost) return;
-        trace_ranking();
-    }
-
-    ADM_NOINLINE ADM_COLD void trace_ranking() const {
-        const auto& r = base_route_ranking<T>(m.size);
-        if (r.count == 0) {
-            dbg_print("  cost model: N outside the fitted domain, gate ladder decided");
-            return;
-        }
-        for (std::size_t i = 0; i < r.count; ++i) {
-            const route_kind rk = form_to_route(r.form[i]);
-            dbg_print("  model[", i, "] ", base_form_name(r.form[i]), " cyc=",
-                      ct_exp(double(r.log_cyc[i])),
-                      route_available(rk, m.size) ? " available" : " UNAVAILABLE");
-        }
-    }
-
     // Plan-time-bound route entries (the variant alternative and the direction are template
     // parameters, so each bound pointer is one direct dispatch with no per-call visit).
     template<typename S, bool Forward>
@@ -326,8 +278,8 @@ public:
         case route_kind::good_thomas:               return "good_thomas";
         case route_kind::codelet:           return "codelet";
         case route_kind::iterative_dif:     return "iterative_dif";
-        case route_kind::four_step:         return "four_step";
-        case route_kind::four_step_batched: return "four_step_batched";
+        case route_kind::four_step:
+            return "four_step";
         case route_kind::four_step_large:   return "four_step_large";
         case route_kind::rader:             return "rader";
         case route_kind::bluestein:         return "bluestein";
@@ -342,16 +294,25 @@ public:
 private:
     static constexpr route_kind form_to_route(base_form f) {
         switch (f) {
-        case base_form::codelet:           return route_kind::codelet;
-        case base_form::iterative_dif:     return route_kind::iterative_dif;
-        case base_form::good_thomas:       return route_kind::good_thomas;
-        case base_form::four_step:         return route_kind::four_step;
-        case base_form::four_step_batched: return route_kind::four_step_batched;
-        case base_form::rader:             return route_kind::rader;
-        case base_form::bluestein:         return route_kind::bluestein;
+            case base_form::iterative_dif:
+                return route_kind::iterative_dif;
+            case base_form::four_step:
+                return route_kind::four_step;
+            case base_form::rader:
+                return route_kind::rader;
+            case base_form::bluestein:
+                return route_kind::bluestein;
         }
         ADM_UNREACHABLE();
     }
+
+    struct race_list {
+        route_kind route[kMeasureMaxCandidates];
+        std::size_t count = 0;
+        bool tail = false;
+    };
+
+    static race_list race_routes(std::size_t size, std::size_t nthreads, route_kind fallback);
 
     static measured_choice measure_route(std::size_t size, bool is_forward, std::size_t nthreads);
 
@@ -382,24 +343,28 @@ private:
         return large_route_serial_bytes();
     }
 
+    // The shapes four_step_large wins on: serially the fused split, threaded a balanced
+    // split with n1 | n2. The balanced test is the measured regime; any fused split admits
+    // thousands of skewed smooth lengths (8 x 3080) that no sweep has timed.
+    static bool large_shape_ok(std::size_t size, std::size_t nthreads) {
+        if (nthreads <= 1)
+            return choose_fused_large_split<T>(size).valid();
+        const large_split sp = choose_large_split(size);
+        return sp.valid() && sp.n2 % sp.n1 == 0;
+    }
+
     static bool large_route_admits(std::size_t size, std::size_t nthreads,
                                    bool price_build = false) {
-        constexpr std::size_t elem = sizeof(std::complex<T>);
-        // Below the probe floor no line value admits, so never consult the probe there:
-        // the digest (largest case 192 KiB, >= 3 octaves under the floor) and every small
-        // plan stay probe-free by construction.
-        if (nthreads <= 1 &&
-            !four_step_large_supported(size, elem,
-                                       detail::large_route_serial_min_bytes(elem)))
-            return false;
-        if (!four_step_large_supported(size, elem, large_route_bytes(nthreads)))
-            return false;
-        if (nthreads > 1) {
-            if (price_build && !per_call_pool_pays(size * elem)) return false;
-            const large_split sp = choose_large_split(size);
-            return sp.n2 % sp.n1 == 0;
-        }
-        return four_step_large_fused_shape<T>(size);
+        const std::size_t bytes = size * sizeof(std::complex<T>);
+        // The threaded line needs no probe, so it rejects a small length before the split.
+        if (nthreads > 1)
+            return bytes > large_route_bytes(nthreads) && large_shape_ok(size, nthreads) &&
+                   (!price_build || per_call_pool_pays(bytes));
+        // Below the probe floor no line value admits, and a length with no admitted shape
+        // cannot take the route, so neither consults the probe: the digest (largest case
+        // 192 KiB, >= 3 octaves under the floor) and every small plan stay probe-free.
+        return bytes > detail::large_route_serial_min_bytes(sizeof(std::complex<T>)) &&
+               large_shape_ok(size, 1) && bytes > large_route_serial_bytes();
     }
 
     // Runs the serial dif-vs-four_step_large ladder on this host; ~60-190 ms on the
@@ -411,83 +376,65 @@ public:
 private:
 
     [[nodiscard]] static bool dif_chain_supported(std::size_t size) {
-        if (detail::has_single_bit(size) || is_codelet_supported(size)) return true;
+        if (is_11_smooth(size))
+            return true;
         // Capability, not policy: any chain the tape can run (the election policy lives
         // in select_route), so forced chains stay testable at admitted sizes.
         return detail::dif_chain_shape_ok<T>(size, detail::dif_elected_chain_relaxed<T>(size));
     }
 
-public:
-    [[nodiscard]] static bool dif_chain_shape_ok(std::size_t size, const dif_factor_plan& p) {
-        return detail::dif_chain_shape_ok<T>(size, p);
+    // Data, not a rule: the codelet loses to Bluestein on these prime lengths (timed: f32 47
+    // 1.7-2.8x slower, f32 59 at W = 16 3.0x), so they take the cost node.
+    static constexpr bool cost_node_cell(std::size_t size) {
+        if constexpr (sizeof(T) == 4)
+            return size == 47 || (size == 59 && build_width<T> == 16);
+        return false;
     }
 
-private:
-    static route_kind select_route(std::size_t size, std::size_t nthreads,
-                                   dif_factor_plan* dif_out = nullptr,
-                                   bool price_build = false) {
-        // The fast gate in the ranking and the ladder below ask the same question; ask it once.
-        int rader_wins = -1;
-        const auto rader_gate = [&] {
-            if (rader_wins < 0) rader_wins = rader_beats_bluestein<T>(size, price_build);
-            return rader_wins == 1;
+    // Node C ranks dif, four_step, rader and bluestein for a non-smooth length. Inside its
+    // domain (n <= 512) the fitted model ranks them; no receipt reaches past it, so there the
+    // closed-form gates rank them. Under one-shot pricing a rader route must also win the
+    // build gate.
+    static route_kind cost_node(std::size_t size, dif_factor_plan* dif_out, bool price_build) {
+        // A strict chain opens on a non-generic dif_radix_set radix, which divides size.
+        const auto strict_dif = [&] {
+            if (!divides_any(dif_radix_set{}, size))
+                return false;
+            const dif_factor_plan chain = detail::dif_elected_chain<T>(size);
+            if (!detail::dif_chain_shape_strict_ok<T>(size, chain))
+                return false;
+            if (dif_out != nullptr)
+                *dif_out = chain;
+            return true;
         };
-        {
-            const auto& ranking = base_route_ranking<T>(size);
-            for (std::size_t i = 0; i < ranking.count; ++i) {
-                const route_kind rk = form_to_route(ranking.form[i]);
-                // The dif availability check pays a full chain election; the builder below
-                // would elect the same deterministic chain again, so hand it out.
-                if (rk == route_kind::iterative_dif) {
-                    // A catalog codelet is the whole transform in one pass. The chain over the
-                    // same length makes two or more passes through scratch.
-                    // shortcut: a smooth catalog length skips the fitted dif rank because
-                    // codelet_cost_cyc_f32/f64 (math.hpp) is stale (2.3-3.5x too high) and
-                    // mis-ranks dif first. It loses 1.1-1.3x on x86-64-v3 (c2c f64 32 and 100,
-                    // r2c f64 64 and 200). Prime catalog lengths keep the ranking, because the
-                    // codelet loses to Bluestein there (f32 47 2.59x, 59 2.61x). Remove when the
-                    // table is refit and the ranking alone picks the codelet.
-                    if (detail::has_single_bit(size) || is_codelet_supported(size))
-                        return is_codelet_catalog(size) ? route_kind::codelet : rk;
-                    // A strict chain opens on a non-generic dif_radix_set radix, which divides
-                    // size. With no such divisor (a prime, say) no chain passes; skip the election.
-                    if (!divides_any(dif_radix_set{}, size)) continue;
-                    const dif_factor_plan chain = detail::dif_elected_chain<T>(size);
-                    // The fitted ranking models the base chain contract (strict). The
-                    // relaxed generic-end chain is admitted only on the ladder below.
-                    if (detail::dif_chain_shape_strict_ok<T>(size, chain)) {
-                        if (dif_out != nullptr) *dif_out = chain;
-                        return rk;
-                    }
-                    continue;
-                }
-                if (route_available(rk, size)) {
-                    // The fitted ranking prices execute only. Under one-shot pricing a
-                    // fitted Rader route must also win the build+execute gate, else fall
-                    // through to the priced ladder below.
-                    if (price_build && rk == route_kind::rader && !rader_gate()) continue;
+        if (size > BASE_MODEL_NMAX)
+            return strict_dif() ? route_kind::iterative_dif : gate_rank(size, dif_out, price_build);
+        const auto& ranking = base_route_ranking<T>(size);
+        for (std::size_t i = 0; i < ranking.count; ++i) {
+            const route_kind rk = form_to_route(ranking.form[i]);
+            if (rk == route_kind::iterative_dif) {
+                if (strict_dif())
                     return rk;
-                }
+                continue;
             }
+            if (!route_available(rk, size))
+                continue;
+            if (price_build && rk == route_kind::rader &&
+                !rader_beats_bluestein<T>(size, price_build))
+                continue;
+            return rk;
         }
-        if (is_codelet_catalog(size)) return route_kind::codelet;
-        if (four_step_batched_supported<T>(size)) return route_kind::four_step_batched;
-        if (large_route_admits(size, nthreads, price_build)) return route_kind::four_step_large;
-        const bool smooth = detail::has_single_bit(size) || is_codelet_supported(size);
-        // The ranking's skip: no dif_radix_set divisor, no strict chain.
-        if (smooth || divides_any(dif_radix_set{}, size)) {
-            const dif_factor_plan strict_chain = detail::dif_elected_chain<T>(size);
-            if (smooth || detail::dif_chain_shape_strict_ok<T>(size, strict_chain)) {
-                if (dif_out != nullptr) *dif_out = strict_chain;
-                return route_kind::iterative_dif;
-            }
-        }
+        return route_kind::bluestein;
+    }
+
+    // Node C past the model domain, after the strict chain: the closed-form gates.
+    static route_kind gate_rank(std::size_t size, dif_factor_plan* dif_out, bool price_build) {
         const bool four = four_step_supported(size) && four_step_beats_bluestein<T>(size);
-        const bool rad = rader_supported(size) && rader_gate();
+        const bool rad = rader_supported(size) && rader_beats_bluestein<T>(size, price_build);
         // The relaxed generic-end chain is the odd-prime class. Admit it only where the
         // base route has no dedicated engine (four_step or whole-size Bluestein): that is
         // what keeps codelet/rader/good_thomas sizes on the route the base elected
-        // (odd-review Check 5: those losses ran 1.1-3.6x). Under one-shot pricing a rader
+        // (those losses ran 1.1-3.6x). Under one-shot pricing a rader
         // loss on build cost is not "no engine": only an engine-less size may hand the seat
         // to the chain.
         const bool chain_seat = price_build ? !rader_supported(size) : !rad;
@@ -503,6 +450,31 @@ private:
         return route_kind::bluestein;
     }
 
+    // The route of one length, one decision list for every n: the first rule that matches wins.
+    static route_kind select_route(std::size_t size, std::size_t nthreads,
+                                   dif_factor_plan* dif_out = nullptr, bool price_build = false) {
+        // Input (sizeof T, W, regs): the length is a registered Good-Thomas shape.
+        if (good_thomas_available(size))
+            return route_kind::good_thomas;
+        if (cost_node_cell(size))
+            return cost_node(size, dif_out, price_build);
+        // Input: the codelet catalog, one straight-line pass.
+        if (is_codelet_catalog(size))
+            return route_kind::codelet;
+        // Input: the probed serial line, or L2 and the pool width threaded. The catalog
+        // sizes above sit far under every line, so they skip this test.
+        if (large_route_admits(size, nthreads, price_build))
+            return route_kind::four_step_large;
+        // Input (sizeof T, W, regs): an 11-smooth length takes the elected chain, baked or
+        // from the DP.
+        if (is_11_smooth(size)) {
+            if (dif_out != nullptr)
+                *dif_out = detail::dif_elected_chain<T>(size);
+            return route_kind::iterative_dif;
+        }
+        return cost_node(size, dif_out, price_build);
+    }
+
     template<bool Forward>
     void execute_route(const good_thomas_state&, const std::complex<T>* in,
                        std::complex<T>* out, T fct) const {
@@ -513,12 +485,6 @@ private:
         }
         good_thomas_run<T, Forward>(in, out, m.size);
         apply_scale(out, fct);
-    }
-
-    template<bool Forward>
-    void execute_route(const codelet_state&, const std::complex<T>* in,
-                       std::complex<T>* out, T fct) const {
-        run_codelet(m.codelet, m.codelet_s, in, out, m.size, fct);
     }
 
     template<bool Forward>
@@ -533,13 +499,6 @@ private:
         soa_scratch<T, 1> scratch(2 * m.size);
         four_step_execute<T, Forward>(in, out, st.split.n1, st.split.n2, st.tw.data(),
                                       reinterpret_cast<std::complex<T>*>(scratch.buf(0)));
-        apply_scale(out, fct);
-    }
-
-    template<bool Forward>
-    void execute_route(const four_step_batched_plan<T>& fsb, const std::complex<T>* in,
-                       std::complex<T>* out, T fct) const {
-        fsb.execute(in, out);
         apply_scale(out, fct);
     }
 
@@ -618,7 +577,6 @@ plan_impl<T>::plan_impl(std::size_t size, bool is_forward, routed_plan rp, bool 
 
 inline constexpr std::size_t kMeasureCandidates = 8;
 inline constexpr std::size_t kMeasureReps = 5;
-inline constexpr std::size_t kMeasureMaxCandidates = 4;
 inline constexpr std::chrono::nanoseconds::rep kMeasureMinNs = 50;
 inline constexpr std::chrono::nanoseconds::rep kMeasureSampleNs = 4000;
 inline constexpr std::chrono::nanoseconds::rep kMeasureLongNs = 2'000'000;
@@ -628,6 +586,52 @@ inline constexpr std::chrono::nanoseconds::rep kMeasureLongNs = 2'000'000;
 }
 inline constexpr double kMeasureRejectRatio = 1.25;
 inline constexpr double kMeasureInf = 1e300;
+// ln 4. Over the cost receipts of 9 build files (2..512, each with f32 and f64), no form that the
+// fitted model priced 4x or more above another measured more than 5% cheaper than it, in 2941
+// ordered pairs. Below 4x, 1410 pairs did, up to a price ratio of 3.84.
+inline constexpr double kMeasureModelMargin = 1.3862943611198906;
+
+template<typename T>
+typename plan_impl<T>::race_list plan_impl<T>::race_routes(std::size_t size, std::size_t nthreads,
+                                                           route_kind fallback) {
+    race_list out;
+    const auto offer = [&](route_kind rk) {
+        if (out.count >= kMeasureMaxCandidates || !route_available(rk, size))
+            return;
+        for (std::size_t i = 0; i < out.count; ++i)
+            if (out.route[i] == rk)
+                return;
+        out.route[out.count++] = rk;
+    };
+    if (size >= BASE_MODEL_NMIN && size <= BASE_MODEL_NMAX) {
+        offer(fallback);
+        // A form that the model prices kMeasureModelMargin or more above the tree answer is
+        // not raced. A catalog answer (codelet, good_thomas) has no model price: every form races.
+        const auto& ranking = base_route_ranking<T>(size);
+        double ceiling = kMeasureInf;
+        for (std::size_t i = 0; i < ranking.count; ++i)
+            if (form_to_route(ranking.form[i]) == fallback)
+                ceiling = double(ranking.log_cyc[i]) + kMeasureModelMargin;
+        for (std::size_t i = 0; i < ranking.count && out.count + 1 < kMeasureMaxCandidates; ++i)
+            if (double(ranking.log_cyc[i]) <= ceiling)
+                offer(form_to_route(ranking.form[i]));
+    }
+
+    // The other side of the large node, raced with a margin: the line only gates. Serially
+    // that is dif wherever the probed line admitted four_step_large; below the line racing
+    // would only charge the dif arm its per-call scratch faults (at 2^16 f64 it read 3.7x
+    // slow and elected four_step_large where the chain wins by 1.33x). Threaded it is every
+    // length past the model domain whose split runs threaded: the threaded law has known
+    // misses on both sides that the race recovers (four_step_large.hpp).
+    out.tail = nthreads > 1 ? size > BASE_MODEL_NMAX && large_shape_ok(size, nthreads)
+                            : fallback == route_kind::four_step_large;
+    if (out.tail) {
+        offer(fallback);
+        offer(fallback == route_kind::four_step_large ? route_kind::iterative_dif
+                                                      : route_kind::four_step_large);
+    }
+    return out;
+}
 
 template<typename T>
 typename plan_impl<T>::measured_choice
@@ -636,56 +640,10 @@ plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthre
     using clock = std::chrono::steady_clock;
 
     measured_choice pick{fallback, {}};
-
-    route_kind cands[kMeasureMaxCandidates];
-    std::size_t nc = 0;
-    bool tail_race = false;  // set only by the size > BASE_MODEL_NMAX block below
-    const auto offer = [&](route_kind rk) {
-        if (nc >= kMeasureMaxCandidates || !route_available(rk, size)) return;
-        for (std::size_t i = 0; i < nc; ++i)
-            if (cands[i] == rk) return;
-        cands[nc++] = rk;
-    };
-    if (size >= BASE_MODEL_NMIN && size <= BASE_MODEL_NMAX) {
-        offer(fallback);
-        const auto& ranking = base_route_ranking<T>(size);
-        for (std::size_t i = 0; i < ranking.count && nc + 1 < kMeasureMaxCandidates; ++i)
-            offer(form_to_route(ranking.form[i]));
-        if constexpr (sizeof(T) == 4)
-            offer(route_kind::four_step_batched);
-    }
-
-    // Past the cost model's domain the kLargeRoute* lines are the only thing that elects.
-    // The serial line below is itself measured on this host by the lazy probe
-    // (large_route_serial_bytes), so the admission question the line cannot answer --
-    // which side of the crossover TODAY's kernels sit on at this exact size -- is again
-    // decision-shaped: the line only gates, and the race beyond it is the re-check. The
-    // 32 MiB f32 cap that once closed a window here is deleted: a forced-route sweep measured
-    // four_step winning at every rung past it on every class. The shape predicate is the
-    // one the elected plan would carry: fused serially, n1 | n2 threaded.
-    if (size > BASE_MODEL_NMAX) {
-        const large_split sp = choose_large_split(size);
-        const bool shape_ok = nthreads > 1 ? (sp.valid() && sp.n2 % sp.n1 == 0)
-                                           : four_step_large_fused_shape<T>(size);
-        // Serially the line GATES and the race RE-CHECKS (the selection loop's
-        // kMeasureRejectRatio bar below — one noisy dif sample cannot flip the line).
-        // Below the line the two routes are not in
-        // contention, and racing there would only charge the DIF arm its per-call scratch faults:
-        // at 2^16 f64 that reads it 3.7x slow and elects four_step_large where the chain wins by
-        // 1.33x. The same probe gate as large_route_admits keeps racing (and the probe itself)
-        // unreachable under the probe floor.
-        const std::size_t bytes = size * sizeof(std::complex<T>);
-        const bool in_band =
-            nthreads > 1 ||
-            (bytes > detail::large_route_serial_min_bytes(sizeof(std::complex<T>)) &&
-             bytes > large_route_bytes(1));
-        if (sp.valid() && shape_ok && in_band) {
-            offer(fallback);
-            offer(fallback == route_kind::four_step_large ? route_kind::iterative_dif
-                                                         : route_kind::four_step_large);
-            tail_race = true;
-        }
-    }
+    const race_list race = race_routes(size, nthreads, fallback);
+    const std::size_t nc = race.count;
+    const route_kind* const cands = race.route;
+    const bool tail_race = race.tail;
 
     const dif_chain_list chain_cands =
         fallback == route_kind::iterative_dif ? dif_chain_candidates<T>(size) : dif_chain_list{};
@@ -704,11 +662,13 @@ plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthre
     const auto have_budget = [&] { return raced < kMeasureCandidates; };
 
     double best_ns = kMeasureInf;
+    // The trials run at the scale that numpy passes: 1 forward, 1 / size inverse.
+    const T scale = default_transform_fct<T>(is_forward, size);
     const auto time_plan = [&](plan_impl<T>& trial) {
-        trial.execute(in.data(), out.data());
+        trial.execute(in.data(), out.data(), scale);
         const auto probe = [&] {
             const auto a = clock::now();
-            trial.execute(in.data(), out.data());
+            trial.execute(in.data(), out.data(), scale);
             return std::chrono::nanoseconds(clock::now() - a).count();
         };
         // One execute past the cost model's domain costs milliseconds, so a warm-up plus five
@@ -717,24 +677,27 @@ plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthre
         // executed sequence is unchanged, one warm-up and one probe before the rep loop.
         auto one_ns = probe();
         const bool cheap = one_ns < kMeasureLongNs;
-        if (cheap) one_ns = probe();
+        if (cheap)
+            one_ns = probe();
         const std::size_t inner = measure_batch(one_ns);
         const double u = unit;
         double best = cheap ? kMeasureInf : double((std::max)(one_ns, kMeasureMinNs));
         unit = (std::min)(unit, best);
         for (std::size_t r = 0; cheap && r < kMeasureReps; ++r) {
             const auto a = clock::now();
-            for (std::size_t k = 0; k < inner; ++k) trial.execute(in.data(), out.data());
+            for (std::size_t k = 0; k < inner; ++k)
+                trial.execute(in.data(), out.data(), scale);
             const auto span = std::chrono::nanoseconds(clock::now() - a).count();
             best = (std::min)(best, double((std::max)(span, kMeasureMinNs)) / double(inner));
             unit = (std::min)(unit, best);
-            if (r > 0 && best > u * kMeasureRejectRatio) break;
+            if (r > 0 && best > u * kMeasureRejectRatio)
+                break;
         }
         ++raced;
         return best;
     };
 
-    for (std::size_t c = 0; c < nc && have_budget(); ++c) {
+    for (std::size_t c = 0; nc > 1 && c < nc && have_budget(); ++c) {
         plan_impl<T> trial(size, is_forward, cands[c], nthreads);
         const double ns = time_plan(trial);
         // The tail race re-checks the probed line; it does not re-open the election. The
@@ -761,8 +724,17 @@ ADM_ALWAYS_INLINE void plan_impl<T>::race_dif_chains(std::size_t size, bool is_f
     const auto have_budget = [&] { return raced < kMeasureCandidates; };
     raced = 0;
     double chain_best = kMeasureInf;
+    // A rotation or permutation can equal a chain that was timed already.
+    std::vector<dif_factor_plan> timed;
     const auto race = [&](const dif_factor_plan& chain) {
         if (!detail::dif_chain_shape_ok<T>(size, chain)) return;
+        for (const dif_factor_plan& t : timed)
+            if (t.count == chain.count &&
+                std::equal(t.radices.begin(),
+                           t.radices.begin() + static_cast<std::ptrdiff_t>(t.count),
+                           chain.radices.begin()))
+                return;
+        timed.push_back(chain);
         plan_impl<T> trial(size, is_forward, nthreads, nullptr,
                            measured_choice{route_kind::iterative_dif, chain});
         const double ns = time_plan(trial);
@@ -873,22 +845,17 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
 }
 
 template<typename T>
-void plan_impl<T>::execute(span<std::complex<T>> data, const exec_options<T>& opts) const {
+void plan_impl<T>::execute(span<std::complex<T>> data, T fct) const {
     if (data.size() != m.size) ADM_UNLIKELY {
         throw size_error("Data size doesn't match plan size");
     }
-    execute(data.data(), data.data(), opts);
+    execute(data.data(), data.data(), fct);
 }
 
 template<typename T>
-ADM_HOT void plan_impl<T>::execute(const std::complex<T>* src, std::complex<T>* dst,
-                                   const exec_options<T>& opts) const {
-    const T fct = opts.fct.value_or(m.def_fct);
-    if (opts.debug >= dbg_route) ADM_UNLIKELY
-        trace(opts.debug, src == dst ? "in-place" : "oop", fct);
+ADM_HOT void plan_impl<T>::execute(const std::complex<T>* src, std::complex<T>* dst, T fct) const {
     if (m.size == 1) ADM_UNLIKELY { *dst = *src * fct; return; }
-    // The arithmetic of execute_route(codelet), with the dispatch already bound at build
-    // (m.codelet).
+    // The codelet route, with the dispatch already bound at build (m.codelet).
     if (m.route == route_kind::codelet) {
         run_codelet(m.codelet, m.codelet_s, src, dst, m.size, fct);
         return;
@@ -898,14 +865,12 @@ ADM_HOT void plan_impl<T>::execute(const std::complex<T>* src, std::complex<T>* 
 
 template<typename T>
 void plan_impl<T>::execute_many(std::complex<T>* data, std::size_t n, std::size_t stride,
-                                const exec_options<T>& opts) const {
-    const T fct = opts.fct.value_or(m.def_fct);
-    if (opts.debug >= dbg_route) ADM_UNLIKELY trace(opts.debug, "many", fct, n, stride);
+                                T fct) const {
     if (m.size == 1) ADM_UNLIKELY {
         for (std::size_t r = 0; r < n; ++r) data[r * stride] *= fct;
         return;
     }
-    if (is_codelet_catalog(m.size)) {
+    if (batch_takes_codelet(m.size)) {
         if (m.is_forward) codelet_dispatch_many<T, true >(data, n, stride, m.size, fct);
         else              codelet_dispatch_many<T, false>(data, n, stride, m.size, fct);
         return;

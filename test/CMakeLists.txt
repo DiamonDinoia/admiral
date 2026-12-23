@@ -64,9 +64,8 @@ set(ADM_TEST_EXTRA_INCLUDES_test_granule_poison ${PROJECT_SOURCE_DIR}/src)
 # sweeps: test_ct_root folds an 8-chunk 512-den lattice at namespace scope (clang 19:
 # "constexpr evaluation hit maximum step limit", default -fconstexpr-steps=1048576) and
 # test_dag_census folds a 405-argument push_turn comma chain ("use -fbracket-depth=N",
-# default 256). gcc's defaults cover the same TUs unaided. The sanitize arm already
-# passes -fconstexpr-steps to clang globally; carrying the two flags on the targets
-# covers every preset. 1024 is 2.5x the largest fold (dens<...> max 405).
+# default 256). gcc's defaults cover the same TUs unaided. Carrying the two flags on the
+# targets covers every preset. 1024 is 2.5x the largest fold (dens<...> max 405).
 # clang-cl reads GNU-style -f options only behind the /clang: escape, so excluding Windows
 # left clang-cl on the default budgets and it fails both TUs there.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -274,6 +273,17 @@ endif()
 # build to compare against. Public API only, so it links the shipped surface.
 add_executable(admiral_digest digest/digest.cpp)
 target_link_libraries(admiral_digest PRIVATE admiral::admiral)
+# The planner reads the host cache sizes. pin_host.cpp gives the golden host values on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(admiral_digest PRIVATE digest/pin_host.cpp)
+    # A sanitizer runtime calls sysconf while it starts, before instrumented code can run.
+    set_source_files_properties(digest/pin_host.cpp PROPERTIES COMPILE_OPTIONS -fno-sanitize=all)
+    target_link_libraries(admiral_digest PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(admiral_digest PROPERTIES ENABLE_EXPORTS ON)
+    add_executable(test_pin_host digest/pin_host_check.cpp digest/pin_host.cpp)
+    target_link_libraries(test_pin_host PRIVATE ${CMAKE_DL_LIBS})
+    add_test(NAME test_pin_host COMMAND test_pin_host)
+endif()
 if(TARGET project_warnings)
     target_link_libraries(admiral_digest PRIVATE project_warnings)
 endif()
@@ -286,7 +296,7 @@ find_program(ADM_NM NAMES ${CMAKE_NM} nm)
 if(ADM_NM AND ADM_HAVE_VERSION_SCRIPT AND NOT WIN32 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^wasm")
     foreach(row
         "admiral;^_Z[A-Z]+7admiral(4plan|5error|7forward|7inverse|8plan_r2[cr]|9axis_plan|10size_error|12strides_plan|14internal_error|17unsupported_error);_ZN7admiral7forwardI|_ZN7admiral7inverseI|_ZN7admiral4planI|_ZN7admiral9axis_planI|_ZN7admiral12strides_planI|_ZN7admiral8plan_r2cI|_ZN7admiral8plan_r2rI|_ZTIN7admiral5error|_ZTIN7admiral10size_error|_ZTIN7admiral14internal_error|_ZTIN7admiral17unsupported_error"
-        "admiral_c;^(adm|admf)_;adm_plan_1d|adm_forward|adm_r2c_nd|admf_plan_1d|admf_forward"
+        "admiral_c;^(adm|admf)_;adm_plan_nd|adm_plan_execute_forward|adm_r2c_nd|admf_plan_nd|admf_plan_execute_forward"
         "admiral_fftw;^fftw[f]?_;fftw_plan_dft_1d|fftw_execute|fftwf_plan_dft_1d")
         list(GET row 0 lib)
         list(GET row 1 pattern)

@@ -88,7 +88,7 @@ bool compare_nd(const std::vector<std::size_t>& shape, int reps, long inner, int
     });
     const NbStat fft_rt = nb_measure("fftnd_rt", reps, inner, [&]() {
         p.forward(data.data(), buf.data());
-        p.inverse(buf.data());
+        p.inverse(buf.data(), T(1) / T(Ntot));
         sink += buf[Ntot / 2].real();
     });
     admiral::plan<T> p2(admiral::span<const std::size_t>(shape.data(), shape.size()), {nt});
@@ -183,7 +183,7 @@ bool compare_nd_r2c(const std::vector<std::size_t>& shape, int reps, long inner,
     }
     const double fwd_l2 = den > 0.0 ? std::sqrt(num / den) : std::sqrt(num);
     std::vector<std::complex<T>> rt_c = cbuf;
-    p.inverse(rt_c.data(), rbuf.data());
+    p.inverse(rt_c.data(), rbuf.data(), T(1) / T(Nreal));
     double rtnum = 0.0, rtden = 0.0;
     for (std::size_t i = 0; i < Nreal; ++i) {
         rtnum += double(rbuf[i] - real_in[i]) * double(rbuf[i] - real_in[i]);
@@ -201,7 +201,7 @@ bool compare_nd_r2c(const std::vector<std::size_t>& shape, int reps, long inner,
     const NbStat fft_rt = nb_measure("r2c_rt", reps, inner, [&]() {
         p.forward(real_in.data(), cbuf.data());
         std::copy(cbuf.begin(), cbuf.end(), rt_c.begin());
-        p.inverse(rt_c.data(), rbuf.data());
+        p.inverse(rt_c.data(), rbuf.data(), T(1) / T(Nreal));
         sink += rbuf[Nreal / 2];
     });
     admiral::plan_r2c<T> p2(admiral::span<const std::size_t>(shape.data(), shape.size()),
@@ -272,156 +272,8 @@ bool compare_nd_r2c(const std::vector<std::size_t>& shape, int reps, long inner,
     return ident_ok && !(unstable || lose);
 }
 
-template<typename T>
-bool compare_nd_robust(const std::vector<std::size_t>& shape, int rounds, int reps, long inner,
-                       int nthreads) {
-    std::size_t Ntot = 1;
-    for (auto e : shape) Ntot *= e;
-    std::vector<std::complex<T>> data(Ntot);
-    for (std::size_t i = 0; i < Ntot; ++i)
-        data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
-    const std::size_t nt = static_cast<std::size_t>(nthreads);
-    admiral::span<const std::size_t> sp(shape.data(), shape.size());
-    const std::string ss = shape_to_string(shape);
-    const char* prec = (sizeof(T) == 4) ? "f32" : "f64";
-    volatile T sink = T(0);
-
-    auto makeOurs = [&]() {
-        auto plan = std::make_shared<admiral::plan<T>>(sp, admiral::options{nt});
-        auto buf  = std::make_shared<std::vector<std::complex<T>>>(Ntot);
-        ab_engine e;
-        e.fwd = [&, plan, buf]() {
-            plan->forward(data.data(), buf->data());
-            sink += (*buf)[Ntot / 2].real();
-        };
-        e.rt = [&, plan, buf]() {
-            plan->forward(data.data(), buf->data());
-            plan->inverse(buf->data());
-            sink += (*buf)[Ntot / 2].real();
-        };
-        return e;
-    };
-    auto makeDucc = [&]() {
-        auto buf = std::make_shared<std::vector<std::complex<T>>>(Ntot);
-        ab_engine e;
-        e.fwd = [&, buf]() {
-            ducc0_c2c_nd<T>(data.data(), buf->data(), shape, true, nt);
-            sink += (*buf)[Ntot / 2].real();
-        };
-        e.rt = [&, buf]() {
-            ducc0_c2c_nd<T>(data.data(), buf->data(), shape, true, nt);
-            ducc0_c2c_nd<T>(buf->data(), buf->data(), shape, false, nt);
-            sink += (*buf)[Ntot / 2].real();
-        };
-        return e;
-    };
-
-    const bool wall = nthreads > 1;
-    double id_spread = 0.0;
-    const double id = engine_ab_core("IDENT", ss, prec, "ours", "ours2",
-                                     makeOurs, makeOurs, rounds, reps, inner, &id_spread, wall);
-    engine_ab_core("ABND ", ss, prec, "ours", "ducc0",
-                   makeOurs, makeDucc, rounds, reps, inner, nullptr, wall);
-#ifdef ADM_BENCH_FFTW
-    auto makeFftw = [&]() {
-        auto f = std::make_shared<fftw_c2c<T>>(shape, nthreads);
-        ab_engine e;
-        e.fwd = [&, f]() { sink += f->forward(data)[Ntot / 2].real(); };
-        e.rt  = [&, f]() { sink += f->roundtrip(data)[Ntot / 2].real(); };
-        return e;
-    };
-    engine_ab_core("ABND ", ss, prec, "ours", "fftw ",
-                   makeOurs, makeFftw, rounds, reps, inner, nullptr, wall);
-#endif
-    (void)sink;
-    const bool id_ok = std::abs(id - 1.0) <= std::max(kIdentControlTol, 2.0 * id_spread);
-    if (!id_ok)
-        std::cout << "  <== IDENTITY CONTROL REJECTED (ours/ours=" << std::fixed
-                  << std::setprecision(3) << id << ", must be ~1.000): harness untrustworthy\n";
-    return id_ok;
-}
-
-template<typename T>
-bool compare_nd_r2c_robust(const std::vector<std::size_t>& shape, int rounds, int reps, long inner,
-                           int nthreads) {
-    std::size_t Nreal = 1;
-    for (auto e : shape) Nreal *= e;
-    std::vector<std::size_t> cshape(shape);
-    cshape.back() = shape.back() / 2 + 1;
-    std::size_t Nc = 1;
-    for (auto e : cshape) Nc *= e;
-    std::vector<T> real_in(Nreal);
-    for (std::size_t i = 0; i < Nreal; ++i) real_in[i] = std::sin(T(i) * T(0.1)) + std::cos(T(i) * T(0.03));
-    const std::size_t nt = static_cast<std::size_t>(nthreads);
-    admiral::span<const std::size_t> sp(shape.data(), shape.size());
-    const std::string ss = shape_to_string(shape);
-    const char* prec = (sizeof(T) == 4) ? "f32" : "f64";
-    volatile T sink = T(0);
-
-    auto makeOurs = [&]() {
-        auto plan = std::make_shared<admiral::plan_r2c<T>>(sp, admiral::options{nt});
-        auto cbuf = std::make_shared<std::vector<std::complex<T>>>(Nc);
-        auto rbuf = std::make_shared<std::vector<T>>(Nreal);
-        ab_engine e;
-        e.fwd = [&, plan, cbuf]() {
-            plan->forward(real_in.data(), cbuf->data());
-            sink += (*cbuf)[Nc / 2].real();
-        };
-        e.rt = [&, plan, cbuf, rbuf]() {
-            plan->forward(real_in.data(), cbuf->data());
-            plan->inverse(cbuf->data(), rbuf->data());
-            sink += (*rbuf)[Nreal / 2];
-        };
-        return e;
-    };
-    auto makeDucc = [&]() {
-        auto cbuf = std::make_shared<std::vector<std::complex<T>>>(Nc);
-        auto rbuf = std::make_shared<std::vector<T>>(Nreal);
-        ab_engine e;
-        e.fwd = [&, cbuf]() {
-            ducc0_r2c_nd<T>(real_in.data(), cbuf->data(), shape, nt);
-            sink += (*cbuf)[Nc / 2].real();
-        };
-        e.rt = [&, cbuf, rbuf]() {
-            ducc0_r2c_nd<T>(real_in.data(), cbuf->data(), shape, nt);
-            ducc0_c2r_nd<T>(cbuf->data(), rbuf->data(), shape, nt);
-            sink += (*rbuf)[Nreal / 2];
-        };
-        return e;
-    };
-
-    const bool wall = nthreads > 1;
-    double id_spread = 0.0;
-    const double id = engine_ab_core("IDENT", ss, prec, "ours", "ours2",
-                                     makeOurs, makeOurs, rounds, reps, inner, &id_spread, wall);
-    engine_ab_core("R2CAB", ss, prec, "ours", "ducc0",
-                   makeOurs, makeDucc, rounds, reps, inner, nullptr, wall);
-#ifdef ADM_BENCH_FFTW
-    auto makeFftw = [&]() {
-        auto f = std::make_shared<fftw_r2c<T>>(shape, nthreads);
-        ab_engine e;
-        e.fwd = [&, f]() { sink += f->forward(real_in)[Nc / 2].real(); };
-        e.rt  = [&, f]() { sink += f->roundtrip(real_in)[Nreal / 2]; };
-        return e;
-    };
-    engine_ab_core("R2CAB", ss, prec, "ours", "fftw ",
-                   makeOurs, makeFftw, rounds, reps, inner, nullptr, wall);
-#endif
-    (void)sink;
-    const bool id_ok = std::abs(id - 1.0) <= std::max(kIdentControlTol, 2.0 * id_spread);
-    if (!id_ok)
-        std::cout << "  <== IDENTITY CONTROL REJECTED (ours/ours=" << std::fixed
-                  << std::setprecision(3) << id << ", must be ~1.000): harness untrustworthy\n";
-    return id_ok;
-}
-
 template bool compare_nd<float>(const std::vector<std::size_t>&, int, long, int);
 template bool compare_nd<double>(const std::vector<std::size_t>&, int, long, int);
 template bool compare_nd_r2c<float>(const std::vector<std::size_t>&, int, long, int);
 template bool compare_nd_r2c<double>(const std::vector<std::size_t>&, int, long, int);
-template bool compare_nd_robust<float>(const std::vector<std::size_t>&, int, int, long, int);
-template bool compare_nd_robust<double>(const std::vector<std::size_t>&, int, int, long, int);
-template bool compare_nd_r2c_robust<float>(const std::vector<std::size_t>&, int, int, long, int);
-template bool compare_nd_r2c_robust<double>(const std::vector<std::size_t>&, int, int, long, int);
-
 }

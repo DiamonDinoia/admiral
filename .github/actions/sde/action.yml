@@ -1,0 +1,27 @@
+name: SDE
+description: >
+  Install Intel SDE and the sde-maybe test wrapper. sde-maybe runs each test natively unless
+  ADM_RUN_SDE names a chip model. The v4-model output is spr when this CPU lacks x86-64-v4, else empty.
+outputs:
+  v4-model:
+    description: Value of ADM_RUN_SDE that runs an x86-64-v4 test on this CPU.
+    value: ${{ steps.v4.outputs.model }}
+runs:
+  using: composite
+  steps:
+    - uses: petarpetrovt/setup-sde@6d2773bc0ef3005fd52e0ae0bb91782321793aec  # v6.0
+    - shell: bash
+      run: |
+        printf '#!/bin/sh\n[ -n "$ADM_RUN_SDE" ] || exec "$@"\nexec "%s/sde64" -"$ADM_RUN_SDE" -- "$@"\n' \
+          "$SDE_PATH" | sudo tee /usr/local/bin/sde-maybe
+        sudo chmod +x /usr/local/bin/sde-maybe
+    - id: v4
+      shell: bash
+      run: |
+        grep -m1 'model name' /proc/cpuinfo
+        if /lib64/ld-linux-x86-64.so.2 --help | grep -q 'x86-64-v4 (supported'; then
+          echo "x86-64-v4 supported: the v4 tests run natively"; model=
+        else
+          echo "x86-64-v4 not supported: the v4 tests run under SDE -spr"; model=spr
+        fi
+        echo "model=$model" >> "$GITHUB_OUTPUT"

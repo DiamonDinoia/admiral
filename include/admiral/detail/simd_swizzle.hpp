@@ -393,32 +393,6 @@ ADM_ALWAYS_INLINE void aos_interleave_masked(T* ADM_RESTRICT dst, xsimd::batch<T
     if constexpr (HiHalf) xsimd::zip_hi(re, im).store(dst + W, m.hi, xsimd::unaligned_mode{});
 }
 
-template<typename T>
-struct real_run_copy {
-    bool full;
-    bool masked;
-    xsimd::batch_bool<T> mask;
-
-    [[nodiscard]] static real_run_copy make(std::size_t n) {
-        constexpr std::size_t W = xsimd::batch<T>::size;
-        const bool f = n >= W;
-        const std::size_t r = f ? n - W : n;
-        return {f, r != 0, lane_prefix_mask<T>(r)};
-    }
-
-    ADM_ALWAYS_INLINE void operator()(const T* ADM_RESTRICT src, T* ADM_RESTRICT dst) const {
-        using batch = xsimd::batch<T>;
-        if (full) {
-            batch::load_unaligned(src).store_unaligned(dst);
-            src += batch::size;
-            dst += batch::size;
-        }
-        if (masked)
-            batch::load(src, mask, xsimd::unaligned_mode{})
-                .store(dst, mask, xsimd::unaligned_mode{});
-    }
-};
-
 // The block boundaries move with the output address, and the full-tile stores above are the
 // only store strategy: a peeled grid stores cache-line-aligned segments without a split
 // store, and head and tail overlap it in a fixed order.

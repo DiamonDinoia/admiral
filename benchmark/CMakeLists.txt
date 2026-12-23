@@ -1,5 +1,4 @@
 add_executable(admiral_benchmark
-    bench_pass_inst.cpp
     bench_fft.cpp
     bench_nd.cpp
     bench_execute_overhead.cpp
@@ -38,7 +37,7 @@ adm_apply_build_profile(admiral_benchmark)
 
 # bench_granule_ab stays its OWN executable: the granule-admission arm in
 # scripts/validate.sh builds it under both knob states and A/Bs the two binaries, so it
-# joins neither the admiral_benchmark registry contract (bench_pass.hpp) nor its
+# joins neither the admiral_benchmark target nor its
 # ducc0/nanobench linkage. It includes src/granule_apply.hpp the way test_granule does:
 # admission gates the engine choke points, never the drivers.
 add_executable(bench_granule_ab bench_granule_ab.cpp)
@@ -48,7 +47,7 @@ adm_apply_build_profile(bench_granule_ab)
 
 # bench_large_route stays its OWN executable: the kLargeRoute* re-derivation
 # runs it stand-alone on cluster nodes, so it joins neither the admiral_benchmark
-# registry contract (bench_pass.hpp) nor its ducc0/nanobench linkage. It includes
+# target nor its ducc0/nanobench linkage. It includes
 # detail/plan.hpp the way test_route_forced.cpp does: the forced-route plan_impl constructor
 # is the hook, and admission gates the engine chooser, never the drivers.
 add_executable(bench_large_route bench_large_route.cpp)

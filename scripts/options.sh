@@ -66,6 +66,16 @@ cmake -S . -B build -DADM_USE_FAST_MATH=OFF
 scripts/check_flags.sh build not:-ffast-math
 # [doc:opt-ADM_USE_FAST_MATH-end]
 
+if [[ $(uname -m) = x86_64 ]]; then
+rm -rf build
+# [doc:opt-ADM_DISPATCH]
+cmake -S . -B build -DADM_DISPATCH=ON -DADM_TARGET_ARCH=x86-64
+test "$(cmake --build build --target help | grep -c '^admiral_engine_v3:')" -eq 1
+# [doc:opt-ADM_DISPATCH-end]
+else
+    skip ADM_DISPATCH "ADM_DISPATCH example uses the x86-64 tiers"
+fi
+
 rm -rf build
 # [doc:opt-ADM_FIT_COST_MODEL]
 cmake -S . -B build -DADM_FIT_COST_MODEL=ON

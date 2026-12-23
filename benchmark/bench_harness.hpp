@@ -68,10 +68,6 @@ inline std::optional<long> find_arg_long(int argc, char** argv, const std::strin
 inline std::optional<std::size_t> find_arg_size(int argc, char** argv, const std::string& prefix) {
     return find_arg(argc, argv, prefix, [](const std::string& s) { return std::stoul(s); });
 }
-inline std::optional<double> find_arg_double(int argc, char** argv, const std::string& prefix) {
-    return find_arg(argc, argv, prefix, [](const std::string& s) { return std::stod(s); });
-}
-
 inline std::string shape_to_string(const std::vector<std::size_t>& shape) {
     std::string s;
     for (std::size_t i = 0; i < shape.size(); ++i) {
@@ -82,8 +78,7 @@ inline std::string shape_to_string(const std::vector<std::size_t>& shape) {
 }
 
 template<typename T>
-void pass_microbench(unsigned IP, std::size_t ido, std::size_t l1, bool last,
-                     int reps, long inner, long perf_iters);
+void pass_microbench(unsigned IP, std::size_t ido, std::size_t l1, bool last, int reps, long inner);
 
 template<typename Func>
 NbStat nb_measure(const char* name, int reps, long min_iters, Func&& func) {
@@ -202,36 +197,10 @@ bool compare_nd(const std::vector<std::size_t>& shape, int reps, long inner, int
 template<typename T>
 bool compare_nd_r2c(const std::vector<std::size_t>& shape, int reps, long inner, int nthreads = 1);
 
-template<typename T>
-bool compare_nd_robust(const std::vector<std::size_t>& shape, int rounds, int reps, long inner,
-                       int nthreads = 1);
-
-template<typename T>
-bool compare_nd_r2c_robust(const std::vector<std::size_t>& shape, int rounds, int reps, long inner,
-                           int nthreads = 1);
-
-// Per-execute overhead: p.forward() cost for a plan built once outside the timed region,
-// reported in retired instructions (exact, comparable across shapes) alongside cycles, plus
-// a same-binary control and a ducc0 correctness check. See bench_execute_overhead.cpp.
-template<typename T>
-bool bench_execute_overhead(const std::vector<std::size_t>& shape, int reps, long inner,
-                            admiral::effort eff = admiral::effort::estimate);
-
 extern template bool compare_nd<float>(const std::vector<std::size_t>&, int, long, int);
 extern template bool compare_nd<double>(const std::vector<std::size_t>&, int, long, int);
 extern template bool compare_nd_r2c<float>(const std::vector<std::size_t>&, int, long, int);
 extern template bool compare_nd_r2c<double>(const std::vector<std::size_t>&, int, long, int);
-extern template bool compare_nd_robust<float>(const std::vector<std::size_t>&, int, int, long, int);
-extern template bool compare_nd_robust<double>(const std::vector<std::size_t>&, int, int, long,
-                                               int);
-extern template bool compare_nd_r2c_robust<float>(const std::vector<std::size_t>&, int, int, long,
-                                                  int);
-extern template bool compare_nd_r2c_robust<double>(const std::vector<std::size_t>&, int, int, long,
-                                                   int);
-extern template bool bench_execute_overhead<float>(const std::vector<std::size_t>&, int, long,
-                                                  admiral::effort);
-extern template bool bench_execute_overhead<double>(const std::vector<std::size_t>&, int, long,
-                                                   admiral::effort);
 
 #ifdef ADM_BENCH_FFTW
 #ifdef ADM_BENCH_THREADS

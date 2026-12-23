@@ -1,7 +1,7 @@
 # Install and use
 
-Admiral needs CMake 3.25 or newer and a C++20 compiler: GCC 13, Clang 18, Apple Clang or MSVC.
-GCC 14 or Clang 19 is recommended; older compilers build slower codelets, and CMake shows a warning.
+Admiral needs CMake 3.25 or newer and a C++20 compiler. It builds with GCC 13, Clang 18, Apple Clang and MSVC.
+GCC 14 or Clang 19 is recommended. Older compilers build slower codelets, and CMake shows a warning.
 The first configure downloads xsimd, poet and snmalloc, so it needs network access.
 
 ## Install to a prefix
@@ -16,8 +16,10 @@ The commands skip the tests, the benchmarks and the examples.
 ```
 
 `CMAKE_BUILD_PARALLEL_LEVEL` sets the number of parallel compiles.
-One GCC 14 compile of `inst_col_f_inv.cpp` at `x86-64-v4` in a Release build peaked at 3.4 GiB (3498 MiB).
-Keep the number of compiles x 3.4 GiB below 75% of the memory.
+In a Release build of the library at `x86-64-v4`, one GCC 14 compile peaks at 2155 MiB at most.
+The largest file is `codelet_dispatch.cpp`. The next is `inst_col_d_fwd.cpp` at 1653 MiB.
+Test files and sanitizer builds peak higher: the CI cell with asan peaks at 4590 MiB.
+Do not let the parallel compiles use more than 75% of the memory.
 
 A native GCC or Clang build targets the build CPU.
 For a binary that runs on other machines, set `ADM_TARGET_ARCH`.

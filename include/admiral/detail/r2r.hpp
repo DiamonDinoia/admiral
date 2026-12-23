@@ -6,7 +6,6 @@
 #include <complex>
 #include <cstddef>
 #include <memory>
-#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -14,7 +13,7 @@
 
 #include "portable_trig.hpp"
 #include "real_fft.hpp"
-#include "scratch.hpp"   // soa_scratch, make_aligned_buffer
+#include "scratch.hpp" // soa_scratch
 #include "thread_pool.hpp"
 
 namespace admiral {
@@ -35,10 +34,10 @@ public:
              admiral::effort eff = admiral::effort::estimate, std::size_t nthreads = 1,
              bool pin = false);
 
-    void forward(const T* in, T* out, std::optional<T> fct = std::nullopt) const {
+    void forward(const T* in, T* out, T fct = T(1)) const {
         run(in, out, r2r_forward_is_dct2(kind_), fct);
     }
-    void inverse(const T* in, T* out, std::optional<T> fct = std::nullopt) const {
+    void inverse(const T* in, T* out, T fct = T(1)) const {
         run(in, out, !r2r_forward_is_dct2(kind_), fct);
     }
 
@@ -56,15 +55,15 @@ private:
         return N;
     }
 
-    void run(const T* in, T* out, bool use_dct2, std::optional<T> fct) const {
-        const T two_n = static_cast<T>(2 * N_);
+    // fct scales the unnormalized kind. dct3_rows at scale s gives s / (2 * N) of it.
+    void run(const T* in, T* out, bool use_dct2, T fct) const {
         // A user scale stays after the r2c of the inverse DCT-II, as fct * N.
         if (use_dct2 && !r2r_forward_is_dct2(kind_))
-            dct2_rows<true>(in, out, fct ? *fct * static_cast<T>(N_) : T(0.5));
+            dct2_rows<true>(in, out, fct * static_cast<T>(N_));
         else if (use_dct2)
-            dct2_rows<false>(in, out, fct.value_or(T(1)));
+            dct2_rows<false>(in, out, fct);
         else
-            dct3_rows(in, out, fct.value_or(r2r_forward_is_dct2(kind_) ? T(1) : two_n));
+            dct3_rows(in, out, fct * static_cast<T>(2 * N_));
     }
 
     std::size_t N_, rows_;
@@ -130,7 +129,7 @@ void r2r_plan<T>::dct2_rows(const T* in, T* out, T scale) const {
             }
         }
     };
-    // The inverse DCT-II without a user scale gets two == 1, so its output loop has no multiply.
+    // At two == 1, the round-trip scale, the output loop has no multiply.
     if (Inv && two == T(1)) post([](T a) { return a; });
     else                    post([two](T a) { return two * a; });
 }
@@ -154,7 +153,7 @@ void r2r_plan<T>::dct3_rows(const T* in, T* out, T scale) const {
             V[k] = std::conj(tw_[k]) * std::complex<T>(re, im) * half;
         }
     }
-    rp_.c2r(spec_buf, v_buf, rows_, pool_.get());
+    rp_.c2r(spec_buf, v_buf, rows_, inv_extent<T>(N_), pool_.get());
     for (std::size_t r = 0; r < rows_; ++r) {
         const T* v = v_buf + r * N_;
         T* x = out + r * N_;

@@ -9,21 +9,63 @@
 #include <admiral/detail/four_step_large.hpp>
 #include <vector>
 
-TEMPLATE_TEST_CASE("fct: default value equals nullopt path", "[fct]", float, double) {
+// The default fct is 1 in both directions, so forward then inverse returns size() times the
+// input. A default inverse that divides by size() fails each check. The shapes reach each c2r
+// route: the codelets (16, 15), the recombine (64), the odd c2c (45), and rank 2 on both.
+TEMPLATE_TEST_CASE("fct: the default is 1 in both directions", "[fct][nd][r2c]", float, double,
+                   long double) {
     using T = TestType;
-    for (std::size_t N : {8u, 15u, 32u, 63u, 120u}) {
+    using shape_t = std::vector<std::size_t>;
+    for (const shape_t& shape :
+         {shape_t{16}, shape_t{15}, shape_t{64}, shape_t{45}, shape_t{4, 6}, shape_t{3, 20}}) {
+        CAPTURE(shape);
+        const admiral::span<const std::size_t> sh(shape.data(), shape.size());
+        const admiral::plan<T> c(sh);
+        const std::size_t N = c.size();
         const auto in = make_signal<T>(N);
-        admiral::plan<T> p(N);
+        auto rt = in, want = in;
+        for (auto& z : want)
+            z *= T(N);
+        c.forward(admiral::span(rt));
+        c.inverse(admiral::span(rt));
+        require_close(rt, want, fft_tol<T>(2));
 
-        std::vector<std::complex<T>> a = in, b = in;
-        p.forward(admiral::span(a));
-        p.forward(admiral::span(b), T(1));
-        require_close(a, b, fft_tol<T>());
+        const admiral::plan_r2c<T> r(sh);
+        std::vector<T> x(N), back(N), xwant(N);
+        for (std::size_t i = 0; i < N; ++i)
+            x[i] = in[i].real(), xwant[i] = T(N) * x[i];
+        std::vector<std::complex<T>> spec(r.cplx_size());
+        r.forward(x.data(), spec.data());
+        r.inverse(spec.data(), back.data());
+        require_close(back, xwant, fft_tol<T>(2));
+    }
+    // 33 rows of size 30: whole tiles at every W, then one row through the codelet.
+    const admiral::plan_r2c<T> b(30, 33, 30, 16);
+    const auto x = make_real_input<T>(33 * 30, 5u);
+    std::vector<std::complex<T>> spec(33 * 16);
+    std::vector<T> back(33 * 30), want(33 * 30);
+    for (std::size_t i = 0; i < want.size(); ++i)
+        want[i] = T(30) * x[i];
+    b.forward(x.data(), spec.data());
+    b.inverse(spec.data(), back.data());
+    require_close(back, want, fft_tol<T>(2));
+}
 
-        a = in; b = in;
-        p.inverse(admiral::span(a));
-        p.inverse(admiral::span(b), T(1) / T(N));
-        require_close(a, b, fft_tol<T>());
+// The unnormalized r2r pairs compose to 2 * N times the input.
+TEMPLATE_TEST_CASE("fct: the r2r default is 1 in both directions", "[fct][r2r]", float, double) {
+    using T = TestType;
+    constexpr std::size_t N = 12;
+    const auto x = make_real_input<T>(N, 77u);
+    for (const auto kind : {admiral::r2r_kind::dct2, admiral::r2r_kind::dct3,
+                            admiral::r2r_kind::dst2, admiral::r2r_kind::dst3}) {
+        CAPTURE(static_cast<int>(kind));
+        const admiral::plan_r2r<T> p(N, kind);
+        std::vector<T> y(N), back(N), want(N);
+        for (std::size_t i = 0; i < N; ++i)
+            want[i] = T(2 * N) * x[i];
+        p.forward(x.data(), y.data());
+        p.inverse(y.data(), back.data());
+        require_close(back, want, fft_tol<T>(4));
     }
 }
 
@@ -149,10 +191,13 @@ TEST_CASE("fct: scale folding through four_step_large (double)", "[fct][fourstep
     const auto in = make_signal<double>(N);
     admiral::plan<double> p(N);
 
+    // 1/N takes the folded scale, fct 1 does not: the two agree within the tolerance.
     std::vector<std::complex<double>> a = in, b = in;
     p.inverse(admiral::span(a));
     p.inverse(admiral::span(b), 1.0 / double(N));
-    for (std::size_t i = 0; i < N; ++i) REQUIRE(a[i] == b[i]);
+    for (auto& z : a)
+        z /= double(N);
+    require_close(b, a, fft_tol<double>(2));
 
     std::vector<std::complex<double>> base = in, scaled = in;
     p.forward(admiral::span(base), 1.0);

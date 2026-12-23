@@ -3,12 +3,13 @@
 // Any N as a chirp-modulated convolution of length >= 2N-1, evaluated by a power-of-two FFT.
 // Bluestein, IEEE Trans. AU-18 (1970) 451; Rabiner, Schafer and Rader, ibid. AU-17 (1969) 86.
 
+#include "cache.hpp"
+#include "cxx_compat.hpp"
 #include <algorithm>
 #include <complex>
 #include <cstddef>
 #include <optional>
 #include <vector>
-#include "cxx_compat.hpp"
 
 #include "dif_driver.hpp"
 #include "four_step_large.hpp"
@@ -21,16 +22,36 @@
 namespace admiral {
 namespace detail {
 
-// The Bluestein inner uses the `route_kind` that a standalone plan of the pad length
-// and type T picks: the `route_kind::four_step_large` decision of plan.hpp
-// (`select_route`), at the serial `nthreads` count the inner uses.
+// The Bluestein inner uses the `route_kind` that a standalone plan of the pad length and type T
+// picks: the `route_kind::four_step_large` decision of plan.hpp (`select_route`), at the serial
+// `nthreads` count the inner uses. One band is different. The probe races powers of two, and the
+// pad is a smooth length that is not one. Above the probe floor, while three pads fit in the L3
+// (the copy that the inner transforms and the scratch of iterative dif), the hardware decides.
+// The six-step makes fewer passes through the L3 than iterative dif and runs more instructions.
+// Iterative dif wins with registers narrower than 64 bytes. It also wins when at most
+// kDifL3MaxCores physical cores share the L3. That bound is calibrated. It separates the measured
+// hosts where dif won from those where the six-step won, and no measurement shows the cause. A
+// larger domain or an unknown one gets the six-step. No measurement covers the unknown case:
+// Windows and x86 macOS report no core count. The rule takes the probed view as an argument, so a
+// test can give it any topology.
+inline constexpr std::size_t kDifL3MaxCores = 8;
+
+[[nodiscard]] constexpr bool bluestein_band_six_step(std::size_t register_bytes,
+                                                     const cache_bytes& cc) {
+    return register_bytes >= 64 && (cc.l3_phys_cores == 0 || cc.l3_phys_cores > kDifL3MaxCores);
+}
+
 template<typename T>
 class plan_impl;
 
 template<typename T>
 [[nodiscard]] bool bluestein_inner_six_step_admits(std::size_t pad) {
-    return plan_impl<T>::large_route_admits(pad, 1) &&
-           four_step_large_fused_shape<T>(pad);
+    constexpr std::size_t elem = sizeof(std::complex<T>);
+    const std::size_t bytes = pad * elem;
+    if (bytes <= large_route_serial_min_bytes(elem) || 3 * bytes >= cpu_cache().l3)
+        return plan_impl<T>::large_route_admits(pad, 1);
+    return bluestein_band_six_step(xsimd::batch<T>::arch_type::alignment(), cpu_cache()) &&
+           plan_impl<T>::large_shape_ok(pad, 1);
 }
 
 // Pick the Bluestein inner pad. The planner defaults to the first smooth pad

@@ -20,7 +20,7 @@
 #endif
 
 /* MSVC does not carry the attribute from a template's declaration onto an explicit instantiation
-   definition, so `template void forward<double>(...)` in a DLL translation unit exports nothing
+   definition, so the instantiation in a DLL translation unit exports nothing
    and a consumer's link fails with LNK2019. The attribute has to sit on the instantiation itself,
    which is the form the docs give for class templates: `template class __declspec(dllexport)
    B<int>;`. clang-cl and the ELF toolchains do carry it (verified in the IR), so this repeats

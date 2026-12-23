@@ -25,8 +25,7 @@ namespace detail {
 enum class rader_inner_kind { codelet, iterative_dif, four_step };
 
 [[nodiscard]] inline bool rader_inner_supported(std::size_t L) {
-    return is_codelet_catalog(L) || detail::has_single_bit(L) || is_codelet_supported(L)
-           || four_step_supported(L);
+    return is_codelet_catalog(L) || is_11_smooth(L) || four_step_supported(L);
 }
 
 [[nodiscard]] inline bool rader_supported(std::size_t p) {
@@ -37,7 +36,7 @@ enum class rader_inner_kind { codelet, iterative_dif, four_step };
 
 [[nodiscard]] inline rader_inner_kind rader_pick_inner(std::size_t L) {
     if (is_codelet_catalog(L)) return rader_inner_kind::codelet;
-    if (detail::has_single_bit(L) || is_codelet_supported(L))
+    if (is_11_smooth(L))
         return rader_inner_kind::iterative_dif;
     return rader_inner_kind::four_step;
 }

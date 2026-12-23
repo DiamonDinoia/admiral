@@ -4,6 +4,7 @@
 #include "utils/reference.hpp"
 
 #include <admiral/admiral.hpp>
+#include <admiral/detail/math.hpp>
 
 #include <array>
 #include <cmath>
@@ -71,32 +72,6 @@ void check(const std::vector<std::size_t>& shape, std::size_t axis,
     for (std::size_t i = 0; i < total; ++i)
         if (!in_box[i]) REQUIRE(data[i] == orig[i]);
 }
-
-template<typename T>
-void check_bands(const std::vector<std::size_t>& shape, std::size_t axis,
-                 std::vector<std::size_t> lo, std::vector<std::size_t> hi, std::size_t lo2_last,
-                 std::size_t hi2_last, bool forward) {
-    const std::size_t ndim = shape.size();
-    const std::size_t total = shape_product(shape);
-    if (lo.empty()) lo.assign(ndim, 0);
-    if (hi.empty()) hi = shape;
-
-    const auto orig = make_input<T>(total, 0xBA11D);
-    auto packed = orig, split = orig;
-
-    admiral::axis_plan<T> ap(span<const std::size_t>(shape), axis, forward);
-    ap.execute_bands(packed.data(), span<const std::size_t>(lo),
-                     span<const std::size_t>(hi), lo2_last, hi2_last);
-
-    auto lo2 = lo, hi2 = hi;
-    lo2[ndim - 1] = lo2_last;
-    hi2[ndim - 1] = hi2_last;
-    ap.execute(split.data(), span<const std::size_t>(lo), span<const std::size_t>(hi));
-    ap.execute(split.data(), span<const std::size_t>(lo2), span<const std::size_t>(hi2));
-
-    require_close(packed, split, fft_tol<T>());
-}
-
 }
 
 TEMPLATE_TEST_CASE("axis_plan matches per-line 1D plan", "[axis]", float, double) {
@@ -114,19 +89,6 @@ TEMPLATE_TEST_CASE("axis_plan matches per-line 1D plan", "[axis]", float, double
     check<T>({3, 4, 8}, 2, {0, 1, 0}, {3, 3, 8}, true);
 }
 
-TEMPLATE_TEST_CASE("axis_plan execute_bands matches two execute calls", "[axis]", float, double) {
-    using T = TestType;
-    check_bands<T>({512, 12}, 0, {0, 0}, {512, 3}, 9, 12, true);
-    check_bands<T>({512, 12}, 0, {0, 0}, {512, 3}, 9, 12, false);
-    check_bands<T>({512, 14}, 0, {0, 0}, {512, 6}, 8, 14, true);
-    check_bands<T>({4, 512, 10}, 1, {1, 0, 0}, {4, 512, 3}, 7, 10, true);
-    check_bands<T>({16, 12}, 0, {0, 0}, {16, 3}, 9, 12, true);
-    check_bands<T>({101, 10}, 0, {0, 0}, {101, 3}, 7, 10, true);
-    check_bands<T>({512, 12}, 0, {0, 0}, {512, 3}, 0, 0, true);
-    check_bands<T>({101, 12}, 0, {0, 0}, {101, 2}, 8, 12, true);
-    check_bands<T>({101, 12}, 0, {0, 0}, {101, 2}, 8, 12, false);
-}
-
 TEMPLATE_TEST_CASE("axis_plan forward/inverse round-trips on the box", "[axis]", float, double) {
     using T = TestType;
     const std::vector<std::size_t> shape{4, 5, 12};
@@ -140,7 +102,8 @@ TEMPLATE_TEST_CASE("axis_plan forward/inverse round-trips on the box", "[axis]",
     admiral::axis_plan<T> fwd(span<const std::size_t>(shape), axis, true);
     admiral::axis_plan<T> inv(span<const std::size_t>(shape), axis, false);
     fwd.execute(data.data(), span<const std::size_t>(lo), span<const std::size_t>(hi));
-    inv.execute(data.data(), span<const std::size_t>(lo), span<const std::size_t>(hi));
+    inv.execute(data.data(), span<const std::size_t>(lo), span<const std::size_t>(hi),
+                admiral::detail::inv_extent<T>(shape[axis]));
 
     require_close(data, orig, fft_tol<T>());
 }
@@ -193,20 +156,6 @@ TEMPLATE_TEST_CASE("axis_plan rejects malformed shapes and boxes", "[axis]", flo
     const std::vector<std::size_t> part_lo{0, 1}, part_hi{6, 7};
     REQUIRE_THROWS_AS(ap.execute(data.data(), sp(ok_lo), sp(part_hi)), admiral::size_error);
     REQUIRE_THROWS_AS(ap.execute(data.data(), sp(part_lo), sp(ok_hi)), admiral::size_error);
-
-    REQUIRE_THROWS_AS(ap.execute_bands(data.data(), none, none, 0, 1), admiral::size_error);
-
-    axis_plan<T> col(sp(shape), 0, true);
-    const std::vector<std::size_t> b_lo{0, 0}, b_hi{6, 3};
-    REQUIRE_THROWS_AS(col.execute_bands(data.data(), sp(b_lo), sp(b_hi), 5, 9),
-                      admiral::size_error);
-    REQUIRE_THROWS_AS(col.execute_bands(data.data(), sp(b_lo), sp(b_hi), 7, 5),
-                      admiral::size_error);
-    REQUIRE_THROWS_AS(col.execute_bands(data.data(), sp(b_lo), sp(b_hi), 2, 6),
-                      admiral::size_error);
-    const std::vector<std::size_t> mt_lo{3, 0}, mt_hi{3, 3};
-    REQUIRE_THROWS_AS(col.execute_bands(data.data(), sp(mt_lo), sp(mt_hi), 5, 8),
-                      admiral::size_error);
 }
 
 TEMPLATE_TEST_CASE("axis_plan survives a move", "[axis]", float, double) {

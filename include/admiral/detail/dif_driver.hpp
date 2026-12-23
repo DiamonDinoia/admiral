@@ -492,8 +492,8 @@ void dif_dispatch(bool forward, const std::complex<T>* in, std::complex<T>* out,
 // call site), and the aliasable answer's plan-invariant half is computed at tape build.
 // The per-call test reads one flag plus the caller's output alignment.
 template<typename T, bool Forward>
-void dif_execute_in_place(const std::complex<T>* in, std::complex<T>* out,
-                          std::size_t N, const dif_twiddle_set<T>& tw, T scale = T(1)) {
+void dif_execute_in_place(const std::complex<T>* in, std::complex<T>* out, std::size_t N,
+                          const dif_twiddle_set<T>& tw, T scale = T(1)) {
     const dif_tape_pair<T>& tp = tw.tape[Forward ? 0 : 1];
     if (tp.out_aliasable && reinterpret_cast<std::uintptr_t>(out) % span_align<T> == 0) {
         soa_scratch<T, 2> sc(N);
@@ -515,7 +515,6 @@ void dif_execute_in_place(bool forward, const std::complex<T>* in, std::complex<
     else
         dif_execute_in_place<T, false>(in, out, N, tw, scale);
 }
-
 }
 }
 

@@ -13,7 +13,6 @@
 #include <numeric>
 #include <regex>
 #include <set>
-#include <sstream>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -42,9 +41,7 @@ const std::map<std::string, std::tuple<std::string, std::string, int,
 };
 
 constexpr std::size_t NMIN = 2, NMAX = 512;
-const std::array<const char*, 7> FORM_ORDER = {"codelet", "iterative_dif", "good_thomas",
-                                               "four_step", "four_step_batched", "rader",
-                                               "bluestein"};
+const std::array<const char*, 4> FORM_ORDER = {"iterative_dif", "four_step", "rader", "bluestein"};
 
 constexpr std::size_t NF = 13;
 
@@ -59,20 +56,14 @@ std::vector<double> feat_own(const std::string& form, std::size_t n, std::size_t
     ok = true;
     std::vector<double> v;
     const auto [lpf, nfac] = lpf_nfac(n);
-    const auto leaf = [szt](std::size_t k) {
-        return szt == 4 ? leaf_cost_cyc<float>(k) : leaf_cost_cyc<double>(k);
-    };
     const auto fs_cost = [szt](std::size_t a, std::size_t b) {
         return szt == 4 ? four_step_cost<float>(a, b) : four_step_cost<double>(a, b);
     };
-    if (form == "codelet") {
-        v = {lg(double(n)), lg(leaf(n)), vecs(n, w), waste(n, w),
-             double(nfac), lg(double(lpf))};
-    } else if (form == "iterative_dif") {
+    if (form == "iterative_dif") {
         const double cw = chain_work(n, w, regs);
         v = {lg(double(n)), cw, cw * lg(double(n)), double(nfac),
              lg(double(lpf)), waste(lpf, w)};
-    } else if (form == "four_step" || form == "four_step_batched" || form == "good_thomas") {
+    } else if (form == "four_step") {
         const auto [n1, n2] = balanced_split(n);
         v = {lg(double(n)),      vecs(n1, w) * double(n2) / double(n1),
              double(n2) * vecs(n1, w),    double(n1) * vecs(n2, w),
@@ -257,10 +248,6 @@ struct FormBody {
     std::vector<const char*> exprs;
 };
 const FormBody& form_body(const std::string& form) {
-    static const FormBody codelet = {
-        {"const auto [lpf, nfac] = lpf_nfac(n);", nullptr},
-        {"ct_log2(double(n))", "ct_log2(leaf_cost_cyc<T>(n))", "e::vec(n)", "e::waste(n)",
-         "double(nfac)", "ct_log2(double(lpf))"}};
     static const FormBody iterative_dif = {
         {"const auto [lpf, nfac] = lpf_nfac(n);", "const double cw = chain_work<T>(n);"},
         {"ct_log2(double(n))", "cw", "cw * ct_log2(double(n))", "double(nfac)",
@@ -279,10 +266,9 @@ const FormBody& form_body(const std::string& form) {
          "double(lpf_nfac(m)[1])"}};
     static const FormBody rader = {
         {"const std::size_t L = n > 2 ? n - 1 : 1;", "const double cw = chain_work<T>(L);"},
-        {"ct_log2(double(n))", "ct_log2(double(L))", "cw", "cw * ct_log2(double(L))",
-         "e::vec(L)", "e::waste(L)", "double(lpf_nfac(L)[1])",
-         "ct_log2(double(lpf_nfac(L)[0]))", "cw == 0.0 && L > 1 ? 1.0 : 0.0"}};
-    if (form == "codelet") return codelet;
+        {"ct_log2(double(n))", "ct_log2(double(L))", "cw", "cw * ct_log2(double(L))", "e::vec(L)",
+         "e::waste(L)", "double(lpf_nfac(L)[1])", "ct_log2(double(lpf_nfac(L)[0]))",
+         "cw == 0.0 && L > 1 ? 1.0 : 0.0"}};
     if (form == "iterative_dif") return iterative_dif;
     if (form == "bluestein") return bluestein;
     if (form == "rader") return rader;
@@ -290,8 +276,6 @@ const FormBody& form_body(const std::string& form) {
 }
 
 const std::vector<const char*>& feature_names(const std::string& form) {
-    static const std::vector<const char*> codelet = {
-        "log2(n)", "log2(leaf_cyc)", "vec", "lane_waste", "n_factors", "log2(lpf)"};
     static const std::vector<const char*> iterative_dif = {
         "log2(n)", "chainwork", "chainwork*log2(n)", "n_factors", "log2(lpf)",
         "lane_waste(lpf)"};
@@ -302,9 +286,8 @@ const std::vector<const char*>& feature_names(const std::string& form) {
         "log2(n)", "log2(M)", "M/n", "chainwork(M)", "chainwork(M)*log2(M)", "vec(M)",
         "lane_waste(M)", "n_factors(M)"};
     static const std::vector<const char*> rader = {
-        "log2(n)", "log2(L)", "chainwork(L)", "chainwork(L)*log2(L)", "vec(L)",
+        "log2(n)",       "log2(L)",      "chainwork(L)", "chainwork(L)*log2(L)", "vec(L)",
         "lane_waste(L)", "n_factors(L)", "log2(lpf(L))", "no_chain(L)"};
-    if (form == "codelet") return codelet;
     if (form == "iterative_dif") return iterative_dif;
     if (form == "bluestein") return bluestein;
     if (form == "rader") return rader;
@@ -329,11 +312,12 @@ double mean(const std::vector<double>& v) {
 using Summary = std::map<Key, std::tuple<double, double, double, double>>;
 
 const char* form_doc(const std::string& f) {
-    if (f == "codelet") return "// One straight-line kernel of length n, priced on the measured leaf table.\n";
-    if (f == "iterative_dif") return "// The DIF pass chain, priced on chain_work: the cheapest radix path over n's divisors.\n";
-    if (f == "good_thomas") return "// The prime factor split at balanced_split(n), priced on both sub-transform lengths.\n";
-    if (f == "four_step") return "// The N = n1*n2 four-step split, priced on the two leaf lengths and the transpose.\n";
-    if (f == "four_step_batched") return "// four_step with the column pass batched, priced on the same two leaf lengths.\n";
+    if (f == "iterative_dif")
+        return "// The DIF pass chain, priced on chain_work: the cheapest radix path over n's "
+               "divisors.\n";
+    if (f == "four_step")
+        return "// The N = n1*n2 four-step split, priced on the two leaf lengths and the "
+               "transpose.\n";
     if (f == "rader") return "// Prime n as a length-(n-1) cyclic convolution, priced on the DIF chain over n-1.\n";
     if (f == "bluestein") return "// Chirp convolution at the smooth pad from bluestein_choose_pad, priced on that pad.\n";
     return "";
@@ -377,27 +361,23 @@ void emit(std::ostream& os, const std::vector<std::string>& present,
           "\n"
           "namespace admiral::detail {\n"
           "\n"
-          "enum class base_form : std::uint8_t { codelet, iterative_dif, good_thomas,\n"
-          "                                      four_step, four_step_batched, rader, bluestein };\n"
-          "\n"
-          "struct base_cost_entry {\n"
-          "    float cyc;\n"
-          "    base_form form;\n"
-          "};\n"
+          "enum class base_form : std::uint8_t { iterative_dif, four_step, rader, bluestein };\n"
           "\n"
           "inline constexpr std::size_t BASE_MODEL_NMIN = 2;\n"
           "inline constexpr std::size_t BASE_MODEL_NMAX = 512;\n"
           "\n"
           "namespace base_model {\n"
           "\n"
-          "// Build constants: Wi lanes per batch, bytes per complex element, vec and waste in lanes.\n"
+          "// Build constants: Wi lanes per batch, bytes per complex element, vec and waste in "
+          "lanes.\n"
           "template<typename T>\n"
           "struct env {\n"
           "    static constexpr std::size_t Wi = build_width<T>;\n"
           "    static constexpr double W = double(Wi);\n"
           "    static constexpr double bytes = 2.0 * double(sizeof(T));\n"
           "    static constexpr double vec(std::size_t m) { return double((m + Wi - 1) / Wi); }\n"
-          "    static constexpr double waste(std::size_t m) { return (vec(m) * W - double(m)) / W; }\n"
+          "    static constexpr double waste(std::size_t m) { return (vec(m) * W - double(m)) / W; "
+          "}\n"
           "};\n"
           "\n"
           "template<typename T>\n"
@@ -405,9 +385,11 @@ void emit(std::ostream& os, const std::vector<std::string>& present,
           "    return admiral::detail::chain_work(n, env<T>::Wi, build_vector_regs);\n"
           "}\n"
           "\n"
-          "// Appends the three features every form shares: log2(lanes), ln(bytes per element), clang flag.\n"
+          "// Appends the three features every form shares: log2(lanes), ln(bytes per element), "
+          "clang flag.\n"
           "template<typename T, std::size_t K>\n"
-          "[[nodiscard]] constexpr std::array<double, K + 3> with_tail(const std::array<double, K>& a) {\n"
+          "[[nodiscard]] constexpr std::array<double, K + 3> with_tail(const std::array<double, "
+          "K>& a) {\n"
           "    std::array<double, K + 3> f{};\n"
           "    for (std::size_t i = 0; i < K; ++i) f[i] = a[i];\n"
           "    f[K]     = ct_log2(env<T>::W);\n"
@@ -466,12 +448,14 @@ void emit(std::ostream& os, const std::vector<std::string>& present,
           "\n"
           "template<typename T, std::size_t... I>\n"
           "[[nodiscard]] constexpr auto score_all(std::size_t n, std::index_sequence<I...>) {\n"
-          "    return std::array<double, sizeof...(I)>{score<std::tuple_element_t<I, forms>, T>(n)...};\n"
+          "    return std::array<double, sizeof...(I)>{score<std::tuple_element_t<I, forms>, "
+          "T>(n)...};\n"
           "}\n"
           "\n"
           "template<std::size_t... I>\n"
           "[[nodiscard]] constexpr auto tags(std::index_sequence<I...>) {\n"
-          "    return std::array<base_form, sizeof...(I)>{std::tuple_element_t<I, forms>::tag...};\n"
+          "    return std::array<base_form, sizeof...(I)>{std::tuple_element_t<I, "
+          "forms>::tag...};\n"
           "}\n"
           "\n"
           "}\n"
@@ -483,20 +467,8 @@ void emit(std::ostream& os, const std::vector<std::string>& present,
           "    float best_cyc = -1.f;\n"
           "};\n"
           "\n"
-          "[[nodiscard]] constexpr const char* base_form_name(base_form f) noexcept {\n"
-          "    switch (f) {\n"
-          "    case base_form::codelet:           return \"codelet\";\n"
-          "    case base_form::iterative_dif:     return \"iterative_dif\";\n"
-          "    case base_form::good_thomas:       return \"good_thomas\";\n"
-          "    case base_form::four_step:         return \"four_step\";\n"
-          "    case base_form::four_step_batched: return \"four_step_batched\";\n"
-          "    case base_form::rader:             return \"rader\";\n"
-          "    case base_form::bluestein:         return \"bluestein\";\n"
-          "    }\n"
-          "    return \"?\";\n"
-          "}\n"
-          "\n"
-          "// Every form scored at n, cheapest first. best_cyc is exp() of the winner, so it is in cycles.\n"
+          "// Every form scored at n, cheapest first. best_cyc is exp() of the winner, so it is in "
+          "cycles.\n"
           "template<typename T>\n"
           "[[nodiscard]] constexpr base_model_ranking score_ranking(std::size_t n) {\n"
           "    using namespace base_model;\n"
@@ -543,181 +515,16 @@ void emit(std::ostream& os, const std::vector<std::string>& present,
           "    return base_rank_tab<T>[n <= BASE_MODEL_NMAX ? n : 0];\n"
           "}\n"
           "\n"
-          "// The cheapest form at n and its predicted cycles; cyc is -1 outside 2..512.\n"
-          "template<typename T>\n"
-          "[[nodiscard]] inline base_cost_entry base_cost_for(std::size_t n) noexcept {\n"
-          "    const auto& r = base_route_ranking<T>(n);\n"
-          "    if (r.count == 0) return {-1.f, base_form::codelet};\n"
-          "    return {r.best_cyc, r.form[0]};\n"
-          "}\n"
-          "\n"
           "}\n";
 }
 
 struct Args {
     std::string data = "bench-results";
     std::string out = "include/admiral/detail/base_cost_model.hpp";
-    double alpha = 0.05;
-    std::vector<std::string> score;
 };
 
-// Reads a GENERATED base_cost_model.hpp back into full-NF weight vectors: the emitted
-// array keeps the form's own features followed by the shared tail, and the middle slots
-// multiply features that are always zero, so zero-filling them is exact.
-std::map<std::string, Fitted> parse_coef_header(const std::string& path) {
-    std::ifstream fh(path);
-    if (!fh) die("cannot open " + path);
-    std::stringstream ss;
-    ss << fh.rdbuf();
-    const std::string text = ss.str();
-    std::map<std::string, Fitted> out;
-    const std::regex bias_re(R"(bias = ([-+0-9.eE]+);)");
-    const std::regex w_re(R"(w = \{([\s\S]*?)\};)");
-    for (const char* fp : FORM_ORDER) {
-        const std::string form = fp;
-        const std::size_t pos = text.find("struct " + form + " {");
-        if (pos == std::string::npos) continue;
-        const std::size_t end = text.find("\n};", pos);
-        if (end == std::string::npos)
-            die(std::string(path).append(": unterminated struct ").append(form));
-        const std::string blk = text.substr(pos, end - pos);
-        std::smatch m;
-        if (!std::regex_search(blk, m, bias_re))
-            die(std::string(path).append(": no bias in struct ").append(form));
-        const double bias = std::stod(m[1]);
-        if (!std::regex_search(blk, m, w_re))
-            die(std::string(path).append(": no w in struct ").append(form));
-        std::vector<double> flat;
-        std::stringstream ws(m[1]);
-        std::string tok;
-        while (std::getline(ws, tok, ',')) {
-            const auto b = tok.find_first_not_of(" \t\n");
-            if (b == std::string::npos) continue;
-            flat.push_back(std::stod(tok.substr(b)));
-        }
-        const std::size_t keep = form_body(form).exprs.size();
-        if (flat.size() != keep + 3)
-            die(std::string(path).append(": struct ").append(form).append(" has ")
-                .append(std::to_string(flat.size()))
-                .append(" coefficients, expected ").append(std::to_string(keep + 3)));
-        std::vector<double> w(NF, 0.0);
-        for (std::size_t i = 0; i < keep; ++i) w[i] = flat[i];
-        w[NF - 3] = flat[keep];
-        w[NF - 2] = flat[keep + 1];
-        w[NF - 1] = flat[keep + 2];
-        out[form] = Fitted{std::move(w), bias};
-    }
-    if (out.empty()) die(path + ": no form structs parsed (not a generated cost header?)");
-    return out;
-}
-
-// Scores generated headers against receipts without fitting: per-key route regret for
-// each header side by side, plus the count of sizes in the full model domain where the
-// headers elect different routes. All headers must carry the same form set.
-int run_score(const Args& args) {
-    if (!std::filesystem::is_directory(args.data))
-        die("no sweep data at " + args.data + " (pass --data)");
-    const Table T = load(args.data);
-    std::vector<std::pair<std::string, std::map<std::string, Fitted>>> hdrs;
-    for (const std::string& p : args.score) {
-        std::map<std::string, Fitted> hc = parse_coef_header(p);
-        if (!hdrs.empty()) {
-            std::string a, b;
-            for (const auto& [f, c] : hdrs.front().second) a += f + ",";
-            for (const auto& [f, c] : hc) b += f + ",";
-            if (hdrs.front().second.size() != hc.size() || a != b)
-                die(std::string("form set of ").append(p).append(" (").append(b)
-                    .append(") differs from ").append(args.score.front())
-                    .append(" (").append(a).append(")"));
-        }
-        hdrs.emplace_back(std::filesystem::path(p).filename().string(), std::move(hc));
-    }
-    const auto argmin_measured = [](const std::map<std::string, double>& m) {
-        return std::min_element(m.begin(), m.end(),
-                                [](const auto& a, const auto& b) {
-                                    return a.second < b.second;
-                                })
-            ->first;
-    };
-    std::vector<std::string> forms;
-    for (const auto& [f, c] : hdrs.front().second) forms.push_back(f);
-    for (const auto& [k, d] : T) {
-        [[maybe_unused]] const auto& [arch, cc, major, w, regs, prec, uarch] = k;
-        const double byt = (prec == "f32" ? 4 : 8) * 2;
-        std::vector<std::vector<double>> reg(hdrs.size());
-        std::size_t cells = 0;
-        for (const auto& [n, fs] : d) {
-            std::array<bool, 8> usable{};
-            bool all = true;
-            std::array<std::pair<std::string, double>, 8> pick;
-            for (std::size_t h = 0; h < hdrs.size(); ++h) {
-                std::map<std::string, double> p;
-                for (const auto& f : forms)
-                    if (fs.count(f)) {
-                        bool ok;
-                        const auto x = feat(f, n, std::size_t(w), std::size_t(regs), byt,
-                                            cc, ok);
-                        const auto& c = hdrs[h].second.at(f);
-                        p[f] = score(x, c.w, c.b);
-                    }
-                usable[h] = p.size() >= 2;
-                all = all && usable[h];
-                if (usable[h]) {
-                    const auto it = std::min_element(p.begin(), p.end(),
-                                                     [](const auto& a, const auto& b) {
-                                                         return a.second < b.second;
-                                                     });
-                    pick[h] = {it->first, it->second};
-                }
-            }
-            if (!all) continue;
-            ++cells;
-            const double best_cyc = fs.at(argmin_measured(fs));
-            for (std::size_t h = 0; h < hdrs.size(); ++h)
-                reg[h].push_back(fs.at(pick[h].first) / best_cyc - 1.0);
-        }
-        std::size_t flips = 0, flips_measured = 0;
-        std::string flip_ns;
-        for (std::size_t n = NMIN; n <= NMAX; ++n) {
-            std::string r0;
-            for (std::size_t h = 0; h < hdrs.size(); ++h) {
-                std::pair<std::string, double> best{"", 1e300};
-                for (const auto& f : forms) {
-                    bool ok;
-                    const auto x =
-                        feat(f, n, std::size_t(w), std::size_t(regs), byt, cc, ok);
-                    const auto& c = hdrs[h].second.at(f);
-                    const double s = score(x, c.w, c.b);
-                    if (s < best.second) best = {f, s};
-                }
-                if (h == 0) r0 = best.first;
-                else if (best.first != r0) {
-                    ++flips;
-                    const auto m_it = d.find(n);
-                    if (m_it != d.end() && m_it->second.count(best.first))
-                        ++flips_measured;
-                    if (flip_ns.size() < 60)
-                        flip_ns += " " + std::to_string(n) + ":" + r0 + ">" + best.first;
-                    break;
-                }
-            }
-        }
-        std::cout << "  " << build_name(k) << ": cells " << cells;
-        for (std::size_t h = 0; h < hdrs.size(); ++h) {
-            char buf[160];
-            const double mx =
-                reg[h].empty() ? 0.0 : *std::max_element(reg[h].begin(), reg[h].end());
-            std::snprintf(buf, sizeof buf, " | %s mean %4.2f%% max %5.1f%%",
-                          hdrs[h].first.c_str(), 100 * mean(reg[h]), 100 * mx);
-            std::cout << buf;
-        }
-        std::cout << " | route-flips vs " << hdrs[0].first << ": " << flips
-                  << " (winner measured in receipt: " << flips_measured << ")";
-        if (flips) std::cout << " [" << flip_ns.substr(1) << (flip_ns.size() >= 60 ? " ..." : "") << "]";
-        std::cout << "\n";
-    }
-    return 0;
-}
+// Lasso shrinkage of fit_form. Not a flag.
+constexpr double kAlpha = 0.05;
 
 int run(const Args& args) {
     if (!std::filesystem::is_directory(args.data))
@@ -759,7 +566,7 @@ int run(const Args& args) {
     for (auto& [form, p] : pool) {
         if (p.X.size() < 40) continue;
         coef[form] = [&] {
-            const auto [w, b] = fit_form(p.X, p.y, args.alpha);
+            const auto [w, b] = fit_form(p.X, p.y, kAlpha);
             return Fitted{w, b};
         }();
         std::vector<double> pred(p.y.size(), 0.0);
@@ -779,7 +586,7 @@ int run(const Args& args) {
                     tr.y.push_back(p.y[i]);
                 }
             }
-            const auto [w_, b_] = fit_form(tr.X, tr.y, args.alpha);
+            const auto [w_, b_] = fit_form(tr.X, tr.y, kAlpha);
             for (std::size_t i : te_idx) pred[i] = score(p.X[i], w_, b_);
         }
         oof[form] = std::move(pred);
@@ -879,16 +686,9 @@ int main(int argc, char** argv) {
                 args.data = next("--data");
             else if (a == "--out")
                 args.out = next("--out");
-            else if (a == "--alpha")
-                args.alpha = std::stod(next("--alpha"));
-            else if (a == "--score") {
-                std::stringstream ss(next("--score"));
-                std::string tok;
-                while (std::getline(ss, tok, ',')) args.score.push_back(tok);
-            } else
+            else
                 die("unknown argument: " + a);
         }
-        if (!args.score.empty()) return run_score(args);
         return run(args);
     } catch (const std::exception& e) {
         std::cerr << "fit_cost_model: " << e.what() << '\n';

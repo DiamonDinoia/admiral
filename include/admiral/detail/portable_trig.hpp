@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
@@ -11,14 +12,13 @@
 #include "scratch.hpp"
 
 // The circle matches the run-time fold bit for bit only where long double is the 64-bit
-// mantissa format the generator folded at (x86 80-bit). The measured other formats keep
+// mantissa format of the table fold (x86 80-bit). The measured other formats keep
 // the run-time fold: ld == double and the ppc64le double-double differ in 87448 of 262128
 // cells, aarch64 binary128 in 752 (the sweep shape of test/kernels/test_twiddle_circle.cpp).
-// The 3 MB table is parsed only where a plan reads it; MSVC's C1060 card limit never sees
-// it. Consumers key the same switch on ADM_POW2_CIRCLE.
+// src/twiddle_circle.cpp builds the table by constant evaluation. This header only declares it.
+// Consumers key the same switch on ADM_POW2_CIRCLE.
 #if defined(LDBL_MANT_DIG) && LDBL_MANT_DIG == 64 && LDBL_MAX_EXP > 1024
-#  include "twiddle_circle.hpp"
-#  define ADM_POW2_CIRCLE 1
+    #define ADM_POW2_CIRCLE 1
 #endif
 
 // Local twin of macros.hpp's ADM_ALWAYS_INLINE: this header sits inside the include span
@@ -151,7 +151,7 @@ struct turns_memo {
         std::size_t quarter;  // fold span, or den when no fold
         std::size_t step_d;   // step*scale mod den
     };
-    [[nodiscard]] two_row_view row_view(std::size_t step, std::size_t d) {
+    [[nodiscard]] ADM_QWAVE_INLINE two_row_view row_view(std::size_t step, std::size_t d) {
         std::size_t scale = 1;
         if (two_den != d) {
             if (d != scale_den_) {
@@ -183,8 +183,7 @@ struct turns_memo {
         return 2 * (q + (d + q - 1) / q);
     }
 
-   private:
-
+private:
     // sin/cos of a first-octant residual angle without the platform CRT: the Taylor series to
     // x^17 (sin) and x^16 (cos), Horner in x^2. At x = pi/4 the first dropped terms are
     // x^19/19! < 8.4e-20 and x^18/18! < 2.1e-18, both below 2^-57. Table accuracy then carries
@@ -319,9 +318,15 @@ struct turns_memo {
     std::size_t ext_elems_ = 0, ext_off_ = 0;
 };
 
+#ifdef ADM_POW2_CIRCLE
+inline constexpr std::size_t kPow2CircleDen = 65536;
+extern const std::array<ct_sincos_v<double>, kPow2CircleDen> pow2_circle;
+#endif
+
 // The power-of-two circle class: one fill decides it once (pow2_circle_ok) because the
-// run-time long double mode cannot change within a fill and the probe is not free.
-[[nodiscard]] inline bool pow2_circle_ok([[maybe_unused]] std::size_t den) noexcept {
+// run-time long double mode cannot change within a fill and the probe is not free. Forced
+// inline: the fold reads it per entry, and an out-of-line call costs more than the checks.
+[[nodiscard]] ADM_QWAVE_INLINE bool pow2_circle_ok([[maybe_unused]] std::size_t den) noexcept {
     if constexpr (std::numeric_limits<long double>::is_iec559) {
 #ifdef ADM_POW2_CIRCLE
         return den >= 8 && den <= kPow2CircleDen && (den & (den - 1)) == 0 &&

@@ -156,11 +156,15 @@ void run(H* p, void* in, void* out) {
     auto* co = static_cast<std::complex<T>*>(out);
     const bool inplace = (in == out);
     if (p->sign == FFTW_FORWARD) {
-        if (inplace) p->plan.forward(co, T(1));
-        else         p->plan.forward(ci, co, T(1));
+        if (inplace)
+            p->plan.forward(co);
+        else
+            p->plan.forward(ci, co);
     } else {
-        if (inplace) p->plan.inverse(co, T(1));
-        else         p->plan.inverse(ci, co, T(1));
+        if (inplace)
+            p->plan.inverse(co);
+        else
+            p->plan.inverse(ci, co);
     }
 }
 
@@ -176,7 +180,7 @@ H* make_plan(int rank, const int* n, void* in, void* out, int sign, unsigned fla
             shape[i] = static_cast<size_t>(n[i]);
         }
         const admiral::effort eff =
-            (flags & FFTW_ESTIMATE) ? admiral::effort::estimate : admiral::effort::automatic;
+            (flags & FFTW_ESTIMATE) ? admiral::effort::estimate : admiral::effort::measure;
         return std::make_unique<H>(sign, in, out, admiral::span<const size_t>(shape),
                                    admiral::options{1, eff})
                 .release();

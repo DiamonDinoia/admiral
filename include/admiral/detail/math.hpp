@@ -16,7 +16,8 @@
 namespace admiral {
 namespace detail {
 
-[[nodiscard]] constexpr bool is_codelet_supported(std::size_t N) {
+// N has no prime factor above 11. Every power of two passes.
+[[nodiscard]] constexpr bool is_11_smooth(std::size_t N) {
     if (N == 0) return false;
     // Literal divisors: gcc turns each into a multiply; a loop variable divisor costs a div.
     while (N % 2 == 0) N /= 2;
@@ -52,7 +53,7 @@ template<typename T>
         return static_cast<T>(1.0 / static_cast<double>(n));
 }
 
-// The API's default scale contract for a full transform: identity forward, 1/total inverse.
+// The scale that the fused kernels apply at no cost: identity forward, 1/total inverse.
 // Row/col and predicate split forms are different quantities and keep their local spellings.
 template<typename T>
 [[nodiscard]] constexpr T default_transform_fct(bool is_forward, std::size_t total) {
@@ -68,6 +69,12 @@ inline constexpr auto kCodeletCatalogMask = [] {
 
 [[nodiscard]] constexpr bool is_codelet_catalog(std::size_t N) {
     return N <= CODELET_CATALOG_MAX && kCodeletCatalogMask[N];
+}
+
+// A batch takes the codelet when the length is in the catalog, because the batch vectorizes
+// across rows. A single transform follows the route. Every batch site asks this predicate.
+[[nodiscard]] constexpr bool batch_takes_codelet(std::size_t N) {
+    return is_codelet_catalog(N);
 }
 
 template<std::size_t... N>

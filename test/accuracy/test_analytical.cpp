@@ -4,10 +4,11 @@
 #include "utils/reference.hpp"
 
 #include <admiral/admiral.hpp>
-#include <vector>
-#include <complex>
+#include <admiral/detail/math.hpp>
 #include <cmath>
+#include <complex>
 #include <limits>
+#include <vector>
 
 using namespace Catch::Matchers;
 
@@ -16,7 +17,7 @@ namespace {
 template<typename T>
 std::vector<std::complex<T>> spectrum_of(const std::vector<std::complex<T>>& in) {
     std::vector<std::complex<T>> out(in.size());
-    admiral::forward(admiral::span(in), admiral::span(out));
+    admiral::plan<T>(in.size()).forward(in.data(), out.data());
     return out;
 }
 
@@ -58,7 +59,7 @@ TEMPLATE_TEST_CASE("FFT analytical: Gaussian spectrum matches its closed form",
     }
 
     std::vector<std::complex<T>> output(N);
-    admiral::forward(admiral::span(input), admiral::span(output));
+    admiral::plan<T>(input.size()).forward(input.data(), output.data());
 
     const T peak = sigma * std::sqrt(T(2) * admiral::detail::numbers::pi_v<T>);
     constexpr T kPeakRelTol = T(50);
@@ -90,10 +91,11 @@ TEMPLATE_TEST_CASE("FFT round-trip with scaled tolerance", "[fft][roundtrip][ana
         std::vector<std::complex<T>> original = input;
 
         std::vector<std::complex<T>> freq(N);
-        admiral::forward(admiral::span(input), admiral::span(freq));
+        admiral::plan<T>(input.size()).forward(input.data(), freq.data());
 
         std::vector<std::complex<T>> recovered(N);
-        admiral::inverse(admiral::span(freq), admiral::span(recovered));
+        admiral::plan<T>(freq.size())
+            .inverse(freq.data(), recovered.data(), admiral::detail::inv_extent<T>(N));
 
         require_close(original, recovered, tolerance);
     };
@@ -123,8 +125,8 @@ TEMPLATE_TEST_CASE("FFT convolution theorem", "[fft][analytical][properties]", f
     }
 
     std::vector<std::complex<T>> X(N), Y(N);
-    admiral::forward(admiral::span(x), admiral::span(X));
-    admiral::forward(admiral::span(y), admiral::span(Y));
+    admiral::plan<T>(x.size()).forward(x.data(), X.data());
+    admiral::plan<T>(y.size()).forward(y.data(), Y.data());
 
     std::vector<std::complex<T>> XY(N);
     for (std::size_t i = 0; i < N; ++i) {
@@ -132,7 +134,8 @@ TEMPLATE_TEST_CASE("FFT convolution theorem", "[fft][analytical][properties]", f
     }
 
     std::vector<std::complex<T>> conv_freq(N);
-    admiral::inverse(admiral::span(XY), admiral::span(conv_freq));
+    admiral::plan<T>(XY.size()).inverse(XY.data(), conv_freq.data(),
+                                        admiral::detail::inv_extent<T>(N));
 
     require_close(conv_time, conv_freq, tolerance);
 }
@@ -154,8 +157,8 @@ TEMPLATE_TEST_CASE("FFT time shift property", "[fft][analytical][properties]", f
     }
 
     std::vector<std::complex<T>> X(N), X_shifted(N);
-    admiral::forward(admiral::span(x), admiral::span(X));
-    admiral::forward(admiral::span(x_shifted), admiral::span(X_shifted));
+    admiral::plan<T>(x.size()).forward(x.data(), X.data());
+    admiral::plan<T>(x_shifted.size()).forward(x_shifted.data(), X_shifted.data());
 
     std::vector<std::complex<T>> X_phase_shifted(N);
     for (std::size_t k = 0; k < N; ++k) {
@@ -175,7 +178,7 @@ TEMPLATE_TEST_CASE("FFT symmetry for real signals", "[fft][analytical][propertie
     }
 
     std::vector<std::complex<T>> output(N);
-    admiral::forward(admiral::span(input), admiral::span(output));
+    admiral::plan<T>(input.size()).forward(input.data(), output.data());
 
     std::vector<std::complex<T>> mirrored(N);
     for (std::size_t k = 0; k < N; ++k) mirrored[k] = std::conj(output[(N - k) % N]);

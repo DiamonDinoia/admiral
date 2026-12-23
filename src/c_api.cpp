@@ -1,15 +1,16 @@
 #include "admiral/admiral.h"
 #include "admiral/admiral.hpp"
+#include "admiral/detail/cxx_compat.hpp"
+#include "admiral/detail/math.hpp"
 #include <complex>
 #include <memory>
-#include <optional>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <variant>
-#include "admiral/detail/cxx_compat.hpp"
 #include "admiral/detail/macros.hpp"
 
 ADM_NOINLINE ADM_COLD const char* adm_error_string(adm_status status) {
@@ -35,16 +36,13 @@ admiral::span<std::complex<T>> to_cpp_span(void* data, size_t size) {
 static_assert(sizeof(adm_options) == sizeof(admiral::options),
               "adm_options and admiral::options are out of sync: update this mapping");
 static_assert(static_cast<int>(admiral::effort::estimate) == ADM_EFFORT_ESTIMATE);
-static_assert(static_cast<int>(admiral::effort::automatic) == ADM_EFFORT_AUTOMATIC);
 static_assert(static_cast<int>(admiral::effort::measure) == ADM_EFFORT_MEASURE);
 std::optional<admiral::options> to_cpp_options(const adm_options* opts) {
     if (opts == nullptr) return admiral::options{};
-    if (opts->eff != ADM_EFFORT_ESTIMATE && opts->eff != ADM_EFFORT_AUTOMATIC &&
-        opts->eff != ADM_EFFORT_MEASURE)
+    if (opts->eff != ADM_EFFORT_ESTIMATE && opts->eff != ADM_EFFORT_MEASURE)
         return std::nullopt;
-    return admiral::options{opts->nthreads,
-                            static_cast<admiral::effort>(opts->eff),
-                            opts->debug, opts->pin_threads != 0};
+    return admiral::options{opts->nthreads, static_cast<admiral::effort>(opts->eff),
+                            opts->pin_threads != 0};
 }
 
 bool bad_shape(const size_t* shape, size_t ndim) { return shape == nullptr || ndim == 0; }
@@ -73,30 +71,6 @@ adm_status guarded_with(const adm_options* opts, F&& body) {
 }
 
 template<typename T>
-adm_status run_1d(void* data, size_t size, bool forward, const adm_options* opts) {
-    if (data == nullptr) return ADM_ERROR_NULL_POINTER;
-    if (size == 0) return ADM_ERROR_INVALID_SIZE;
-    return guarded_with(opts, [&](const admiral::options& o) {
-        const auto span = to_cpp_span<T>(data, size);
-        if (forward) admiral::forward(span, span, o);
-        else         admiral::inverse(span, span, o);
-    });
-}
-
-template<typename T>
-adm_status run_nd(void* data, const size_t* shape, size_t ndim, bool forward,
-                  const adm_options* opts) {
-    if (data == nullptr) return ADM_ERROR_NULL_POINTER;
-    if (bad_shape(shape, ndim)) return ADM_ERROR_INVALID_SIZE;
-    return guarded_with(opts, [&](const admiral::options& o) {
-        const admiral::span<const size_t> extents(shape, ndim);
-        auto* const p = reinterpret_cast<std::complex<T>*>(data);
-        if (forward) admiral::forward(p, extents, o);
-        else         admiral::inverse(p, extents, o);
-    });
-}
-
-template<typename T>
 adm_status run_r2c(const void* in, void* out, const size_t* shape, size_t ndim,
                    const adm_options* opts) {
     if (in == nullptr || out == nullptr) return ADM_ERROR_NULL_POINTER;
@@ -113,41 +87,16 @@ adm_status run_c2r(void* spec, void* out, const size_t* shape, size_t ndim,
     if (spec == nullptr || out == nullptr) return ADM_ERROR_NULL_POINTER;
     if (bad_shape(shape, ndim)) return ADM_ERROR_INVALID_SIZE;
     return guarded_with(opts, [&](const admiral::options& o) {
+        // The C inverse divides by the element count (admiral.h).
+        size_t count = 1;
+        for (size_t i = 0; i < ndim; ++i)
+            count *= shape[i];
         admiral::inverse(reinterpret_cast<std::complex<T>*>(spec), reinterpret_cast<T*>(out),
-                         admiral::span<const size_t>(shape, ndim), o);
+                         admiral::span<const size_t>(shape, ndim), o,
+                         admiral::detail::inv_extent<T>(count));
     });
 }
 
-}
-
-adm_status admf_forward(admf_complex* data, size_t size, const adm_options* opts) {
-    return run_1d<float>(data, size, true, opts);
-}
-adm_status adm_forward(adm_complex* data, size_t size, const adm_options* opts) {
-    return run_1d<double>(data, size, true, opts);
-}
-adm_status admf_inverse(admf_complex* data, size_t size, const adm_options* opts) {
-    return run_1d<float>(data, size, false, opts);
-}
-adm_status adm_inverse(adm_complex* data, size_t size, const adm_options* opts) {
-    return run_1d<double>(data, size, false, opts);
-}
-
-adm_status admf_forward_nd(admf_complex* data, const size_t* shape, size_t ndim,
-                          const adm_options* opts) {
-    return run_nd<float>(data, shape, ndim, true, opts);
-}
-adm_status adm_forward_nd(adm_complex* data, const size_t* shape, size_t ndim,
-                          const adm_options* opts) {
-    return run_nd<double>(data, shape, ndim, true, opts);
-}
-adm_status admf_inverse_nd(admf_complex* data, const size_t* shape, size_t ndim,
-                          const adm_options* opts) {
-    return run_nd<float>(data, shape, ndim, false, opts);
-}
-adm_status adm_inverse_nd(adm_complex* data, const size_t* shape, size_t ndim,
-                          const adm_options* opts) {
-    return run_nd<double>(data, shape, ndim, false, opts);
 }
 
 adm_status admf_r2c_nd(const float* in, admf_complex* out, const size_t* shape, size_t ndim,
@@ -230,18 +179,13 @@ adm_status plan_execute(adm_plan plan, U* data, bool forward) {
     return guarded([&] {
         const auto span = to_cpp_span<T>(data, p->size());
         if (forward) p->forward(span);
-        else         p->inverse(span);
+        else
+            p->inverse(span, admiral::detail::inv_extent<T>(p->size()));
     });
 }
 
 }
 
-adm_status admf_plan_1d(adm_plan* plan, size_t n, const adm_options* opts) {
-    return make_plan<float>(plan, &n, 1, opts);
-}
-adm_status adm_plan_1d(adm_plan* plan, size_t n, const adm_options* opts) {
-    return make_plan<double>(plan, &n, 1, opts);
-}
 adm_status admf_plan_nd(adm_plan* plan, const size_t* shape, size_t ndim,
                          const adm_options* opts) {
     return make_plan<float>(plan, shape, ndim, opts);

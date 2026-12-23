@@ -5,6 +5,7 @@ Standard: c++17
 
 # Indentation
 IndentWidth: 4
+AccessModifierOffset: -4
 TabWidth: 4
 UseTab: Never
 NamespaceIndentation: None
@@ -43,7 +44,7 @@ AlwaysBreakTemplateDeclarations: Yes
 
 # Spacing
 SpaceAfterCStyleCast: false
-SpaceAfterTemplateKeyword: true
+SpaceAfterTemplateKeyword: false
 SpaceBeforeAssignmentOperators: true
 SpaceBeforeCpp11BracedList: false
 SpaceBeforeCtorInitializerColon: true
@@ -67,5 +68,19 @@ AllowShortIfStatementsOnASingleLine: false
 AllowShortLoopsOnASingleLine: false
 SortIncludes: true
 SortUsingDeclarations: true
-IncludeBlocks: Regroup
+IncludeBlocks: Preserve
+# macros.hpp and undef_macros.hpp cannot nest: macros.hpp sorts after every header that includes it.
+# The entries other than macros.hpp restate the LLVM defaults.
+IncludeCategories:
+  - Regex: '^"(llvm|llvm-c|clang|clang-c)/'
+    Priority: 2
+  - Regex: '^(<|"(gtest|gmock|isl|json)/)'
+    Priority: 3
+  - Regex: '^"(admiral/detail/)?macros\.hpp"$'
+    Priority: 4
+  - Regex: '.*'
+    Priority: 1
+# ADM_UNLIKELY expands to [[unlikely]] or nothing, so the statement after it is its body.
+Macros:
+  - 'ADM_UNLIKELY=[[unlikely]]'
 ...

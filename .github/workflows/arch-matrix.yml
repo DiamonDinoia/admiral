@@ -1,8 +1,8 @@
 name: Arch matrix
 
 # Builds and tests admiral at the baseline ISA of every architecture numpy supports
-# (numpy v2.5.4, meson_cpu/meson.build:98-108). The library has no runtime dispatch yet, so
-# each cell shows what the baseline build does alone.
+# (numpy v2.5.4, meson_cpu/meson.build:98-108). ADM_DISPATCH is OFF by default, so each cell
+# builds the baseline alone. The ci.yml job dispatch-x86 covers the x86 tiers.
 # Route: cross compile on the x86 runner and run ctest through qemu-user, except where the
 # runner runs the binary itself (x86-64, aarch64 on the arm runner). wasm32 builds the way numpy's
 # Pyodide wheel does (emcc as a Linux compiler, no -msimd128) and runs ctest through node.

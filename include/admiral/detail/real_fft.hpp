@@ -44,7 +44,10 @@ public:
 
     void r2c(const T* in, std::complex<T>* out, std::size_t rows, thread_pool* pool = nullptr) const;
 
-    void c2r(const std::complex<T>* in, T* out, std::size_t rows, thread_pool* pool = nullptr) const;
+    // Each row times fct. fct = 1 / N gives the normalized c2r. Every fct goes in a multiply
+    // that the route has already: the recombine, the c2c or the codelet input.
+    void c2r(const std::complex<T>* in, T* out, std::size_t rows, T fct,
+             thread_pool* pool = nullptr) const;
 
     // One row and no pool: the rank-1 serial path, without the row loop and the tile test.
     void r2c_row(const T* in, std::complex<T>* out) const {
@@ -52,10 +55,13 @@ public:
         else if (even_) r2c_even_scalar(in, N_, out, Nh_, 1);
         else       r2c_odd(in, N_, out, Nh_, 1, nullptr);
     }
-    void c2r_row(const std::complex<T>* in, T* out) const {
-        if (small_inv_) c2r_small_scaled(small_inv_, in, out, N_, T(1));
-        else if (even_) c2r_even_scalar(in, Nh_, out, N_, 1);
-        else       c2r_odd(in, Nh_, out, N_, 1, nullptr);
+    void c2r_row(const std::complex<T>* in, T* out, T fct) const {
+        if (small_inv_)
+            c2r_small_scaled(small_inv_, in, out, N_, fct);
+        else if (even_)
+            c2r_even_scalar(in, Nh_, out, N_, 1, fct);
+        else
+            c2r_odd(in, Nh_, out, N_, 1, fct, nullptr);
     }
 
     // Rows at any distance (plan_r2c::forward_many): the route of r2c_row, chosen once, so
@@ -71,14 +77,14 @@ public:
         }
     }
     void c2r_many(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
-                  std::size_t rows) const {
+                  std::size_t rows, T fct) const {
         if (small_inv_) {
             for (std::size_t r = 0; r < rows; ++r)
-                c2r_small_scaled(small_inv_, in + r * idist, out + r * odist, N_, T(1));
+                c2r_small_scaled(small_inv_, in + r * idist, out + r * odist, N_, fct);
         } else if (even_) {
-            c2r_even_scalar(in, idist, out, odist, rows);
+            c2r_even_scalar(in, idist, out, odist, rows, fct);
         } else {
-            c2r_odd(in, idist, out, odist, rows, nullptr);
+            c2r_odd(in, idist, out, odist, rows, fct, nullptr);
         }
     }
 
@@ -91,9 +97,9 @@ public:
         r2c_many(in + done * idist, idist, out + done * odist, odist, rows - done);
     }
     void c2r_batch(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
-                   std::size_t rows) const {
-        const std::size_t done = even_ ? c2r_tiles(in, idist, out, odist, rows, nullptr) : 0;
-        c2r_many(in + done * idist, idist, out + done * odist, odist, rows - done);
+                   std::size_t rows, T fct) const {
+        const std::size_t done = even_ ? c2r_tiles(in, idist, out, odist, rows, fct, nullptr) : 0;
+        c2r_many(in + done * idist, idist, out + done * odist, odist, rows - done, fct);
     }
 
 private:
@@ -128,25 +134,28 @@ private:
         return ntiles * W;
     }
 
-    std::size_t c2r_tiles(const std::complex<T>* in, std::size_t idist, T* out,
-                          std::size_t odist, std::size_t rows, thread_pool* pool) const {
+    std::size_t c2r_tiles(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
+                          std::size_t rows, T fct, thread_pool* pool) const {
         if (!(rows >= W && tiles_fill_lanes() && tiles_batched())) return 0;
         lazy_tables();
         const std::size_t ntiles = rows / W;
         run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
-            c2r_even_tile(in + t * W * idist, idist, out + t * W * odist, odist, sc);
+            c2r_even_tile(in + t * W * idist, idist, out + t * W * odist, odist, fct, sc);
         });
         return ntiles * W;
     }
 
-    void r2c_even(const T* in, std::complex<T>* out, std::size_t rows, thread_pool* pool) const {
+    // Out of line, so the frame of the tile path stays off the odd route of r2c and c2r.
+    ADM_NOINLINE void r2c_even(const T* in, std::complex<T>* out, std::size_t rows,
+                               thread_pool* pool) const {
         const std::size_t done = r2c_tiles(in, N_, out, Nh_, rows, pool);
         r2c_even_scalar(in + done * N_, N_, out + done * Nh_, Nh_, rows - done);
     }
 
-    void c2r_even(const std::complex<T>* in, T* out, std::size_t rows, thread_pool* pool) const {
-        const std::size_t done = c2r_tiles(in, Nh_, out, N_, rows, pool);
-        c2r_even_scalar(in + done * Nh_, Nh_, out + done * N_, N_, rows - done);
+    ADM_NOINLINE void c2r_even(const std::complex<T>* in, T* out, std::size_t rows, T fct,
+                               thread_pool* pool) const {
+        const std::size_t done = c2r_tiles(in, Nh_, out, N_, rows, fct, pool);
+        c2r_even_scalar(in + done * Nh_, Nh_, out + done * N_, N_, rows - done, fct);
     }
 
 #if ADM_CXX20
@@ -244,14 +253,13 @@ private:
     }
 
     void c2r_even_tile(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
-                       V* scratch) const {
+                       T fct, V* scratch) const {
         const std::size_t M = M_;
         V* cur_re = scratch;         V* cur_im = scratch + M;
         V* nxt_re = scratch + 2 * M; V* nxt_im = scratch + 3 * M;
 
-        // The recombine applies the 1 / M of the c2c, so the c2c values stay near the output
-        // magnitude (c2r_even_recombine does the same).
-        const V hv(T(0.5) * inv_extent<T>(M));
+        // The recombine applies fct, as c2r_even_recombine does.
+        const V hv(fct);
         constexpr std::size_t H = W / 2;
         std::size_t k = 0;
         for (; k + H <= M; k += H) {
@@ -330,7 +338,7 @@ private:
     }
 
     void c2r_even_scalar(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
-                         std::size_t rows) const {
+                         std::size_t rows, T fct) const {
         // Whole tiles can take every row: the twin builds only for a row that runs it.
         if (rows == 0) return;
         const plan_impl<T>& inv = lazy_inv();
@@ -339,8 +347,8 @@ private:
             // The output row already holds M complex values in place: the recombine writes
             // them there and the inverse runs in place, so no pack loop is needed.
             std::complex<T>* Z = reinterpret_cast<std::complex<T>*>(out + r * odist);
-            c2r_even_recombine(in + r * idist, tw_.data(), Z, M);
-            inv.execute(span<std::complex<T>>(Z, M), exec_options<T>{T(1)});
+            c2r_even_recombine(in + r * idist, tw_.data(), Z, M, fct);
+            inv.execute(span<std::complex<T>>(Z, M));
         }
     }
 
@@ -365,7 +373,7 @@ private:
     }
 
     void c2r_odd(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
-                 std::size_t rows, thread_pool* pool) const {
+                 std::size_t rows, T fct, thread_pool* pool) const {
         const plan_impl<T>& inv = lazy_inv();
         parallel_for(pool, rows, rows * N_, [&](std::size_t b, std::size_t e, std::size_t) {
             const auto cbuf = detail::make_aligned_buffer<std::complex<T>>(N_);
@@ -378,7 +386,7 @@ private:
                 // Drop it, as the even route does.
                 c[0].imag(T(0));
                 for (std::size_t k = Nh_; k < N_; ++k) c[k] = std::conj(Xr[N_ - k]);
-                inv.execute(span<std::complex<T>>(c, N_));
+                inv.execute(span<std::complex<T>>(c, N_), fct);
                 T* xr = out + r * odist;
                 // Unpack the real lane of each complex result: one vector deinterleave of
                 // W complex against a scalar tail.
@@ -567,11 +575,6 @@ dif_buf<std::complex<T>> real_adm_plan<T>::fill_recombine_tw(std::size_t N, bool
     return tw;
 }
 
-// The row-batched entries for bindings (admiral_r2c_rows_f32/f64 and
-// admiral_c2r_rows_f32/f64) live in src/inst_real.cpp.in.
-// A binding that cannot include this header declares the entries itself and links
-// them from the library.
-
 template<typename T>
 void real_adm_plan<T>::r2c(const T* in, std::complex<T>* out, std::size_t rows,
                            thread_pool* pool) const {
@@ -580,39 +583,34 @@ void real_adm_plan<T>::r2c(const T* in, std::complex<T>* out, std::size_t rows,
 }
 
 template<typename T>
-void real_adm_plan<T>::c2r(const std::complex<T>* in, T* out, std::size_t rows,
+void real_adm_plan<T>::c2r(const std::complex<T>* in, T* out, std::size_t rows, T fct,
                            thread_pool* pool) const {
-    if (even_) c2r_even(in, out, rows, pool);
-    else       c2r_odd(in, Nh_, out, N_, rows, pool);
+    if (even_)
+        c2r_even(in, out, rows, fct, pool);
+    else
+        c2r_odd(in, Nh_, out, N_, rows, fct, pool);
 }
 
 template<typename T>
 class nd_real_plan {
 public:
     explicit nd_real_plan(span<const std::size_t> shape, std::size_t nthreads = 1,
-                          admiral::effort eff = admiral::effort::estimate, bool pin = false,
-                          unsigned debug = 0);
+                          admiral::effort eff = admiral::effort::estimate, bool pin = false);
 
     [[nodiscard]] std::size_t cplx_size() const noexcept { return m.total_c; }
     [[nodiscard]] std::size_t real_size() const noexcept { return m.rows * m.inner_len; }
 
-    // gcc 14 copies a by-value std::optional<double> through the stack in plan_r2c::forward.
-    // A std::optional<T> not larger than a pointer stays by value, which is faster for float.
-    using scale_arg = std::conditional_t<sizeof(std::optional<T>) <= sizeof(void*),
-                                         std::optional<T>, const std::optional<T>&>;
-    void forward(const T* in, std::complex<T>* out, scale_arg fct = std::nullopt) const;
+    void forward(const T* in, std::complex<T>* out, T fct = T(1)) const;
 
-    void inverse(std::complex<T>* spec, T* out, scale_arg fct = std::nullopt) const;
+    void inverse(std::complex<T>* spec, T* out, T fct = T(1)) const;
 
     // howmany transforms at distances idist and odist, each with the bits of forward or
-    // inverse. Rank 1 without a pool or a scale runs one row loop in the engine. A batch plan
-    // (batch true) runs that loop as real_adm_plan::r2c_batch and c2r_batch.
+    // inverse. Rank 1 without a pool runs the row loop of real_adm_plan::r2c_batch at fct 1
+    // forward and of c2r_batch at any fct inverse.
     void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, scale_arg fct = std::nullopt,
-                      bool batch = false) const;
+                      std::size_t howmany, T fct = T(1)) const;
     void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, scale_arg fct = std::nullopt,
-                      bool batch = false) const;
+                      std::size_t howmany, T fct = T(1)) const;
 
 private:
     // The rank >= 2 or threaded paths, out of line so that the rank-1 path keeps a small frame.
@@ -621,10 +619,14 @@ private:
         m.rp->r2c(in, out, m.rows, m.pool.get());
         run_outer(out, m.fwd_axes, true, m.pool.get());
     }
-    ADM_NOINLINE void inverse_rows(std::complex<T>* spec, T* out) const {
+    ADM_NOINLINE void inverse_rows(std::complex<T>* spec, T* out, T fct) const {
         run_outer(spec, m.inv_axes, false, m.pool.get());
+        // The outer axes apply 1 / rows, so the rows take fct * rows. An exact
+        // 1 / real_size() keeps the bits of the per-axis defaults.
+        const T row_fct = fct == inv_extent<T>(real_size()) ? inv_extent<T>(m.inner_len)
+                                                            : fct * static_cast<T>(m.rows);
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-        m.rp->c2r(spec, out, m.rows, m.pool.get());
+        m.rp->c2r(spec, out, m.rows, row_fct, m.pool.get());
     }
 
     void run_outer(std::complex<T>* data, const std::vector<nd_axis_state<T>>& axes,
@@ -633,8 +635,8 @@ private:
         std::size_t inner = m.Nh;
         for (std::size_t di = 0; di < nouter; ++di) {
             const std::size_t d = nouter - 1 - di;
-            nd_apply_axis<T>(data, m.total_c, m.shape[d], inner,
-                             false, is_forward, axes[d], std::nullopt, pool);
+            nd_apply_axis<T>(data, m.total_c, m.shape[d], inner, false, is_forward, axes[d],
+                             default_transform_fct<T>(is_forward, m.shape[d]), pool);
             inner *= m.shape[d];
         }
     }
@@ -650,29 +652,13 @@ private:
         std::optional<real_adm_plan<T>> rp;
         std::vector<nd_axis_state<T>> fwd_axes, inv_axes;
         std::unique_ptr<thread_pool> pool;
-        bool fast1d = false;  // rank 1 and no pool
-        // The per-call entry decision (fast1d and no debug trace wanted), fixed at build.
-        bool fast_run = false;
-        unsigned debug = 0;
+        bool fast1d = false; // rank 1 and no pool
     } m;
-
-    ADM_NOINLINE ADM_COLD void trace(unsigned level, const char* how,
-                                     const std::vector<nd_axis_state<T>>& axes) const {
-        dbg_print("r2c rank=", m.shape.size(), " ", how, " real=", real_size(), " cplx=",
-                  cplx_size(), m.pool ? " threaded" : " serial");
-        if (level < dbg_shape) return;
-        dbg_print_seq("  shape", m.shape);
-        for (std::size_t d = 0; d + 1 < m.shape.size(); ++d) {
-            const nd_axis_state<T>& ax = axes[d];
-            dbg_print("  axis ", d, " len=", m.shape[d], " ",
-                      ax.plan ? ax.plan->route_name() : "col_dif");
-        }
-    }
 };
 
 template<typename T>
 nd_real_plan<T>::nd_real_plan(span<const std::size_t> shape, std::size_t nthreads,
-                              admiral::effort eff, bool pin, unsigned debug) {
+                              admiral::effort eff, bool pin) {
     m.shape.assign(shape.begin(), shape.end());
     const std::size_t n = m.shape.size();
     if (n == 0 || !extent_product(m.shape)) ADM_UNLIKELY
@@ -719,51 +705,38 @@ nd_real_plan<T>::nd_real_plan(span<const std::size_t> shape, std::size_t nthread
     }
     if (nthreads > 1) m.pool = std::make_unique<thread_pool>(nthreads, pin);
     m.fast1d = n == 1 && !m.pool;
-    m.debug = debug;
-    m.fast_run = m.fast1d && debug == 0;
 }
 
 template<typename T>
-void nd_real_plan<T>::forward(const T* in, std::complex<T>* out, scale_arg fct) const {
-    if (m.fast_run) {
+void nd_real_plan<T>::forward(const T* in, std::complex<T>* out, T fct) const {
+    if (m.fast1d) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         m.rp->r2c_row(in, out);
     } else {
-        if (m.debug >= dbg_route) ADM_UNLIKELY trace(m.debug, "fwd", m.fwd_axes);
         forward_rows(in, out);
     }
-    if (fct && *fct != T(1))
-        for (std::size_t i = 0; i < m.total_c; ++i) out[i] *= *fct;
+    if (fct != T(1))
+        for (std::size_t i = 0; i < m.total_c; ++i)
+            out[i] *= fct;
 }
 
 template<typename T>
-void nd_real_plan<T>::inverse(std::complex<T>* spec, T* out, scale_arg fct) const {
-    if (m.fast_run) {
+void nd_real_plan<T>::inverse(std::complex<T>* spec, T* out, T fct) const {
+    if (m.fast1d) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-        m.rp->c2r_row(spec, out);
+        m.rp->c2r_row(spec, out, fct);
     } else {
-        if (m.debug >= dbg_route) ADM_UNLIKELY trace(m.debug, "inv", m.inv_axes);
-        inverse_rows(spec, out);
-    }
-    if (fct) {
-        const std::size_t Nr = real_size();
-        const T def = inv_extent<T>(Nr);
-        if (*fct != def) {
-            const T s = *fct * static_cast<T>(Nr);
-            for (std::size_t i = 0; i < Nr; ++i) out[i] *= s;
-        }
+        inverse_rows(spec, out, fct);
     }
 }
 
 template<typename T>
 void nd_real_plan<T>::forward_many(const T* in, std::size_t idist, std::complex<T>* out,
-                                   std::size_t odist, std::size_t howmany, scale_arg fct,
-                                   bool batch) const {
-    if (m.fast_run && !(fct && *fct != T(1))) {
+                                   std::size_t odist, std::size_t howmany, T fct) const {
+    if (m.fast1d && fct == T(1)) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         const real_adm_plan<T>& rp = *m.rp;
-        if (batch) rp.r2c_batch(in, idist, out, odist, howmany);
-        else       rp.r2c_many(in, idist, out, odist, howmany);
+        rp.r2c_batch(in, idist, out, odist, howmany);
         return;
     }
     for (std::size_t t = 0; t < howmany; ++t) forward(in + t * idist, out + t * odist, fct);
@@ -771,13 +744,11 @@ void nd_real_plan<T>::forward_many(const T* in, std::size_t idist, std::complex<
 
 template<typename T>
 void nd_real_plan<T>::inverse_many(std::complex<T>* spec, std::size_t idist, T* out,
-                                   std::size_t odist, std::size_t howmany, scale_arg fct,
-                                   bool batch) const {
-    if (m.fast_run && !(fct && *fct != inv_extent<T>(real_size()))) {
+                                   std::size_t odist, std::size_t howmany, T fct) const {
+    if (m.fast1d) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         const real_adm_plan<T>& rp = *m.rp;
-        if (batch) rp.c2r_batch(spec, idist, out, odist, howmany);
-        else       rp.c2r_many(spec, idist, out, odist, howmany);
+        rp.c2r_batch(spec, idist, out, odist, howmany, fct);
         return;
     }
     for (std::size_t t = 0; t < howmany; ++t) inverse(spec + t * idist, out + t * odist, fct);

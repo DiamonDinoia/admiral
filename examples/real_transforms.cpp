@@ -13,7 +13,7 @@ int main() {
     admiral::plan_r2c<double> p(n);
     std::vector<std::complex<double>> spec(p.cplx_size());
     p.forward(in, spec);
-    p.inverse(spec, in);
+    p.inverse(spec, in, 1.0 / double(n));
 
     double err = 0;
     for (std::size_t i = 0; i < n; ++i)

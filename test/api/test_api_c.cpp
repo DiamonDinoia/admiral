@@ -10,145 +10,11 @@
 
 using namespace Catch::Matchers;
 
-TEST_CASE("C API forward/inverse transforms (double)", "[c_api]") {
-    const size_t N = 16;
-
-    std::vector<adm_complex> input(N);
-    for (size_t i = 0; i < N; ++i) {
-        input[i].real = std::sin(2.0 * admiral::detail::numbers::pi * double(i) / double(N));
-        input[i].imag = std::cos(2.0 * admiral::detail::numbers::pi * double(i) / double(N));
-    }
-
-    std::vector<adm_complex> original = input;
-
-    adm_status status = adm_forward(input.data(), N, nullptr);
-    REQUIRE(status == ADM_SUCCESS);
-
-    status = adm_inverse(input.data(), N, nullptr);
-    REQUIRE(status == ADM_SUCCESS);
-
-    require_close_c(input.data(), original.data(), N, fft_tol<double>());
-}
-
-TEST_CASE("C API forward/inverse transforms (float)", "[c_api]") {
-    const size_t N = 16;
-
-    std::vector<admf_complex> input(N);
-    for (size_t i = 0; i < N; ++i) {
-        input[i].real = std::sin(float(i) * 0.1f);
-        input[i].imag = std::cos(float(i) * 0.1f);
-    }
-
-    std::vector<admf_complex> original = input;
-
-    adm_status status = admf_forward(input.data(), N, nullptr);
-    REQUIRE(status == ADM_SUCCESS);
-
-    status = admf_inverse(input.data(), N, nullptr);
-    REQUIRE(status == ADM_SUCCESS);
-
-    require_close_c(input.data(), original.data(), N, fft_tol<float>());
-}
-
-TEST_CASE("C API error handling for transforms", "[c_api]") {
-    std::vector<adm_complex> data(16);
-
-    SECTION("Null pointer") {
-        REQUIRE(adm_forward(nullptr, 16, nullptr) == ADM_ERROR_NULL_POINTER);
-        REQUIRE(adm_inverse(nullptr, 16, nullptr) == ADM_ERROR_NULL_POINTER);
-    }
-
-    SECTION("Zero size") {
-        REQUIRE(adm_forward(data.data(), 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-        REQUIRE(adm_inverse(data.data(), 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    }
-}
-
-TEST_CASE("C API bidirectional plan (double)", "[c_api][plan]") {
-    const size_t N = 32;
-
-    adm_plan plan = nullptr;
-    adm_status status = adm_plan_1d(&plan, N, nullptr);
-    REQUIRE(status == ADM_SUCCESS);
-    REQUIRE(plan != nullptr);
-    REQUIRE(adm_plan_size(plan) == N);
-
-    std::vector<adm_complex> input(N);
-    for (size_t i = 0; i < N; ++i) {
-        input[i].real = std::sin(double(i) * 0.1);
-        input[i].imag = std::cos(double(i) * 0.1);
-    }
-
-    std::vector<adm_complex> original = input;
-
-    status = adm_plan_execute_forward(plan, input.data());
-    REQUIRE(status == ADM_SUCCESS);
-
-    status = adm_plan_execute_inverse(plan, input.data());
-    REQUIRE(status == ADM_SUCCESS);
-
-    require_close_c(input.data(), original.data(), N, fft_tol<double>());
-
-    adm_plan_destroy(plan);
-}
-
-TEST_CASE("C API plan round-trip (float)", "[c_api][plan]") {
-    const size_t N = 64;
-
-    adm_plan plan = nullptr;
-    adm_status status = admf_plan_1d(&plan, N, nullptr);
-    REQUIRE(status == ADM_SUCCESS);
-
-    std::vector<admf_complex> input(N);
-    for (size_t i = 0; i < N; ++i) {
-        input[i].real = std::sin(float(i) * 0.1f);
-        input[i].imag = std::cos(float(i) * 0.2f);
-    }
-
-    std::vector<admf_complex> original = input;
-
-    status = admf_plan_execute_forward(plan, input.data());
-    REQUIRE(status == ADM_SUCCESS);
-
-    status = admf_plan_execute_inverse(plan, input.data());
-    REQUIRE(status == ADM_SUCCESS);
-
-    require_close_c(input.data(), original.data(), N, fft_tol<float>());
-
-    adm_plan_destroy(plan);
-}
-
-TEST_CASE("C API plan error handling", "[c_api][plan]") {
-    SECTION("Null plan pointer") {
-        REQUIRE(adm_plan_1d(nullptr, 32, nullptr) == ADM_ERROR_NULL_POINTER);
-    }
-
-    SECTION("Zero size") {
-        adm_plan plan = nullptr;
-        REQUIRE(adm_plan_1d(&plan, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-        adm_plan_destroy(plan);
-    }
-
-    SECTION("Null plan in execute") {
-        std::vector<adm_complex> data(32);
-        REQUIRE(adm_plan_execute_forward(nullptr, data.data()) == ADM_ERROR_INVALID_PLAN);
-        REQUIRE(adm_plan_execute_inverse(nullptr, data.data()) == ADM_ERROR_INVALID_PLAN);
-    }
-
-    SECTION("Null data in execute") {
-        adm_plan plan = nullptr;
-        REQUIRE(adm_plan_1d(&plan, 32, nullptr) == ADM_SUCCESS);
-        REQUIRE(adm_plan_execute_forward(plan, nullptr) == ADM_ERROR_NULL_POINTER);
-        REQUIRE(adm_plan_execute_inverse(plan, nullptr) == ADM_ERROR_NULL_POINTER);
-        adm_plan_destroy(plan);
-    }
-}
-
 TEST_CASE("C API plan reuse", "[c_api][plan]") {
     const size_t N = 32;
 
     adm_plan plan = nullptr;
-    adm_status status = adm_plan_1d(&plan, N, nullptr);
+    adm_status status = adm_plan_nd(&plan, &N, 1, nullptr);
     REQUIRE(status == ADM_SUCCESS);
 
     for (size_t batch = 0; batch < 5; ++batch) {
@@ -190,8 +56,13 @@ TEST_CASE("C API round-trip size sweep (double)", "[c_api][sweep]") {
         }
         std::vector<adm_complex> original = input;
 
-        REQUIRE(adm_forward(input.data(), N, nullptr) == ADM_SUCCESS);
-        REQUIRE(adm_inverse(input.data(), N, nullptr) == ADM_SUCCESS);
+        adm_plan plan = nullptr;
+        REQUIRE(adm_plan_nd(&plan, &N, 1, nullptr) == ADM_SUCCESS);
+        REQUIRE(plan != nullptr);
+        REQUIRE(adm_plan_size(plan) == N);
+        REQUIRE(adm_plan_execute_forward(plan, input.data()) == ADM_SUCCESS);
+        REQUIRE(adm_plan_execute_inverse(plan, input.data()) == ADM_SUCCESS);
+        adm_plan_destroy(plan);
 
         require_close_c(input.data(), original.data(), N, fft_tol<double>());
     }
@@ -207,8 +78,11 @@ TEST_CASE("C API round-trip size sweep (float)", "[c_api][sweep]") {
         }
         std::vector<admf_complex> original = input;
 
-        REQUIRE(admf_forward(input.data(), N, nullptr) == ADM_SUCCESS);
-        REQUIRE(admf_inverse(input.data(), N, nullptr) == ADM_SUCCESS);
+        adm_plan plan = nullptr;
+        REQUIRE(admf_plan_nd(&plan, &N, 1, nullptr) == ADM_SUCCESS);
+        REQUIRE(admf_plan_execute_forward(plan, input.data()) == ADM_SUCCESS);
+        REQUIRE(admf_plan_execute_inverse(plan, input.data()) == ADM_SUCCESS);
+        adm_plan_destroy(plan);
 
         require_close_c(input.data(), original.data(), N, fft_tol<float>());
     }
@@ -228,8 +102,11 @@ TEST_CASE("C API N-D round-trip identity (double)", "[c_api][nd]") {
         }
         std::vector<adm_complex> original = input;
 
-        REQUIRE(adm_forward_nd(input.data(), shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
-        REQUIRE(adm_inverse_nd(input.data(), shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
+        adm_plan plan = nullptr;
+        REQUIRE(adm_plan_nd(&plan, shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
+        REQUIRE(adm_plan_execute_forward(plan, input.data()) == ADM_SUCCESS);
+        REQUIRE(adm_plan_execute_inverse(plan, input.data()) == ADM_SUCCESS);
+        adm_plan_destroy(plan);
         require_close_c(input.data(), original.data(), Ntot, fft_tol<double>());
     }
 }
@@ -247,8 +124,11 @@ TEST_CASE("C API N-D round-trip identity (float)", "[c_api][nd]") {
         }
         std::vector<admf_complex> original = input;
 
-        REQUIRE(admf_forward_nd(input.data(), shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
-        REQUIRE(admf_inverse_nd(input.data(), shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
+        adm_plan plan = nullptr;
+        REQUIRE(admf_plan_nd(&plan, shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
+        REQUIRE(admf_plan_execute_forward(plan, input.data()) == ADM_SUCCESS);
+        REQUIRE(admf_plan_execute_inverse(plan, input.data()) == ADM_SUCCESS);
+        adm_plan_destroy(plan);
         require_close_c(input.data(), original.data(), Ntot, fft_tol<float>());
     }
 }
@@ -263,87 +143,21 @@ TEST_CASE("C API N-D shape {1,N}/{N,1} matches 1D (double)", "[c_api][nd]") {
         }
 
         std::vector<adm_complex> one_d = base;
-        REQUIRE(adm_forward(one_d.data(), N, nullptr) == ADM_SUCCESS);
+        adm_plan one = nullptr;
+        REQUIRE(adm_plan_nd(&one, &N, 1, nullptr) == ADM_SUCCESS);
+        REQUIRE(adm_plan_execute_forward(one, one_d.data()) == ADM_SUCCESS);
+        adm_plan_destroy(one);
 
         for (const std::vector<size_t>& shape : {std::vector<size_t>{1, N},
                                                  std::vector<size_t>{N, 1}}) {
             std::vector<adm_complex> nd = base;
-            REQUIRE(adm_forward_nd(nd.data(), shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
+            adm_plan plan = nullptr;
+            REQUIRE(adm_plan_nd(&plan, shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
+            REQUIRE(adm_plan_execute_forward(plan, nd.data()) == ADM_SUCCESS);
+            adm_plan_destroy(plan);
             require_close_c(nd.data(), one_d.data(), N, fft_tol<double>());
         }
     }
-}
-
-TEST_CASE("C API N-D reusable plan matches one-shot (double)", "[c_api][nd][plan]") {
-    const std::vector<size_t> shape = {16, 16};
-    const size_t Ntot = shape_product(shape);
-
-    std::vector<adm_complex> base(Ntot);
-    for (size_t i = 0; i < Ntot; ++i) {
-        base[i].real = std::sin(double(i) * 0.11 + 0.7);
-        base[i].imag = std::cos(double(i) * 0.13 - 0.5);
-    }
-
-    adm_plan plan = nullptr;
-    REQUIRE(adm_plan_nd(&plan, shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
-    REQUIRE(plan != nullptr);
-    REQUIRE(adm_plan_size(plan) == Ntot);
-
-    std::vector<adm_complex> via_plan = base;
-    std::vector<adm_complex> via_oneshot = base;
-    REQUIRE(adm_plan_execute_forward(plan, via_plan.data()) == ADM_SUCCESS);
-    REQUIRE(adm_forward_nd(via_oneshot.data(), shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
-    require_close_c(via_plan.data(), via_oneshot.data(), Ntot, fft_tol<double>());
-
-    REQUIRE(adm_plan_execute_inverse(plan, via_plan.data()) == ADM_SUCCESS);
-    require_close_c(via_plan.data(), base.data(), Ntot, fft_tol<double>());
-
-    adm_plan_destroy(plan);
-}
-
-TEST_CASE("C API N-D rejects invalid arguments", "[c_api][nd]") {
-    const size_t shape[2] = {8, 8};
-    const size_t bad_shape[2] = {8, 0};
-    std::vector<adm_complex> data(64);
-
-    REQUIRE(adm_forward_nd(nullptr, shape, 2, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(adm_forward_nd(data.data(), nullptr, 2, nullptr) == ADM_ERROR_INVALID_SIZE);
-    REQUIRE(adm_forward_nd(data.data(), shape, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    REQUIRE(adm_forward_nd(data.data(), bad_shape, 2, nullptr) == ADM_ERROR_INVALID_SIZE);
-
-    adm_plan plan = nullptr;
-    REQUIRE(adm_plan_nd(nullptr, shape, 2, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(adm_plan_nd(&plan, bad_shape, 2, nullptr) == ADM_ERROR_INVALID_SIZE);
-    adm_plan_destroy(plan);
-    REQUIRE(adm_plan_nd(&plan, shape, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    adm_plan_destroy(plan);
-}
-
-TEST_CASE("C API N-D reusable plan matches one-shot (float)", "[c_api][nd][plan]") {
-    const std::vector<size_t> shape = {8, 6, 2};
-    const size_t Ntot = shape_product(shape);
-
-    std::vector<admf_complex> base(Ntot);
-    for (size_t i = 0; i < Ntot; ++i) {
-        base[i].real = std::sin(float(i) * 0.11f + 0.7f);
-        base[i].imag = std::cos(float(i) * 0.13f - 0.5f);
-    }
-
-    adm_plan plan = nullptr;
-    REQUIRE(admf_plan_nd(&plan, shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
-    REQUIRE(plan != nullptr);
-    REQUIRE(adm_plan_size(plan) == Ntot);
-
-    std::vector<admf_complex> via_plan = base;
-    std::vector<admf_complex> via_oneshot = base;
-    REQUIRE(admf_plan_execute_forward(plan, via_plan.data()) == ADM_SUCCESS);
-    REQUIRE(admf_forward_nd(via_oneshot.data(), shape.data(), shape.size(), nullptr) == ADM_SUCCESS);
-    require_close_c(via_plan.data(), via_oneshot.data(), Ntot, fft_tol<float>());
-
-    REQUIRE(admf_plan_execute_inverse(plan, via_plan.data()) == ADM_SUCCESS);
-    require_close_c(via_plan.data(), base.data(), Ntot, fft_tol<float>());
-
-    adm_plan_destroy(plan);
 }
 
 TEST_CASE("C API threaded plans (double)", "[c_api][plan][threads]") {
@@ -354,14 +168,17 @@ TEST_CASE("C API threaded plans (double)", "[c_api][plan][threads]") {
         in[i].imag = std::cos(0.3 * double(i)) + 0.2;
     }
     adm_plan p1 = nullptr, p4 = nullptr;
-    REQUIRE(adm_plan_1d(&p1, N, nullptr) == ADM_SUCCESS);
-    REQUIRE(adm_plan_1d(&p4, N, nullptr) == ADM_SUCCESS);
+    const adm_options serial = {1, ADM_EFFORT_ESTIMATE, 0};
+    const adm_options four = {4, ADM_EFFORT_ESTIMATE, 0};
+    const adm_options automatic = {0, ADM_EFFORT_ESTIMATE, 0};
+    REQUIRE(adm_plan_nd(&p1, &N, 1, &serial) == ADM_SUCCESS);
+    REQUIRE(adm_plan_nd(&p4, &N, 1, &four) == ADM_SUCCESS);
     std::vector<adm_complex> a = in, b = in;
     REQUIRE(adm_plan_execute_forward(p1, a.data()) == ADM_SUCCESS);
     REQUIRE(adm_plan_execute_forward(p4, b.data()) == ADM_SUCCESS);
     require_close_c(b.data(), a.data(), N, fft_tol<double>(8));
     adm_plan pa = nullptr;
-    REQUIRE(adm_plan_1d(&pa, N, nullptr) == ADM_SUCCESS);
+    REQUIRE(adm_plan_nd(&pa, &N, 1, &automatic) == ADM_SUCCESS);
     std::vector<adm_complex> c = in;
     REQUIRE(adm_plan_execute_forward(pa, c.data()) == ADM_SUCCESS);
     require_close_c(c.data(), a.data(), N, fft_tol<double>(8));
@@ -426,19 +243,9 @@ TEST_CASE("C API pins direction and scale on a tone", "[c_api][plan][nd]") {
     const std::vector<size_t> shape1 = {24}, k1 = {5};
     const std::vector<size_t> shape2 = {4, 6}, k2 = {1, 2};
 
-    SECTION("double 1-D one-shot") {
-        check_tone<double, adm_complex>(
-            shape1, k1, [&](adm_complex* d) { return adm_forward(d, 24, nullptr); },
-            [&](adm_complex* d) { return adm_inverse(d, 24, nullptr); });
-    }
-    SECTION("float 1-D one-shot") {
-        check_tone<float, admf_complex>(
-            shape1, k1, [&](admf_complex* d) { return admf_forward(d, 24, nullptr); },
-            [&](admf_complex* d) { return admf_inverse(d, 24, nullptr); });
-    }
     SECTION("double 1-D plan") {
         adm_plan plan = nullptr;
-        REQUIRE(adm_plan_1d(&plan, 24, nullptr) == ADM_SUCCESS);
+        REQUIRE(adm_plan_nd(&plan, shape1.data(), 1, nullptr) == ADM_SUCCESS);
         check_tone<double, adm_complex>(
             shape1, k1, [&](adm_complex* d) { return adm_plan_execute_forward(plan, d); },
             [&](adm_complex* d) { return adm_plan_execute_inverse(plan, d); });
@@ -446,7 +253,7 @@ TEST_CASE("C API pins direction and scale on a tone", "[c_api][plan][nd]") {
     }
     SECTION("float 1-D plan") {
         adm_plan plan = nullptr;
-        REQUIRE(admf_plan_1d(&plan, 24, nullptr) == ADM_SUCCESS);
+        REQUIRE(admf_plan_nd(&plan, shape1.data(), 1, nullptr) == ADM_SUCCESS);
         check_tone<float, admf_complex>(
             shape1, k1, [&](admf_complex* d) { return admf_plan_execute_forward(plan, d); },
             [&](admf_complex* d) { return admf_plan_execute_inverse(plan, d); });
@@ -467,17 +274,5 @@ TEST_CASE("C API pins direction and scale on a tone", "[c_api][plan][nd]") {
             shape2, k2, [&](admf_complex* d) { return admf_plan_execute_forward(plan, d); },
             [&](admf_complex* d) { return admf_plan_execute_inverse(plan, d); });
         adm_plan_destroy(plan);
-    }
-    SECTION("double N-D one-shot") {
-        check_tone<double, adm_complex>(
-            shape2, k2,
-            [&](adm_complex* d) { return adm_forward_nd(d, shape2.data(), 2, nullptr); },
-            [&](adm_complex* d) { return adm_inverse_nd(d, shape2.data(), 2, nullptr); });
-    }
-    SECTION("float N-D one-shot") {
-        check_tone<float, admf_complex>(
-            shape2, k2,
-            [&](admf_complex* d) { return admf_forward_nd(d, shape2.data(), 2, nullptr); },
-            [&](admf_complex* d) { return admf_inverse_nd(d, shape2.data(), 2, nullptr); });
     }
 }

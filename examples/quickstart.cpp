@@ -15,14 +15,14 @@ int main() {
     // [doc:quickstart]
     admiral::plan<double> p(x.size());
     p.forward(x);
-    p.inverse(x);
+    p.inverse(x, 1.0 / double(x.size()));
     // [doc:quickstart-end]
 
     admiral::plan<double> p2d({64, 64});
     admiral::plan<double> p8(1 << 20, {8});
 
     admiral::forward<double>(x, x);
-    admiral::inverse<double>(x, x);
+    admiral::inverse<double>(x, x, {}, 1.0 / double(x.size()));
 
     double err = 0;
     for (std::size_t i = 0; i < x.size(); ++i) err = std::max(err, std::abs(x[i] - input[i]));

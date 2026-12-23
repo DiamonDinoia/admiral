@@ -14,9 +14,21 @@
 #include <array>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 using namespace Catch::Matchers;
+
+// Forward, then inverse at 1 / N, and require the round trip to match. Returns the spectrum.
+template<typename T>
+std::vector<std::complex<T>> round_trip_spectrum(const std::vector<std::complex<T>>& in) {
+    const std::size_t N = in.size();
+    std::vector<std::complex<T>> spec(N), recov(N);
+    admiral::plan<T>(N).forward(in.data(), spec.data());
+    admiral::plan<T>(N).inverse(spec.data(), recov.data(), admiral::detail::inv_extent<T>(N));
+    require_close(in, recov, fft_tol<T>(4));
+    return spec;
+}
 
 TEMPLATE_TEST_CASE("exhaustive integer-N round-trip and forward vs naive DFT",
                    "[coverage][sweep]", float, double) {
@@ -25,8 +37,9 @@ TEMPLATE_TEST_CASE("exhaustive integer-N round-trip and forward vs naive DFT",
         const auto in = make_signal<T>(N);
 
         std::vector<std::complex<T>> spec(N), recov(N);
-        admiral::forward(admiral::span<const std::complex<T>>(in), admiral::span(spec));
-        admiral::inverse(admiral::span<const std::complex<T>>(spec), admiral::span(recov));
+        admiral::plan<T>(in.size()).forward(in.data(), spec.data());
+        admiral::plan<T>(spec.size())
+            .inverse(spec.data(), recov.data(), admiral::detail::inv_extent<T>(N));
         INFO("round-trip N=" << N);
         require_close(in, recov, fft_tol<T>(2));
 
@@ -36,7 +49,7 @@ TEMPLATE_TEST_CASE("exhaustive integer-N round-trip and forward vs naive DFT",
     }
 }
 
-TEMPLATE_TEST_CASE("known-answer impulse, DC, and Parseval", "[coverage][known]", float, double) {
+TEMPLATE_TEST_CASE("known-answer impulse and DC", "[coverage][known]", float, double) {
     using T = TestType;
     const std::array<std::size_t, 14> sizes = {1, 2, 3, 5, 7, 8, 12, 16, 60, 64, 67, 120, 128, 251};
     for (std::size_t N : sizes) {
@@ -46,24 +59,17 @@ TEMPLATE_TEST_CASE("known-answer impulse, DC, and Parseval", "[coverage][known]"
             std::vector<std::complex<T>> x(N, std::complex<T>(0, 0));
             x.at(0) = std::complex<T>(1, 0);
             std::vector<std::complex<T>> X(N);
-            admiral::forward(admiral::span<const std::complex<T>>(x), admiral::span(X));
+            admiral::plan<T>(x.size()).forward(x.data(), X.data());
             require_close(X, std::vector<std::complex<T>>(N, std::complex<T>(1, 0)), fft_tol<T>());
         }
 
         {
             std::vector<std::complex<T>> x(N, std::complex<T>(T(2), T(0)));
             std::vector<std::complex<T>> X(N);
-            admiral::forward(admiral::span<const std::complex<T>>(x), admiral::span(X));
+            admiral::plan<T>(x.size()).forward(x.data(), X.data());
             std::vector<std::complex<T>> want(N, std::complex<T>(0, 0));
             want.at(0) = std::complex<T>(T(2) * T(N), T(0));
             require_close(X, want, fft_tol<T>());
-        }
-
-        {
-            const auto x = make_signal<T>(N);
-            std::vector<std::complex<T>> X(N);
-            admiral::forward(admiral::span<const std::complex<T>>(x), admiral::span(X));
-            require_parseval<T>(x, X, N);
         }
     }
 }
@@ -75,12 +81,47 @@ TEST_CASE("large-N round-trip (terminal DIF and deep Bluestein)", "[coverage][la
                           std::size_t{16807}, std::size_t{880}}) {
         INFO("N=" << N);
         const auto in = make_signal<T>(N);
-        std::vector<std::complex<T>> spec(N), recov(N);
-        admiral::forward(admiral::span<const std::complex<T>>(in), admiral::span(spec));
-        admiral::inverse(admiral::span<const std::complex<T>>(spec), admiral::span(recov));
-        require_close(in, recov, fft_tol<T>(4));
+        require_parseval<T>(in, round_trip_spectrum<T>(in), N);
+    }
+}
 
-        require_parseval<T>(in, spec, N);
+// Above the probe floor, while three pads fit in the L3, the hardware alone admits the six-step
+// inner: 64-byte registers and an L3 shared by more than kDifL3MaxCores cores, or by an
+// unknown count. The rule takes the probed view, so synthetic topologies test each clause. Below
+// the floor nothing admits the six-step, and past the L3 the probed line decides.
+TEST_CASE("Bluestein inner route in the hardware band", "[bluestein][route]") {
+    using T = double;
+    using admiral::detail::bluestein_band_six_step;
+    using admiral::detail::bluestein_inner_six_step_admits;
+    using admiral::detail::cache_bytes;
+    using admiral::detail::kDifL3MaxCores;
+    using admiral::detail::large_route_serial_override_scope;
+    const auto domain = [](std::size_t cores) {
+        return cache_bytes{2 << 20, 32 << 20, 0, cores, 32 << 10};
+    };
+    const std::size_t small = kDifL3MaxCores, large = kDifL3MaxCores + 1;
+    CHECK(bluestein_band_six_step(64, domain(large)));
+    CHECK(bluestein_band_six_step(64, domain(0)));
+    CHECK_FALSE(bluestein_band_six_step(64, domain(small)));
+    CHECK_FALSE(bluestein_band_six_step(64, domain(1)));
+    CHECK_FALSE(bluestein_band_six_step(32, domain(large)));
+    CHECK_FALSE(bluestein_band_six_step(32, domain(0)));
+    CHECK_FALSE(bluestein_band_six_step(16, domain(large)));
+
+    constexpr std::size_t elem = sizeof(std::complex<T>);
+    const auto& cc = admiral::detail::cpu_cache();
+    const bool six = bluestein_band_six_step(xsimd::batch<T>::arch_type::alignment(), cc);
+    constexpr std::size_t below = std::size_t{1} << 16, band = 200704; // 1 MiB; 448 x 448
+    std::size_t past = std::size_t{1} << 18;
+    while (3 * past * elem < cc.l3)
+        past *= 2;
+    for (const std::size_t line : {std::size_t{1} << 20, std::numeric_limits<std::size_t>::max()}) {
+        CAPTURE(line, cc.l3, cc.l3_phys_cores, six);
+        const large_route_serial_override_scope pin(line, 0);
+        CHECK_FALSE(bluestein_inner_six_step_admits<T>(below));
+        if (3 * band * elem < cc.l3)
+            CHECK(bluestein_inner_six_step_admits<T>(band) == six);
+        CHECK(bluestein_inner_six_step_admits<T>(past) == (line < past * elem));
     }
 }
 
@@ -93,16 +134,27 @@ TEST_CASE("Bluestein pad on the six-step delegate", "[coverage][large][bluestein
     // The test binary and the library each hold their own cached probe line. Under load
     // the two probes can disagree at pad 524288. Pin the line so both read the same value.
     const admiral::detail::large_route_serial_override_scope pin(12 << 20, 0);
-    // The inner FFT of the Bluestein plan uses the `route_kind` that a standalone plan
-    // of the pad length picks (six-step for `four_step_large`, serial when `false`).
+    // Outside the hardware band the inner FFT of the Bluestein plan uses the `route_kind` that a
+    // standalone plan of the pad length picks (six-step for `four_step_large`, serial when
+    // `false`). Inside it, above the probe floor while three pads fit in the L3, the next case
+    // holds.
+    const std::size_t l3 = admiral::detail::cpu_cache().l3;
+    const std::size_t floor =
+        admiral::detail::large_route_serial_min_bytes(sizeof(std::complex<T>));
+    // The last length makes three pads exceed the L3, so a host with a large L3 still runs one pad.
+    std::size_t ran = 0;
     for (std::size_t n : {std::size_t{524287}, std::size_t{401407}, std::size_t{262143},
-                          std::size_t{393749}}) {
+                          std::size_t{393749}, l3 / (3 * sizeof(std::complex<T>)) + 1}) {
         INFO("n=" << n << " pad=" << bluestein_choose_pad(n));
-        const std::size_t pad = bluestein_choose_pad(n);
+        const std::size_t pad = bluestein_choose_pad(n), bytes = pad * sizeof(std::complex<T>);
+        if (bytes > floor && 3 * bytes < l3)
+            continue;
+        ++ran;
         const bool plan_large =
             std::string(plan_impl<T>(pad, true).route_name()) == std::string("four_step_large");
         REQUIRE(bluestein_inner_six_step_admits<T>(pad) == plan_large);
     }
+    REQUIRE(ran > 0);
 
     for (std::size_t n : {std::size_t{524287}, std::size_t{401407}}) {
         INFO("n=" << n << " pad=" << bluestein_choose_pad(n));
@@ -156,20 +208,12 @@ TEST_CASE("Public large gate requires a cycle-free split", "[coverage][large]") 
     for (std::size_t N : {std::size_t{787500}, std::size_t{802816}}) {
         INFO("N=" << N);
         const auto in = make_signal<double>(N);
-        std::vector<std::complex<double>> spec(N), recov(N);
-        admiral::forward(admiral::span<const std::complex<double>>(in), admiral::span(spec));
-        admiral::inverse(admiral::span<const std::complex<double>>(spec), admiral::span(recov));
-        require_close(in, recov, fft_tol<double>(4));
-        require_parseval<double>(in, spec, N);
+        require_parseval<double>(in, round_trip_spectrum<double>(in), N);
     }
     {
         constexpr std::size_t N = 4194304;
         const auto in = make_signal<float>(N);
-        std::vector<std::complex<float>> spec(N), recov(N);
-        admiral::forward(admiral::span<const std::complex<float>>(in), admiral::span(spec));
-        admiral::inverse(admiral::span<const std::complex<float>>(spec), admiral::span(recov));
-        require_close(in, recov, fft_tol<float>(4));
-        require_parseval<float>(in, spec, N);
+        require_parseval<float>(in, round_trip_spectrum<float>(in), N);
     }
 }
 
@@ -178,28 +222,17 @@ TEST_CASE("f32 small-ido pass cover", "[coverage][small_ido]") {
     for (std::size_t N : {std::size_t{13312}, std::size_t{33000}, std::size_t{33075}}) {
         INFO("N=" << N);
         const auto in = make_signal<T>(N);
-        std::vector<std::complex<T>> spec(N), recov(N);
-        admiral::forward(admiral::span<const std::complex<T>>(in), admiral::span(spec));
-        admiral::inverse(admiral::span<const std::complex<T>>(spec), admiral::span(recov));
-        require_close(in, recov, fft_tol<T>(4));
-
-        require_parseval<T>(in, spec, N);
+        require_parseval<T>(in, round_trip_spectrum<T>(in), N);
     }
 }
 
-TEST_CASE("f32 batched four-step routed sizes", "[coverage][four_step]") {
+// The 2..512 sweep does not reach 640 and 768, and no other test compares them with the naive DFT.
+TEST_CASE("f32 sizes 640 and 768 round-trip and match the naive DFT", "[coverage]") {
     using T = float;
-    for (std::size_t N : {std::size_t{128}, std::size_t{256}, std::size_t{384},
-                          std::size_t{448}, std::size_t{512}, std::size_t{640},
-                          std::size_t{768}}) {
+    for (std::size_t N : {std::size_t{640}, std::size_t{768}}) {
         INFO("N=" << N);
         const auto in = make_signal<T>(N);
-        std::vector<std::complex<T>> spec(N), recov(N);
-        admiral::forward(admiral::span<const std::complex<T>>(in), admiral::span(spec));
-        admiral::inverse(admiral::span<const std::complex<T>>(spec), admiral::span(recov));
-        require_close(in, recov, fft_tol<T>(4));
-        const auto ref = reference_dft<T>(in, true);
-        require_close(spec, ref, fft_tol<T>());
+        require_close(round_trip_spectrum<T>(in), reference_dft<T>(in, true), fft_tol<T>());
     }
 }
 

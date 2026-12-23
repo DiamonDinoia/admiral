@@ -6,12 +6,11 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/CodeletCatalog.cmake)
 # the dispatch seam) build only at the floor.
 #
 # The explicit instantiation TUs: inst_<family>.cpp.in becomes inst_<family>_<f|d>.cpp, with @T@
-# float or double and @BITS@ 32 or 64. A family of _adm_by_dir splits by direction, into
+# float or double. A family of _adm_by_dir splits by direction, into
 # inst_<family>_<f|d>_<fwd|inv>.cpp with @FWD@ true or false. The dif_group family splits once
 # more, into one TU for each group @IDX@ of dif_tape_groups (dif_driver.hpp): a group count below
 # the tuple size fails the link, a count above it fails the compile.
 set(_adm_types float double)
-set(_adm_bits 32 64)
 set(_adm_fwds true false)
 set(_adm_dirs fwd inv)
 set(_adm_by_dir col col_first dif)
@@ -24,7 +23,7 @@ function(adm_inst family name)
 endfunction()
 foreach(family col col_first col_mid dif dif_thunks dif_thunks_ip dif_thunks_chip plan gt nd real
                api)
-    foreach(T BITS IN ZIP_LISTS _adm_types _adm_bits)
+    foreach(T IN LISTS _adm_types)
         string(SUBSTRING ${T} 0 1 t)
         if(family IN_LIST _adm_by_dir)
             foreach(FWD dir IN ZIP_LISTS _adm_fwds _adm_dirs)
@@ -83,10 +82,12 @@ function(adm_add_engine name)
 endfunction()
 if(ADM_DISPATCH)
     adm_add_engine(admiral_engine
-        ${ADM_TIER_SOURCES} api.cpp errors.cpp scratch_alloc.cpp large_route_probe.cpp)
+        ${ADM_TIER_SOURCES} api.cpp errors.cpp scratch_alloc.cpp large_route_probe.cpp
+        twiddle_circle.cpp)
     target_compile_definitions(admiral_engine PRIVATE ADM_DISPATCH)
 else()
-    adm_add_engine(admiral_engine ${ADM_TIER_SOURCES} scratch_alloc.cpp large_route_probe.cpp)
+    adm_add_engine(admiral_engine ${ADM_TIER_SOURCES} scratch_alloc.cpp large_route_probe.cpp
+                   twiddle_circle.cpp)
 endif()
 
 include(CheckCXXCompilerFlag)
@@ -110,6 +111,19 @@ endif()
 set(_adm_col_sources ${ADM_TIER_SOURCES})
 list(FILTER _adm_col_sources INCLUDE REGEX "/inst_col_")
 set_source_files_properties(${_adm_col_sources} PROPERTIES COMPILE_OPTIONS "${_adm_col_numerics}")
+
+# The power-of-two circle is one constant expression of 65536 entries. The clang family stops its
+# constant evaluator at the default step limit; gcc gets its limit below. cl and clang-cl get no
+# flag: their TU is empty, because long double has 53 bits there (ADM_POW2_CIRCLE needs 64).
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|IntelLLVM" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set_source_files_properties(twiddle_circle.cpp PROPERTIES COMPILE_OPTIONS -fconstexpr-steps=16777216)
+endif()
+
+# gcc stops its constant evaluator at 2^25 operations. The circle takes 2^24 to 2^25, and UBSan
+# instrumentation takes it past 2^25 (gcc 14.2.0), so gcc gets 2^27.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(twiddle_circle.cpp PROPERTIES COMPILE_OPTIONS -fconstexpr-ops-limit=134217728)
+endif()
 
 # The long double engine (dd_fft.hpp) splits values exactly; fast math folds the splits to zero.
 # Contraction keeps the 0.5 ulp bound but moves low-order output bits, and the compilers default

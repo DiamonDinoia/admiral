@@ -12,7 +12,6 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
-#include <optional>
 #include <vector>
 
 using admiral::span;
@@ -23,7 +22,7 @@ namespace {
 template<typename T>
 void check(std::size_t len, std::size_t nbatch, std::size_t in_stride, std::size_t in_dist,
            std::size_t out_stride, std::size_t out_dist, bool forward, bool in_place = false,
-           std::optional<T> fct = std::nullopt, const admiral::options& opts = {}) {
+           T fct = T(1), const admiral::options& opts = {}) {
     const std::size_t in_n = (len - 1) * in_stride + (nbatch - 1) * in_dist + 1;
     const std::size_t out_n = (len - 1) * out_stride + (nbatch - 1) * out_dist + 1;
     const auto src = make_input<T>(in_n, 0x11E5);
@@ -55,7 +54,6 @@ void check(std::size_t len, std::size_t nbatch, std::size_t in_stride, std::size
 
     require_close(dst, want, fft_tol<T>());
 }
-
 }
 
 TEMPLATE_TEST_CASE("strides_plan matches per-line plan", "[transforms][strides]", float, double) {

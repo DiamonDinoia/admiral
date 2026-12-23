@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
-#include <optional>
 #include <type_traits>
 
 #include <admiral/errors.hpp>
@@ -42,26 +41,31 @@ template<typename T> struct r2r_state;
 }
 
 // `dct2` is FFTW's REDFT10, `dct3` REDFT01, `dst2` RODFT10, `dst3` RODFT01, unnormalized.
-// `inverse` applies the reciprocal kind scaled by 1/(2*N), so forward then inverse round-trips.
+// `inverse` applies the reciprocal kind. Both directions multiply by `fct`, 1 by default.
+// An inverse at `fct = 1/(2*N)` makes forward then inverse a round trip.
 enum class r2r_kind { dct2, dct3, dst2, dst3 };
 
-// `estimate` routes from the fitted cost model. `fast` also prices the plan build into that
-// model: a plan that runs once and is thrown away (one-shot wrappers) pays build+execute, so
-// it picks the cheapest build+execute route, not the cheapest execute. `automatic` and
-// `measure` also time the top candidates at construction, so the route depends on the host.
+// `estimate` routes from the fitted cost model. One exception: a serial plan above 2 MiB of complex
+// f64 data (4 MiB for f32) runs a timing probe, once per process (`probe_large_route_serial`). The
+// probe answer picks the large route up to 32 MiB (64 MiB for f32). `fast` also prices the plan
+// build into that model, so a plan built for one run picks the cheapest build+execute route, not
+// the cheapest execute. `measure` also times the top candidates at construction, so the route
+// depends on the host.
 // Each plan times its own candidates: two plans of one shape can elect different routes.
-enum class effort { estimate, automatic, measure, fast };
+enum class effort { estimate, measure, fast };
 
 struct options {
     // `0` auto: serial below 2^15 elements, else the power-of-two width minimising modelled work
     // plus wake cost, capped at the allowed physical cores. `1` forces serial, `n` forces `n`.
     std::size_t nthreads = 0;
     effort eff = effort::estimate;
-    unsigned debug = 0;
     // Pin pool workers one-per-physical-core over the ambient mask. Linux-only; a no-op elsewhere.
     bool pin_threads = false;
 };
 
+// A one-shot builds a plan, runs it once and frees it. A `plan` is faster when a size repeats.
+// A one-shot routes with `effort::estimate` whatever `opts.eff` holds. `fct` is the scale of
+// the plan, 1 by default.
 #if ADM_CXX20
 template<detail::precision T>
 ADM_API void
@@ -70,7 +74,7 @@ template<typename T>
 ADM_API detail::precision_void_t<T>
 #endif
 forward(detail::type_identity_t<span<const std::complex<T>>> input, span<std::complex<T>> output,
-        const options& opts = {}, std::optional<T> fct = std::nullopt);
+        const options& opts = {}, T fct = T(1));
 
 #if ADM_CXX20
 template<detail::precision T>
@@ -80,10 +84,10 @@ template<typename T>
 ADM_API detail::precision_void_t<T>
 #endif
 inverse(detail::type_identity_t<span<const std::complex<T>>> input, span<std::complex<T>> output,
-        const options& opts = {}, std::optional<T> fct = std::nullopt);
+        const options& opts = {}, T fct = T(1));
 
-// Forward applies exp(-2*pi*i*k*n/N) unscaled; inverse applies exp(+2*pi*i*k*n/N) and divides
-// by `size()`. A supplied `fct` REPLACES that default scale instead of multiplying it.
+// Forward applies exp(-2*pi*i*k*n/N) and inverse applies exp(+2*pi*i*k*n/N). Both multiply by
+// `fct`, 1 by default. An inverse at `fct = 1 / size()` makes forward then inverse a round trip.
 template<typename T>
 class ADM_API plan {
     static_assert(detail::is_precision_v<T>,
@@ -105,28 +109,22 @@ public:
 
     // The `span` overloads throw `size_error` when the size differs from `size()`. The pointer
     // overloads check nothing and read and write exactly `size()` elements.
-    void forward(span<std::complex<T>> data, std::optional<T> fct = std::nullopt) const {
+    void forward(span<std::complex<T>> data, T fct = T(1)) const {
         check_size(data.size());
-        run(true, data.data(), scale(fct));
+        run(true, data.data(), fct);
     }
-    void forward(std::complex<T>* data, std::optional<T> fct = std::nullopt) const {
-        run(true, data, scale(fct));
-    }
-    void forward(const std::complex<T>* src, std::complex<T>* dst,
-                 std::optional<T> fct = std::nullopt) const {
-        run(true, src, dst, scale(fct));
+    void forward(std::complex<T>* data, T fct = T(1)) const { run(true, data, fct); }
+    void forward(const std::complex<T>* src, std::complex<T>* dst, T fct = T(1)) const {
+        run(true, src, dst, fct);
     }
 
-    void inverse(span<std::complex<T>> data, std::optional<T> fct = std::nullopt) const {
+    void inverse(span<std::complex<T>> data, T fct = T(1)) const {
         check_size(data.size());
-        run(false, data.data(), scale(fct));
+        run(false, data.data(), fct);
     }
-    void inverse(std::complex<T>* data, std::optional<T> fct = std::nullopt) const {
-        run(false, data, scale(fct));
-    }
-    void inverse(const std::complex<T>* src, std::complex<T>* dst,
-                 std::optional<T> fct = std::nullopt) const {
-        run(false, src, dst, scale(fct));
+    void inverse(std::complex<T>* data, T fct = T(1)) const { run(false, data, fct); }
+    void inverse(const std::complex<T>* src, std::complex<T>* dst, T fct = T(1)) const {
+        run(false, src, dst, fct);
     }
 
     [[nodiscard]] std::size_t size() const noexcept;
@@ -135,12 +133,8 @@ private:
     void check_size(std::size_t n) const {
         if (n != size()) ADM_UNLIKELY throw size_error(detail::kSizeMismatch);
     }
-    [[nodiscard]] static const T* scale(const std::optional<T>& fct) noexcept {
-        return fct ? &*fct : nullptr;
-    }
-    void run(bool is_forward, std::complex<T>* data, const T* fct) const;
-    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst,
-             const T* fct) const;
+    void run(bool is_forward, std::complex<T>* data, T fct) const;
+    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst, T fct) const;
 
     std::unique_ptr<detail::plan_state<T>> m;
 };
@@ -164,14 +158,8 @@ public:
 
     // `lo` and `hi` are half-open bounds of rank `shape.size()`, or empty for the full extent.
     // The transformed axis must be whole: `lo[axis] == 0` and `hi[axis] == shape[axis]`.
-    void execute(std::complex<T>* data, span<const std::size_t> lo,
-                 span<const std::size_t> hi, std::optional<T> fct = std::nullopt) const;
-
-    // Runs two disjoint bands in one dispatch. `lo2_last`/`hi2_last` replace the LAST axis bound
-    // for the second band; every other bound is shared. `axis` must not be the last axis.
-    void execute_bands(std::complex<T>* data, span<const std::size_t> lo,
-                       span<const std::size_t> hi, std::size_t lo2_last,
-                       std::size_t hi2_last, std::optional<T> fct = std::nullopt) const;
+    void execute(std::complex<T>* data, span<const std::size_t> lo, span<const std::size_t> hi,
+                 T fct = T(1)) const;
 
 private:
     std::unique_ptr<detail::axis_state<T>> m;
@@ -193,10 +181,8 @@ public:
 
     // In place (`src == dst`) requires `in_stride == out_stride` and `in_dist == out_dist`;
     // a mismatch throws `size_error`.
-    void forward(const std::complex<T>* src, std::complex<T>* dst,
-                 std::optional<T> fct = std::nullopt) const;
-    void inverse(const std::complex<T>* src, std::complex<T>* dst,
-                 std::optional<T> fct = std::nullopt) const;
+    void forward(const std::complex<T>* src, std::complex<T>* dst, T fct = T(1)) const;
+    void inverse(const std::complex<T>* src, std::complex<T>* dst, T fct = T(1)) const;
 
     // Total complex elements across every batch, `len * nbatch`, not the per-transform length.
     [[nodiscard]] std::size_t size() const noexcept;
@@ -213,7 +199,7 @@ template<typename T>
 ADM_API detail::precision_void_t<T>
 #endif
 forward(std::complex<T>* data, span<const std::size_t> shape, const options& opts = {},
-        std::optional<T> fct = std::nullopt);
+        T fct = T(1));
 
 #if ADM_CXX20
 template<detail::precision T>
@@ -223,7 +209,7 @@ template<typename T>
 detail::precision_void_t<T>
 #endif
 forward(std::complex<T>* data, std::initializer_list<std::size_t> shape,
-        const options& opts = {}, std::optional<T> fct = std::nullopt) {
+        const options& opts = {}, T fct = T(1)) {
     forward(data, span<const std::size_t>(shape.begin(), shape.size()), opts, fct);
 }
 
@@ -235,7 +221,7 @@ template<typename T>
 ADM_API detail::precision_void_t<T>
 #endif
 inverse(std::complex<T>* data, span<const std::size_t> shape, const options& opts = {},
-        std::optional<T> fct = std::nullopt);
+        T fct = T(1));
 
 #if ADM_CXX20
 template<detail::precision T>
@@ -245,7 +231,7 @@ template<typename T>
 detail::precision_void_t<T>
 #endif
 inverse(std::complex<T>* data, std::initializer_list<std::size_t> shape,
-        const options& opts = {}, std::optional<T> fct = std::nullopt) {
+        const options& opts = {}, T fct = T(1)) {
     inverse(data, span<const std::size_t>(shape.begin(), shape.size()), opts, fct);
 }
 
@@ -267,7 +253,6 @@ public:
     // groups of transforms in the lanes of one vector, so the bits of transform t depend on
     // the plan and on t, never on the buffer address. With `howmany > 1`, a `real_dist`
     // below `real_size()` or a `cplx_dist` below `cplx_size()` throws `size_error`.
-    // `forward_many` and `inverse_many` ignore the batch and keep the bits of `forward`.
     [[nodiscard]] plan_r2c(std::size_t size, std::size_t howmany, std::size_t real_dist,
                            std::size_t cplx_dist, const options& opts = {})
         : plan_r2c(span<const std::size_t>(&size, 1), howmany, real_dist, cplx_dist, opts) {}
@@ -283,31 +268,18 @@ public:
 
     // `out` holds `cplx_size()` elements: the LAST axis is halved to `shape.back()/2 + 1`.
     // A batch plan runs its whole batch.
-    void forward(const T* in, std::complex<T>* out, std::optional<T> fct = std::nullopt) const;
+    void forward(const T* in, std::complex<T>* out, T fct = T(1)) const;
     // At rank >= 2 `inverse` overwrites `spec` while it runs. Copy `spec` first to keep it.
     // At rank 1, float and double do not change `spec`, and the imaginary parts of its DC and
     // (even size) Nyquist bins do not change `out`. Long double can overwrite `spec`.
-    void inverse(std::complex<T>* spec, T* out, std::optional<T> fct = std::nullopt) const;
+    void inverse(std::complex<T>* spec, T* out, T fct = T(1)) const;
 
-    void forward(span<const T> in, span<std::complex<T>> out,
-                 std::optional<T> fct = std::nullopt) const {
+    void forward(span<const T> in, span<std::complex<T>> out, T fct = T(1)) const {
         check_sizes(in.size(), out.size());
         forward(in.data(), out.data(), fct);
     }
 
-    // `howmany` transforms of this shape at the `howmany`, `idist` and `odist` of FFTW's
-    // advanced interface, with unit stride and no embedding. Transform t reads
-    // `in + t * idist` and writes `out + t * odist`, with the bits of `forward` on that pair.
-    // With `howmany > 1`, an `odist` below `cplx_size()` throws `size_error`.
-    void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct = std::nullopt) const;
-    // Transform t reads `spec + t * idist` and writes `out + t * odist`, with the bits of
-    // `inverse` (at rank >= 2 it overwrites its spectrum). With `howmany > 1`, an `idist`
-    // below `cplx_size()` or an `odist` below `real_size()` throws `size_error`.
-    void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct = std::nullopt) const;
-    void inverse(span<std::complex<T>> spec, span<T> out,
-                 std::optional<T> fct = std::nullopt) const {
+    void inverse(span<std::complex<T>> spec, span<T> out, T fct = T(1)) const {
         check_sizes(out.size(), spec.size());
         inverse(spec.data(), out.data(), fct);
     }
@@ -341,8 +313,8 @@ ADM_API void
 template<typename T>
 ADM_API detail::precision_void_t<T>
 #endif
-forward(const T* in, std::complex<T>* out, span<const std::size_t> shape,
-        const options& opts = {}, std::optional<T> fct = std::nullopt);
+forward(const T* in, std::complex<T>* out, span<const std::size_t> shape, const options& opts = {},
+        T fct = T(1));
 
 #if ADM_CXX20
 template<detail::precision T>
@@ -352,7 +324,7 @@ template<typename T>
 detail::precision_void_t<T>
 #endif
 forward(const T* in, std::complex<T>* out, std::initializer_list<std::size_t> shape,
-        const options& opts = {}, std::optional<T> fct = std::nullopt) {
+        const options& opts = {}, T fct = T(1)) {
     forward(in, out, span<const std::size_t>(shape.begin(), shape.size()), opts, fct);
 }
 
@@ -364,8 +336,8 @@ template<typename T>
 ADM_API detail::precision_void_t<T>
 #endif
 // At rank >= 2 this overwrites `spec` while it runs, as `plan_r2c::inverse` does.
-inverse(std::complex<T>* spec, T* out, span<const std::size_t> shape,
-        const options& opts = {}, std::optional<T> fct = std::nullopt);
+inverse(std::complex<T>* spec, T* out, span<const std::size_t> shape, const options& opts = {},
+        T fct = T(1));
 
 #if ADM_CXX20
 template<detail::precision T>
@@ -375,7 +347,7 @@ template<typename T>
 detail::precision_void_t<T>
 #endif
 inverse(std::complex<T>* spec, T* out, std::initializer_list<std::size_t> shape,
-        const options& opts = {}, std::optional<T> fct = std::nullopt) {
+        const options& opts = {}, T fct = T(1)) {
     inverse(spec, out, span<const std::size_t>(shape.begin(), shape.size()), opts, fct);
 }
 
@@ -393,16 +365,14 @@ public:
     plan_r2r(plan_r2r&&) noexcept;
     plan_r2r& operator=(plan_r2r&&) noexcept;
 
-    void forward(const T* in, T* out, std::optional<T> fct = std::nullopt) const;
-    void inverse(const T* in, T* out, std::optional<T> fct = std::nullopt) const;
+    void forward(const T* in, T* out, T fct = T(1)) const;
+    void inverse(const T* in, T* out, T fct = T(1)) const;
 
-    void forward(span<const T> in, span<T> out,
-                 std::optional<T> fct = std::nullopt) const {
+    void forward(span<const T> in, span<T> out, T fct = T(1)) const {
         check_sizes(in.size(), out.size());
         forward(in.data(), out.data(), fct);
     }
-    void inverse(span<const T> in, span<T> out,
-                 std::optional<T> fct = std::nullopt) const {
+    void inverse(span<const T> in, span<T> out, T fct = T(1)) const {
         check_sizes(in.size(), out.size());
         inverse(in.data(), out.data(), fct);
     }

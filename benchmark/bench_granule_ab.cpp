@@ -1,6 +1,7 @@
 // Granule-admission A/B runner. scripts/validate.sh's granule-admission arm
 // builds this binary twice per ISA (plain and -DADM_GRANULE_ADMIT_OFF) and interleaves
-// invocations on one pinned core; the arm owns the verdict, this binary only measures and prints TSV.
+// invocations on one pinned core; the arm owns the verdict, this binary only measures and prints
+// TSV.
 //
 // Two modes:
 //   default:     public-engine cells over the admitted set ({12,24}^2 x {f32,f64} plus
@@ -20,7 +21,7 @@
 //                baseline, both arms inside one binary.
 //
 // Protocol per cell: calibrate the burst length to ~30 us, 2 discarded warmup reps,
-// R reps of reseed-from-seed + burst, min-of-R per-op ns, per-rep series optional,
+// R reps of reseed-from-seed + burst, min-of-R per-op ns,
 // accumulated sink printed on every row (anti-DCE).
 
 #include <admiral/admiral.hpp>
@@ -67,29 +68,10 @@ constexpr unsigned kCandidates[] = {9, 10, 11, 13, 14, 15};
 
 struct Cfg {
     int reps = 9;
-    long burst = 0;    // 0: calibrate per cell
-    long ramp_ms = 0;  // frequency-ramp spin before each measured cell
-    bool series = false;
+    long ramp_ms = 0; // frequency-ramp spin before each measured cell
     bool candidate = false;
     std::string tag = "run";
-    std::string cells;  // comma list of N restricting the repertoire; empty = all
-    std::string prec;   // "f32" | "f64" | "" (both)
 };
-
-bool cell_selected(const Cfg& cfg, unsigned n, int bits) {
-    if (!cfg.prec.empty() && ((bits == 32) != (cfg.prec == "f32"))) return false;
-    if (cfg.cells.empty()) return true;
-    std::size_t pos = 0;
-    while (pos <= cfg.cells.size()) {
-        const std::size_t comma = cfg.cells.find(',', pos);
-        const std::string tok =
-            cfg.cells.substr(pos, comma == std::string::npos ? comma : comma - pos);
-        if (!tok.empty() && static_cast<unsigned>(std::stoul(tok)) == n) return true;
-        if (comma == std::string::npos) break;
-        pos = comma + 1;
-    }
-    return false;
-}
 
 template<typename T>
 void fill(std::complex<T>* p, std::size_t n, unsigned s) {
@@ -123,8 +105,7 @@ double burst_ns(Body&& body, long k) {
 }
 
 template<typename Body>
-long calibrate_burst(long requested, Body&& body) {
-    if (requested > 0) return requested;
+long calibrate_burst(Body&& body) {
     const double probe = burst_ns(body, 4);
     if (!(probe > 0.0)) return 1;  // paranoia: a zero-resolution probe, treat as instant
     // ~2 ms bursts (ci_perf_ab.py's 20-100 ms/cell discipline, divided across the reps):
@@ -154,22 +135,20 @@ struct Measured {
     double ns_min;
     long burst;
     double sink;
-    std::vector<double> per_rep;
 };
 
 template<typename T, typename Body>
 Measured measure(const Cfg& cfg, const std::complex<T>* seed, std::complex<T>* src,
                  std::complex<T>* dst, std::size_t n, Body&& body) {
     ramp_clock(cfg.ramp_ms);
-    const long k = calibrate_burst(cfg.burst, body);
-    Measured m{std::numeric_limits<double>::max(), k, 0.0, {}};
+    const long k = calibrate_burst(body);
+    Measured m{std::numeric_limits<double>::max(), k, 0.0};
     for (int rep = -2; rep < cfg.reps; ++rep) {  // negative reps: discarded warmup
         std::memcpy(src, seed, n * sizeof(std::complex<T>));
         const double rep_ns = burst_ns(body, k);
         asm volatile("" ::"r"(src), "r"(dst) : "memory");
         if (rep < 0) continue;
         m.ns_min = std::min(m.ns_min, rep_ns);
-        if (cfg.series) m.per_rep.push_back(rep_ns);
         for (std::size_t i = 0; i < n; ++i)
             m.sink += static_cast<double>(dst[i].real()) - static_cast<double>(dst[i].imag());
     }
@@ -178,15 +157,9 @@ Measured measure(const Cfg& cfg, const std::complex<T>* seed, std::complex<T>* s
 
 void print_row(const char* cell, const char* prec, const char* mode, const char* arm,
                const Cfg& cfg, const Measured& m) {
-    std::printf(
-        "ab\tcell=%s\tprec=%s\tmode=%s\tarm=%s\ttag=%s\tns_min=%.2f\treps=%d\tburst=%ld"
-        "\tsink=%.6e",
-        cell, prec, mode, arm, cfg.tag.c_str(), m.ns_min, cfg.reps, m.burst, m.sink);
-    if (cfg.series) {
-        std::printf("\tseries=");
-        for (std::size_t i = 0; i < m.per_rep.size(); ++i)
-            std::printf("%s%.2f", i ? "," : "", m.per_rep[i]);
-    }
+    std::printf("ab\tcell=%s\tprec=%s\tmode=%s\tarm=%s\ttag=%s\tns_min=%.2f\treps=%d\tburst=%ld"
+                "\tsink=%.6e",
+                cell, prec, mode, arm, cfg.tag.c_str(), m.ns_min, cfg.reps, m.burst, m.sink);
     std::printf("\n");
 }
 
@@ -284,7 +257,6 @@ void run_leaf_cell(const Cfg& cfg, const char* prec) {
 template<typename T>
 void run_candidates(const Cfg& cfg, const char* prec) {
     for (unsigned n : kCandidates) {
-        if (!cell_selected(cfg, n, sizeof(T) == 4 ? 32 : 64)) continue;
         switch (n) {
 #define ADM_LEAF_CASE(NN) \
     case NN: run_leaf_cell<NN, T>(cfg, prec); break
@@ -301,10 +273,7 @@ void run_candidates(const Cfg& cfg, const char* prec) {
 }
 
 [[noreturn]] void usage(const char* prog) {
-    std::fprintf(stderr,
-                 "usage: %s [--candidate] [--reps R] [--burst K] [--tag S] [--series]\n"
-                 "          [--cell N[,N...]] [--prec f32|f64] [--ramp-ms N]\n",
-                 prog);
+    std::fprintf(stderr, "usage: %s [--candidate] [--reps R] [--tag S] [--ramp-ms N]\n", prog);
     std::exit(2);
 }
 
@@ -320,28 +289,25 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--candidate") cfg.candidate = true;
-        else if (a == "--reps") cfg.reps = std::atoi(need_arg(i, argc, argv, argv[0]).c_str());
-        else if (a == "--burst") cfg.burst = std::atol(need_arg(i, argc, argv, argv[0]).c_str());
+        else if (a == "--reps")
+            cfg.reps = std::atoi(need_arg(i, argc, argv, argv[0]).c_str());
         else if (a == "--ramp-ms") cfg.ramp_ms = std::atol(need_arg(i, argc, argv, argv[0]).c_str());
-        else if (a == "--tag") cfg.tag = need_arg(i, argc, argv, argv[0]);
-        else if (a == "--series") cfg.series = true;
-        else if (a == "--cell") cfg.cells = need_arg(i, argc, argv, argv[0]);
-        else if (a == "--prec") cfg.prec = need_arg(i, argc, argv, argv[0]);
+        else if (a == "--tag")
+            cfg.tag = need_arg(i, argc, argv, argv[0]);
         else usage(argv[0]);
     }
-    if (cfg.reps < 1) usage(argv[0]);
-    if (!cfg.prec.empty() && cfg.prec != "f32" && cfg.prec != "f64") usage(argv[0]);
+    if (cfg.reps < 1)
+        usage(argv[0]);
 
     if (cfg.candidate) {
-        if (cfg.prec.empty() || cfg.prec == "f32") run_candidates<float>(cfg, "f32");
-        if (cfg.prec.empty() || cfg.prec == "f64") run_candidates<double>(cfg, "f64");
+        run_candidates<float>(cfg, "f32");
+        run_candidates<double>(cfg, "f64");
         return 0;
     }
     for (const auto& cell : kAdmitted) {
         const unsigned n = cell[0];
         const int bits = static_cast<int>(cell[1]);
         const unsigned rank = cell[2];
-        if (!cell_selected(cfg, n, bits)) continue;
         if (bits == 32) run_plan_cell<float>(n, rank, cfg, "f32");
         else run_plan_cell<double>(n, rank, cfg, "f64");
     }

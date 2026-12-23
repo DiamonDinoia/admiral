@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "admiral/admiral.hpp"
+#include "admiral/detail/math.hpp"
 #include "utils/reference.hpp"
 
 namespace {
@@ -65,7 +66,7 @@ TEST_CASE("dd_rader: c2c forward matches reference DFT", "[longdouble]") {
         auto ref = reference_dft<lt_t, lt_t>(x, true);
         std::vector<lc_t> got = x;
         std::size_t shape[] = {N};
-        admiral::forward(got.data(), shape);
+        admiral::plan<lt_t>(shape).forward(got.data());
         require_close_lt(ref, got);
     }
 }
@@ -75,10 +76,11 @@ TEST_CASE("dd_rader: c2c inverse matches reference DFT", "[longdouble]") {
         CAPTURE(N);
         auto X = make_input(N);
         auto ref = reference_dft<lt_t, lt_t>(X, false);
-        for (auto& v : ref) v /= static_cast<lt_t>(N);  // admiral inverse divides by N
+        for (auto& v : ref)
+            v /= static_cast<lt_t>(N); // the inverse below gets 1/N explicitly
         std::vector<lc_t> got = X;
         std::size_t shape[] = {N};
-        admiral::inverse(got.data(), shape);
+        admiral::plan<lt_t>(shape).inverse(got.data(), admiral::detail::inv_extent<lt_t>(N));
         require_close_lt(ref, got);
     }
 }

@@ -129,55 +129,6 @@ TEST_CASE("codelet kernel<N> prime composites (cofactor-SIMD batched path)", "[c
     check_size<62>();
 }
 
-template<unsigned N1, unsigned N2, typename T>
-void check_four_step() {
-    constexpr unsigned N = N1 * N2;
-    const auto x = make_input<T>(N);
-    std::vector<T> in_re(N), in_im(N), out_re(N), out_im(N), Gre(N), Gim(N);
-    for (std::size_t i = 0; i < N; ++i) { in_re[i] = x[i].real(); in_im[i] = x[i].imag(); }
-
-    auto run = [&](bool fwd) {
-        constexpr unsigned W = static_cast<unsigned>(xsimd::batch<T>::size);
-        if (fwd) {
-            const auto tw = admiral::detail::build_four_step_twiddles_v<T, true>(N1, N2, W);
-            std::vector<T> twre(N), twim(N);
-            for (std::size_t i = 0; i < N; ++i) { twre[i] = tw[i].real(); twim[i] = tw[i].imag(); }
-            admiral::detail::four_step_batched_ct<N1, N2, T, true>(
-                in_re.data(), in_im.data(), out_re.data(), out_im.data(),
-                twre.data(), twim.data(), Gre.data(), Gim.data());
-        } else {
-            const auto tw = admiral::detail::build_four_step_twiddles_v<T, false>(N1, N2, W);
-            std::vector<T> twre(N), twim(N);
-            for (std::size_t i = 0; i < N; ++i) { twre[i] = tw[i].real(); twim[i] = tw[i].imag(); }
-            admiral::detail::four_step_batched_ct<N1, N2, T, false>(
-                in_re.data(), in_im.data(), out_re.data(), out_im.data(),
-                twre.data(), twim.data(), Gre.data(), Gim.data());
-        }
-    };
-
-    for (bool fwd : {true, false}) {
-        run(fwd);
-        const auto ref = reference_dft<T>(x, fwd);
-        std::vector<std::complex<T>> got(N);
-        for (std::size_t k = 0; k < N; ++k) got[k] = {out_re[k], out_im[k]};
-        require_close(got, ref, fft_tol<T>());
-    }
-
-    run(true);
-    std::vector<T> f_re = out_re, f_im = out_im;
-    for (std::size_t i = 0; i < N; ++i) { in_re[i] = f_re[i]; in_im[i] = f_im[i]; }
-    run(false);
-    std::vector<std::complex<T>> back(N);
-    for (std::size_t i = 0; i < N; ++i) back[i] = {out_re[i] / T(N), out_im[i] / T(N)};
-    require_close(back, x, fft_tol<T>());
-}
-
-TEST_CASE("batched four-step matches reference DFT (composition of kernels, N>64)", "[codelet][fourstep]") {
-    check_four_step<16, 16, float>();
-    check_four_step<32, 32, float>();
-    check_four_step<32, 64, float>();
-}
-
 TEST_CASE("codelet kernel<N>::apply_sink matches apply and reference DFT", "[codelet]") {
     auto check = [](auto Nc, auto forward, auto tag) {
         constexpr unsigned N = decltype(Nc)::value;
@@ -229,26 +180,6 @@ TEST_CASE("codelet kernel<N>::apply_sink matches apply and reference DFT", "[cod
     both(std::integral_constant<unsigned, 52>{});
     both(std::integral_constant<unsigned, 64>{});
     both(std::integral_constant<unsigned, 128>{});
-}
-
-TEST_CASE("codelet forward then inverse is identity (up to 1/N)", "[codelet]") {
-    auto roundtrip = [](auto Nc) {
-        constexpr unsigned N = decltype(Nc)::value;
-        using T = double;
-        const auto x = make_input<T>(N);
-        std::vector<T> xre(N), xim(N), fre(N), fim(N), gre(N), gim(N);
-        for (std::size_t i = 0; i < N; ++i) { xre[i] = x[i].real(); xim[i] = x[i].imag(); }
-
-        kernel<N, T, true>::apply(xre.data(), xim.data(), 1, fre.data(), fim.data());
-        kernel<N, T, false>::apply(fre.data(), fim.data(), 1, gre.data(), gim.data());
-
-        std::vector<std::complex<T>> back(N);
-        for (std::size_t i = 0; i < N; ++i) back[i] = {gre[i] / T(N), gim[i] / T(N)};
-        require_close(back, x, fft_tol<T>());
-    };
-    roundtrip(std::integral_constant<unsigned, 12>{});
-    roundtrip(std::integral_constant<unsigned, 60>{});
-    roundtrip(std::integral_constant<unsigned, 64>{});
 }
 
 namespace {

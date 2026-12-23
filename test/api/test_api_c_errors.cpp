@@ -1,13 +1,11 @@
 
+#include "utils/reference.hpp"
+
+#include <admiral/admiral.h>
+#include <array>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-
-#include <admiral/admiral.h>
-
-#include "utils/reference.hpp"
-
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -28,7 +26,8 @@ TEST_CASE("C API error strings cover every status", "[coverage][c_api]") {
 
 TEST_CASE("C API plan handle carries the creation failure", "[coverage][c_api]") {
     adm_plan p = nullptr;
-    REQUIRE(adm_plan_1d(&p, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
+    const size_t zero = 0;
+    REQUIRE(adm_plan_nd(&p, &zero, 1, nullptr) == ADM_ERROR_INVALID_SIZE);
     REQUIRE(p != nullptr);
     REQUIRE(adm_plan_status(p) == ADM_ERROR_INVALID_SIZE);
     REQUIRE(std::string(adm_plan_error_message(p)).find("greater than 0") != std::string::npos);
@@ -38,7 +37,8 @@ TEST_CASE("C API plan handle carries the creation failure", "[coverage][c_api]")
     adm_plan_destroy(p);
 
     adm_plan good = nullptr;
-    REQUIRE(adm_plan_1d(&good, 64, nullptr) == ADM_SUCCESS);
+    const size_t n64 = 64;
+    REQUIRE(adm_plan_nd(&good, &n64, 1, nullptr) == ADM_SUCCESS);
     REQUIRE(good != nullptr);
     REQUIRE(adm_plan_status(good) == ADM_SUCCESS);
     REQUIRE(std::string(adm_plan_error_message(good)).empty());
@@ -47,54 +47,28 @@ TEST_CASE("C API plan handle carries the creation failure", "[coverage][c_api]")
     REQUIRE(adm_plan_status(nullptr) == ADM_ERROR_NULL_POINTER);
 }
 
-TEST_CASE("C API transform argument validation", "[coverage][c_api]") {
-    admf_complex f{1, 0};
-    adm_complex d{1, 0};
-
-    REQUIRE(admf_forward(nullptr, 4, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(admf_forward(&f, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    REQUIRE(admf_inverse(nullptr, 4, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(admf_inverse(&f, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    REQUIRE(adm_forward(nullptr, 4, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(adm_forward(&d, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    REQUIRE(adm_inverse(nullptr, 4, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(adm_inverse(&d, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-
-    REQUIRE(admf_forward(&f, 1, nullptr) == ADM_SUCCESS);
-}
-
 TEST_CASE("C API N-D and plan argument validation", "[coverage][c_api]") {
     const std::array<size_t, 2> shape = {4, 4};
     const std::array<size_t, 2> bad = {4, 0};
-    std::vector<adm_complex> buf(16);
-
-    REQUIRE(adm_forward_nd(nullptr, shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(adm_forward_nd(buf.data(), nullptr, 2, nullptr) == ADM_ERROR_INVALID_SIZE);
-    REQUIRE(adm_forward_nd(buf.data(), shape.data(), 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    REQUIRE(adm_forward_nd(buf.data(), bad.data(), 2, nullptr) == ADM_ERROR_INVALID_SIZE);
-    REQUIRE(admf_inverse_nd(nullptr, shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
 
     adm_plan p = nullptr;
-    REQUIRE(admf_plan_1d(nullptr, 4, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(admf_plan_1d(&p, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    adm_plan_destroy(p);
-    REQUIRE(adm_plan_1d(nullptr, 4, nullptr) == ADM_ERROR_NULL_POINTER);
-    REQUIRE(adm_plan_1d(&p, 0, nullptr) == ADM_ERROR_INVALID_SIZE);
-    adm_plan_destroy(p);
     REQUIRE(admf_plan_nd(nullptr, shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
     REQUIRE(admf_plan_nd(&p, bad.data(), 2, nullptr) == ADM_ERROR_INVALID_SIZE);
     adm_plan_destroy(p);
     REQUIRE(adm_plan_nd(nullptr, shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
     REQUIRE(adm_plan_nd(&p, bad.data(), 2, nullptr) == ADM_ERROR_INVALID_SIZE);
     adm_plan_destroy(p);
+    REQUIRE(adm_plan_nd(&p, shape.data(), 0, nullptr) == ADM_ERROR_INVALID_SIZE);
+    adm_plan_destroy(p);
 
     admf_complex fdata{1, 0};
     adm_complex ddata{1, 0};
     REQUIRE(admf_plan_execute_forward(nullptr, &fdata) == ADM_ERROR_INVALID_PLAN);
+    REQUIRE(adm_plan_execute_forward(nullptr, &ddata) == ADM_ERROR_INVALID_PLAN);
     REQUIRE(adm_plan_execute_inverse(nullptr, &ddata) == ADM_ERROR_INVALID_PLAN);
 
     adm_plan dplan = nullptr;
-    REQUIRE(adm_plan_1d(&dplan, 4, nullptr) == ADM_SUCCESS);
+    REQUIRE(adm_plan_nd(&dplan, shape.data(), 2, nullptr) == ADM_SUCCESS);
     REQUIRE(admf_plan_execute_forward(dplan, &fdata) == ADM_ERROR_INVALID_PLAN);
     REQUIRE(admf_plan_execute_inverse(dplan, &fdata) == ADM_ERROR_INVALID_PLAN);
     REQUIRE(adm_plan_execute_forward(dplan, nullptr) == ADM_ERROR_NULL_POINTER);
@@ -130,10 +104,13 @@ TEMPLATE_TEST_CASE("C API r2c/c2r round-trip and validation", "[coverage][c_api]
     require_close(out, in, fft_tol<T>(2.0));
 
     const std::array<size_t, 2> bad = {4, 0};
+    const adm_options bad_opts = {1, 3, 0};
     if constexpr (std::is_same_v<T, float>) {
         REQUIRE(admf_r2c_nd(nullptr, spec.data(), shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
         REQUIRE(admf_r2c_nd(in.data(), nullptr, shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
         REQUIRE(admf_r2c_nd(in.data(), spec.data(), bad.data(), 2, nullptr) == ADM_ERROR_INVALID_SIZE);
+        REQUIRE(admf_r2c_nd(in.data(), spec.data(), shape.data(), 2, &bad_opts) ==
+                ADM_ERROR_INVALID_OPTION);
         REQUIRE(admf_c2r_nd(nullptr, out.data(), shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
         REQUIRE(admf_c2r_nd(spec.data(), out.data(), bad.data(), 2, nullptr)
                 == ADM_ERROR_INVALID_SIZE);
@@ -141,24 +118,28 @@ TEMPLATE_TEST_CASE("C API r2c/c2r round-trip and validation", "[coverage][c_api]
         REQUIRE(adm_r2c_nd(nullptr, spec.data(), shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
         REQUIRE(adm_r2c_nd(in.data(), nullptr, shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
         REQUIRE(adm_r2c_nd(in.data(), spec.data(), bad.data(), 2, nullptr) == ADM_ERROR_INVALID_SIZE);
+        REQUIRE(adm_r2c_nd(in.data(), spec.data(), shape.data(), 2, &bad_opts) ==
+                ADM_ERROR_INVALID_OPTION);
         REQUIRE(adm_c2r_nd(nullptr, out.data(), shape.data(), 2, nullptr) == ADM_ERROR_NULL_POINTER);
         REQUIRE(adm_c2r_nd(spec.data(), out.data(), bad.data(), 2, nullptr) == ADM_ERROR_INVALID_SIZE);
     }
 }
 
-TEST_CASE("adm_options reaches threads, effort and debug", "[c_api][options]") {
+TEST_CASE("adm_options reaches threads, effort and pinning", "[c_api][options]") {
     constexpr size_t N = 240;
     std::vector<adm_complex> data(N);
     for (size_t i = 0; i < N; ++i) data[i] = {double(i % 13) - 6.0, double(i % 7) - 3.0};
     const auto ref = data;
 
-    const adm_options threaded = {2, ADM_EFFORT_ESTIMATE, 0, 0};
-    const adm_options measured = {1, ADM_EFFORT_AUTOMATIC, 0, 0};
-    const adm_options traced = {1, ADM_EFFORT_ESTIMATE, 2, 0};
+    const adm_options threaded = {2, ADM_EFFORT_ESTIMATE, 0};
+    const adm_options measured = {1, ADM_EFFORT_MEASURE, 0};
 
-    for (const adm_options* o : {&threaded, &measured, &traced}) {
-        REQUIRE(adm_forward(data.data(), N, o) == ADM_SUCCESS);
-        REQUIRE(adm_inverse(data.data(), N, o) == ADM_SUCCESS);
+    for (const adm_options* o : {&threaded, &measured}) {
+        adm_plan plan = nullptr;
+        REQUIRE(adm_plan_nd(&plan, &N, 1, o) == ADM_SUCCESS);
+        REQUIRE(adm_plan_execute_forward(plan, data.data()) == ADM_SUCCESS);
+        REQUIRE(adm_plan_execute_inverse(plan, data.data()) == ADM_SUCCESS);
+        adm_plan_destroy(plan);
         for (size_t i = 0; i < N; ++i) {
             REQUIRE_THAT(data[i].real, Catch::Matchers::WithinAbs(ref[i].real, 1e-9));
             REQUIRE_THAT(data[i].imag, Catch::Matchers::WithinAbs(ref[i].imag, 1e-9));
@@ -166,24 +147,28 @@ TEST_CASE("adm_options reaches threads, effort and debug", "[c_api][options]") {
     }
 
     // pin_threads is scheduling only: a pinned run must reproduce the unpinned bits exactly.
-    const adm_options pin_off = {2, ADM_EFFORT_ESTIMATE, 0, 0};
-    const adm_options pin_on = {2, ADM_EFFORT_ESTIMATE, 0, 1};
+    const adm_options pin_off = {2, ADM_EFFORT_ESTIMATE, 0};
+    const adm_options pin_on = {2, ADM_EFFORT_ESTIMATE, 1};
     auto a = ref, b = ref;
-    REQUIRE(adm_forward(a.data(), N, &pin_off) == ADM_SUCCESS);
-    REQUIRE(adm_forward(b.data(), N, &pin_on) == ADM_SUCCESS);
+    adm_plan pa = nullptr, pb = nullptr;
+    REQUIRE(adm_plan_nd(&pa, &N, 1, &pin_off) == ADM_SUCCESS);
+    REQUIRE(adm_plan_nd(&pb, &N, 1, &pin_on) == ADM_SUCCESS);
+    REQUIRE(adm_plan_execute_forward(pa, a.data()) == ADM_SUCCESS);
+    REQUIRE(adm_plan_execute_forward(pb, b.data()) == ADM_SUCCESS);
+    adm_plan_destroy(pa);
+    adm_plan_destroy(pb);
     for (size_t i = 0; i < N; ++i) {
         REQUIRE(a[i].real == b[i].real);
         REQUIRE(a[i].imag == b[i].imag);
     }
 
     adm_plan plan = nullptr;
-    REQUIRE(adm_plan_1d(&plan, N, &measured) == ADM_SUCCESS);
+    REQUIRE(adm_plan_nd(&plan, &N, 1, &measured) == ADM_SUCCESS);
     REQUIRE(adm_plan_size(plan) == N);
     adm_plan_destroy(plan);
 
-    const adm_options bad = {1, static_cast<adm_effort>(3), 0, 0};
-    REQUIRE(adm_forward(data.data(), N, &bad) == ADM_ERROR_INVALID_OPTION);
-    REQUIRE(adm_plan_1d(&plan, N, &bad) == ADM_ERROR_INVALID_OPTION);
+    adm_options bad = {1, 3, 0};
+    REQUIRE(adm_plan_nd(&plan, &N, 1, &bad) == ADM_ERROR_INVALID_OPTION);
     adm_plan_destroy(plan);
     REQUIRE(std::string(adm_error_string(ADM_ERROR_INVALID_OPTION)) != "Unknown error");
 }

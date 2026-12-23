@@ -33,19 +33,16 @@ typedef enum {
     ADM_ERROR_INTERNAL = -6
 } adm_status;
 
-typedef enum {
-    ADM_EFFORT_ESTIMATE = 0,
-    ADM_EFFORT_AUTOMATIC = 1,
-    ADM_EFFORT_MEASURE = 2
-} adm_effort;
+typedef enum { ADM_EFFORT_ESTIMATE = 0, ADM_EFFORT_MEASURE = 1 } adm_effort;
 
 // `nthreads` 0 auto-selects the width from the transform size, 1 forces serial, n forces n.
-// `eff` ADM_EFFORT_ESTIMATE routes from the cost model; the other two also time candidates.
+// `eff` holds an `adm_effort` value. ADM_EFFORT_ESTIMATE routes from the cost model;
+// ADM_EFFORT_MEASURE also times candidates. Any other value gives ADM_ERROR_INVALID_OPTION.
+// The field is an `int`, so a value outside the enum is not undefined behavior to read.
 // `pin_threads` nonzero pins pool workers one-per-physical-core; thread pinning is Linux-only.
 typedef struct {
     size_t nthreads;
-    adm_effort eff;
-    unsigned debug;
+    int eff;
     int pin_threads;
 } adm_options;
 
@@ -54,24 +51,6 @@ ADM_NODISCARD ADM_C_API const char* adm_error_string(adm_status status);
 
 // Forward is unscaled. Inverse divides by the element count, so a round trip returns the input.
 // The C API has no scale argument.
-ADM_NODISCARD ADM_C_API adm_status admf_forward(admf_complex* data, size_t size,
-                                                const adm_options* opts);
-ADM_NODISCARD ADM_C_API adm_status adm_forward(adm_complex* data, size_t size,
-                                               const adm_options* opts);
-ADM_NODISCARD ADM_C_API adm_status admf_inverse(admf_complex* data, size_t size,
-                                                const adm_options* opts);
-ADM_NODISCARD ADM_C_API adm_status adm_inverse(adm_complex* data, size_t size,
-                                               const adm_options* opts);
-
-ADM_NODISCARD ADM_C_API adm_status admf_forward_nd(admf_complex* data, const size_t* shape,
-                                                   size_t ndim, const adm_options* opts);
-ADM_NODISCARD ADM_C_API adm_status adm_forward_nd(adm_complex* data, const size_t* shape,
-                                                  size_t ndim, const adm_options* opts);
-ADM_NODISCARD ADM_C_API adm_status admf_inverse_nd(admf_complex* data, const size_t* shape,
-                                                   size_t ndim, const adm_options* opts);
-ADM_NODISCARD ADM_C_API adm_status adm_inverse_nd(adm_complex* data, const size_t* shape,
-                                                  size_t ndim, const adm_options* opts);
-
 ADM_NODISCARD ADM_C_API adm_status admf_r2c_nd(const float* in, admf_complex* out,
                                                const size_t* shape, size_t ndim,
                                                const adm_options* opts);
@@ -89,9 +68,6 @@ typedef struct adm_plan_s* adm_plan;
 // A failed create still writes a handle; only an exhausted allocator leaves NULL.
 // Read the reason with `adm_plan_status`, then release the handle with `adm_plan_destroy`
 // as after a success.
-ADM_NODISCARD ADM_C_API adm_status admf_plan_1d(adm_plan* plan, size_t n, const adm_options* opts);
-ADM_NODISCARD ADM_C_API adm_status adm_plan_1d(adm_plan* plan, size_t n, const adm_options* opts);
-
 ADM_NODISCARD ADM_C_API adm_status admf_plan_nd(adm_plan* plan, const size_t* shape, size_t ndim,
                                                 const adm_options* opts);
 ADM_NODISCARD ADM_C_API adm_status adm_plan_nd(adm_plan* plan, const size_t* shape, size_t ndim,

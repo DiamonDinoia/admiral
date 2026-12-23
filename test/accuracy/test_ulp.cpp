@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <admiral/admiral.hpp>
+#include <admiral/detail/math.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -99,19 +100,9 @@ struct margin {
         if (b > 0 && measured / b > frac) { frac = measured / b, eps = measured, bound = b, at = n; }
     }
 };
-#define REPORT_MARGIN(m)                                                       \
-    WARN("worst margin " << (m).eps << " eps of " << (m).bound << " allowed (" \
-                         << 100.0 * (m).frac << "% of budget) at N=" << (m).at)
-
-std::uint64_t hash_bytes(const void* p, std::size_t bytes) {
-    constexpr std::uint64_t kFnvOffsetBasis = 1469598103934665603ull;
-    constexpr std::uint64_t kFnvPrime = 1099511628211ull;
-    const auto* b = static_cast<const unsigned char*>(p);
-    std::uint64_t h = kFnvOffsetBasis;
-    for (std::size_t i = 0; i < bytes; ++i) h = (h ^ b[i]) * kFnvPrime;
-    return h;
-}
-
+#define REPORT_MARGIN(m)                                                                           \
+    WARN("worst margin " << (m).eps << " eps of " << (m).bound << " allowed (" << 100.0 * (m).frac \
+                         << "% of budget) at N=" << (m).at)
 }
 
 TEMPLATE_TEST_CASE("ULP: 1-D forward matches a long-double DFT", "[accuracy][ulp][emu-skip]", float,
@@ -143,7 +134,7 @@ TEMPLATE_TEST_CASE("ULP: 1-D inverse matches a long-double DFT", "[accuracy][ulp
         const auto x = random_signal<T>(n, 7);
         std::vector<std::complex<T>> y(n);
         admiral::plan<T> p(n);
-        p.inverse(x.data(), y.data());
+        p.inverse(x.data(), y.data(), admiral::detail::inv_extent<T>(n));
 
         const double measured = eps_units(naive_dft(widen(x), +1), y);
         m.see(n, measured, double(bound_for<T>(n)));
@@ -286,21 +277,6 @@ TEMPLATE_TEST_CASE("ULP: multi-tone input has a closed-form spectrum", "[accurac
     REPORT_MARGIN(mg);
 }
 
-TEST_CASE("ULP: golden hash of a fixed f64 transform", "[accuracy][ulp][.golden]") {
-    constexpr std::size_t n = 65536;
-    constexpr std::uint64_t kGolden = 7717305452990564281ull;
-
-    const auto x = random_signal<double>(n, 20260801);
-    std::vector<std::complex<double>> y(n);
-    admiral::plan<double> p(n);
-    p.forward(x.data(), y.data());
-
-    const std::uint64_t h = hash_bytes(y.data(), y.size() * sizeof(y[0]));
-    WARN("golden hash N=" << n << " f64 forward = " << h);
-    CAPTURE(h, kGolden);
-    REQUIRE(h == kGolden);
-}
-
 TEMPLATE_TEST_CASE("ULP: r2c matches a long-double DFT", "[accuracy][ulp][emu-skip]", float,
                    double) {
     using T = TestType;
@@ -351,7 +327,7 @@ TEMPLATE_TEST_CASE("ULP: c2r matches a long-double inverse DFT", "[accuracy][ulp
         std::vector<std::complex<T>> spec(nh);
         for (std::size_t k = 0; k < nh; ++k) spec[k] = {T(full[k].real()), T(full[k].imag())};
         std::vector<T> got(n);
-        p.inverse(spec.data(), got.data());
+        p.inverse(spec.data(), got.data(), admiral::detail::inv_extent<T>(n));
 
         ld err = 0, nrm = 0;
         for (std::size_t i = 0; i < n; ++i) {

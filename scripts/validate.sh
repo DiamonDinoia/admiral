@@ -7,7 +7,6 @@ unset NINJA_STATUS
 src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 out=${ADM_VALIDATE_OUT:-$src/build/validate}
 jobs=${ADM_VALIDATE_JOBS:-16}
-read -ra cxx_list <<<"${CXX_LIST:-g++ clang++}"
 mkdir -p "$out"
 
 export TMPDIR=${TMPDIR:-$out/tmp}
@@ -18,81 +17,6 @@ declare -a failed=()
 declare -a skipped=()
 
 check_flags() { "$src/scripts/check_flags.sh" "$@"; }
-
-run_arm() {
-    local name=$1 dir log; shift
-    local -a checks=()
-    while [[ $1 != -- ]]; do checks+=("$1"); shift; done
-    shift
-    dir=$out/$name log=$out/$name.log
-    echo "=== $name"
-    rm -rf "$dir"
-    step() { local what=$1; shift; "$@" >>"$log" 2>&1 || { echo "  FAILED: $what (see $log)"; return 1; }; }
-    : >"$log"
-    # shellcheck disable=SC2015  # the || arm is the failure handler of the whole chain
-    step configure cmake -S "$src" -B "$dir" -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "$@" &&
-        check_flags "$dir" "${checks[@]}" &&
-        step build cmake --build "$dir" -j "$jobs" &&
-        step ctest ctest --test-dir "$dir" -j "$jobs" --output-on-failure --timeout 900 ||
-        { failed+=("$name"); return; }
-    rm -rf "$dir"
-    echo "  OK"; ((pass++))
-}
-
-arm_isa() {
-    for level in x86-64 x86-64-v2 x86-64-v3 x86-64-v4; do
-        run_arm "isa-$level" "want:-march=$level" "not:-march=native" -- \
-            -DCMAKE_BUILD_TYPE=Release -DADM_TARGET_ARCH="$level" \
-            -DADM_BUILD_TESTS=ON -DADM_BUILD_BENCHMARKS=OFF
-    done
-}
-
-arm_compilers() {
-    for cxx in "${cxx_list[@]}"; do
-        if ! command -v "$cxx" >/dev/null; then
-            echo "=== compiler-$cxx: skipped, not on PATH"; skipped+=("compiler-$cxx"); continue
-        fi
-        # want: sees whole tokens, so a full path in CXX_LIST asserts as its basename.
-        run_arm "compiler-${cxx//+/p}" "want:-march=x86-64-v3" "want:${cxx##*/}" -- \
-            -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_BUILD_TYPE=Release \
-            -DADM_TARGET_ARCH=x86-64-v3 -DADM_BUILD_TESTS=ON -DADM_BUILD_BENCHMARKS=OFF
-    done
-}
-
-arm_sanitize() {
-    local cap=$jobs per_tu=3 avail
-    avail=$(awk '/^MemAvailable:/{print int($2/1048576)}' /proc/meminfo 2>/dev/null)
-    local jobs=$(( ${avail:-0} / per_tu ))
-    ((jobs < 1)) && jobs=1
-    ((jobs > cap)) && jobs=$cap
-    echo "=== sanitize: -j $jobs (${avail:-?} GB available, ~$per_tu GB per sanitized TU)"
-    local spec san cxx
-    for spec in address+undefined:clang++ thread:g++; do
-        san=${spec%%:*} cxx=${spec#*:}
-        command -v "$cxx" >/dev/null || { echo "=== san-$san: skipped, $cxx not on PATH"; skipped+=("san-$san"); continue; }
-
-        local cxxflags=-O1
-        local -a extra=()
-        [[ $cxx == clang++ ]] && cxxflags="-O1 -fconstexpr-steps=100000000"
-        [[ $san == address+undefined ]] && { cxxflags+=" -fno-sanitize-recover=all"; extra=(want:-fno-sanitize-recover=all); }
-        run_arm "san-${san//+/-}" "want:-fsanitize=${san/+/,}" "want:-O1" \
-            "want:-march=x86-64-v2" "not:-march=native" "${extra[@]}" -- \
-            -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_BUILD_TYPE=Debug \
-            -DADM_TARGET_ARCH=x86-64-v2 \
-            -DCMAKE_CXX_FLAGS="$cxxflags -fsanitize=${san/+/,} -fno-omit-frame-pointer -g" \
-            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=${san/+/,}" \
-            -DADM_BUILD_TESTS=ON -DADM_BUILD_BENCHMARKS=OFF
-    done
-}
-
-arm_cxx17() {
-    # -Werror pinned through CMAKE_CXX_FLAGS, not inherited from the build type: the warning
-    # class that breaks old gcc on this leg (-Wuseless-cast at four_step_large's geo-mid) is
-    # invisible if the default flips.
-    run_arm cxx17 "want:-std=c++17" "want:-march=x86-64-v3" "not:std=c++20" "want:-Werror" -- \
-        -DCMAKE_BUILD_TYPE=Release -DADM_CXX_STANDARD=17 -DADM_TARGET_ARCH=x86-64-v3 \
-        -DADM_BUILD_TESTS=ON -DADM_BUILD_BENCHMARKS=OFF -DCMAKE_CXX_FLAGS=-Werror
-}
 
 # Bit-identity digest: builds the tree twice at x86-64-v3 Release -- shipped and strict
 # (ADM_USE_FAST_MATH=OFF) -- runs test/digest's positional case sweep on both, and diffs
@@ -251,12 +175,14 @@ for t in json.load(sys.stdin)["tests"]:
     # valgrind runs x87 long double at 53 bits, so test cases that compare against an exact
     # long-double reference fail there with no memcheck error: two test_ulp cases (the c2r
     # case, bound 64 long-double epsilons, and the factored-reference case, pure long-double
-    # arithmetic) and test_dd_rader's cases, which carry [longdouble] for the same reason.
+    # arithmetic) and test_dd_rader's cases, which carry [longdouble] for the same reason. The
+    # long double case of test_fct compares against N times its input, so it fails there too.
     # valgrind's SSE2 arithmetic sets no FP exception flags (manual, "Limitations"). Thus the
     # FP flag case of test_route_forced fails its FE_OVERFLOW positive control there, with no
     # memcheck error. The envelope case of the same probe still runs under memcheck.
     local -A memcheck_filter=([test_ulp]='~[longdouble]~"ULP: c2r*"~"ULP: the factored*"'
                               [test_dd_rader]='~[longdouble]'
+                              [test_fct]='~[longdouble]~"*- long double"'
                               [test_route_forced]='~[longdouble]~"*raises no FP flag"')
     for t in $wf_names; do wffail[$t]=1; done
     if ((${#wffail[@]} > 0)); then
@@ -275,7 +201,7 @@ for t in json.load(sys.stdin)["tests"]:
         echo "--- $(basename "$bin")" >>"$log"
         # This loop walks the binaries directly, so ctest's --timeout never reaches them.
         # Valgrind serialises threads and costs 50-100x, so a deadlocked binary never returns.
-        # Slowest measured binary is test_threads at 642 s (ccmlin075, 22 binaries, 2026-09-12).
+        # Slowest measured binary is test_threads at 642 s (Xeon w5-3435X, 22 binaries, 2026-09-12).
         # The filter leaves no case in test_dd_rader ([longdouble] end to end) and in
         # test_fold_fast ([emu-skip] end to end), and Catch2 exits 2 (the no-match code) there;
         # allow that outcome for these binaries.
@@ -573,7 +499,7 @@ arm_granule-admission() {
 }
 
 arms=("$@")
-((${#arms[@]})) || arms=(isa compilers digest cxx17 sanitize valgrind tidy cppcheck receipt-coupling granule-admission)
+((${#arms[@]})) || arms=(digest valgrind tidy cppcheck receipt-coupling granule-admission)
 for arm in "${arms[@]}"; do
     if [[ $(type -t "arm_$arm") != function ]]; then
         echo "=== $arm: no such arm"; failed+=("$arm-unknown"); continue

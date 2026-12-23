@@ -5,15 +5,14 @@
 
 #include <admiral/admiral.hpp>
 #include <admiral/detail/math.hpp>
-#include <array>
-#include <vector>
-#include <complex>
-#include <cmath>
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
 #include <cstring>
-#include <optional>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 using namespace Catch::Matchers;
 
@@ -22,7 +21,7 @@ TEMPLATE_TEST_CASE("FFT size 1", "[fft][edge]", float, double) {
     std::vector<std::complex<T>> input = {{T(1), T(0)}};
     std::vector<std::complex<T>> output(1);
 
-    admiral::forward(admiral::span<const std::complex<T>>(input), admiral::span(output));
+    admiral::plan<T>(input.size()).forward(input.data(), output.data());
 
     REQUIRE(output.size() == 1);
     REQUIRE(output[0] == input[0]);
@@ -30,28 +29,23 @@ TEMPLATE_TEST_CASE("FFT size 1", "[fft][edge]", float, double) {
 
 TEMPLATE_TEST_CASE("FFT known values (size 4)", "[fft][known]", float, double) {
     using T = TestType;
-    std::vector<std::complex<T>> input = {
-        {T(1), T(0)}, {T(0), T(0)}, {T(0), T(0)}, {T(0), T(0)}
+    const auto transform = [](std::vector<std::complex<T>> input) {
+        std::vector<std::complex<T>> output(4);
+        admiral::plan<T>(input.size()).forward(input.data(), output.data());
+        REQUIRE(output.size() == 4);
+        return output;
     };
-    std::vector<std::complex<T>> output(4);
-    admiral::forward(admiral::span(input), admiral::span(output));
 
-    REQUIRE(output.size() == 4);
-    require_close(output, std::vector<std::complex<T>>(4, std::complex<T>(T(1), T(0))), fft_tol<T>());
-}
-
-TEMPLATE_TEST_CASE("FFT known values (size 4, impulse)", "[fft][known]", float, double) {
-    using T = TestType;
-    std::vector<std::complex<T>> input = {
-        {T(1), T(0)}, {T(1), T(0)}, {T(1), T(0)}, {T(1), T(0)}
-    };
-    std::vector<std::complex<T>> output(4);
-    admiral::forward(admiral::span(input), admiral::span(output));
-
-    REQUIRE(output.size() == 4);
-    std::vector<std::complex<T>> want(4, std::complex<T>(T(0), T(0)));
-    want[0] = std::complex<T>(T(4), T(0));
-    require_close(output, want, fft_tol<T>());
+    SECTION("unit impulse gives a flat spectrum") {
+        require_close(transform({{T(1), T(0)}, {T(0), T(0)}, {T(0), T(0)}, {T(0), T(0)}}),
+                      std::vector<std::complex<T>>(4, std::complex<T>(T(1), T(0))), fft_tol<T>());
+    }
+    SECTION("constant gives a single bin") {
+        std::vector<std::complex<T>> want(4, std::complex<T>(T(0), T(0)));
+        want[0] = std::complex<T>(T(4), T(0));
+        require_close(transform(std::vector<std::complex<T>>(4, std::complex<T>(T(1), T(0)))), want,
+                      fft_tol<T>());
+    }
 }
 
 TEMPLATE_TEST_CASE("FFT Parseval's theorem", "[fft][properties]", float, double) {
@@ -67,7 +61,7 @@ TEMPLATE_TEST_CASE("FFT Parseval's theorem", "[fft][properties]", float, double)
         }
 
         std::vector<std::complex<T>> fft_result(N);
-        admiral::forward(admiral::span(input), admiral::span(fft_result));
+        admiral::plan<T>(input.size()).forward(input.data(), fft_result.data());
 
         require_parseval<T>(input, fft_result, N, 1.0);
     };
@@ -96,11 +90,11 @@ TEMPLATE_TEST_CASE("FFT linearity", "[fft][properties]", float, double) {
         combined[i] = a * x[i] + b * y[i];
     }
     std::vector<std::complex<T>> fft_combined(N);
-    admiral::forward(admiral::span(combined), admiral::span(fft_combined));
+    admiral::plan<T>(combined.size()).forward(combined.data(), fft_combined.data());
 
     std::vector<std::complex<T>> fft_x(N), fft_y(N);
-    admiral::forward(admiral::span(x), admiral::span(fft_x));
-    admiral::forward(admiral::span(y), admiral::span(fft_y));
+    admiral::plan<T>(x.size()).forward(x.data(), fft_x.data());
+    admiral::plan<T>(y.size()).forward(y.data(), fft_y.data());
 
     std::vector<std::complex<T>> linear_combo(N);
     for (std::size_t i = 0; i < N; ++i) {
@@ -121,48 +115,43 @@ TEMPLATE_TEST_CASE("In-place transform", "[fft][inplace]", float, double) {
 
     std::vector<std::complex<T>> original = data;
 
-    admiral::forward(admiral::span(data), admiral::span(data));
+    admiral::plan<T>(data.size()).forward(data.data());
 
     REQUIRE(relerrtwonorm(original, data) > fft_tol<T>());
 
-    admiral::inverse(admiral::span(data), admiral::span(data));
+    admiral::plan<T>(data.size()).inverse(data.data(), admiral::detail::inv_extent<T>(N));
 
     require_close(data, original, fft_tol<T>());
 }
 
-TEMPLATE_TEST_CASE("one-shot validation", "[fft][oneshot]", float, double) {
+TEMPLATE_TEST_CASE("plan span execute checks the size", "[fft][plan]", float, double) {
     using T = TestType;
-    std::vector<std::complex<T>> in(64, {T(1), T(0)}), out(64), short_out(32);
-    const auto cin = admiral::span<const std::complex<T>>(in);
+    const admiral::plan<T> p(64);
+    std::vector<std::complex<T>> short_data(32);
 
-    REQUIRE_THROWS_AS(admiral::forward(cin, admiral::span(short_out)), admiral::size_error);
-    REQUIRE_THROWS_AS(admiral::inverse(cin, admiral::span(short_out)), admiral::size_error);
-
-    std::vector<std::complex<T>> ein, eout;
-    REQUIRE_NOTHROW(
-        admiral::forward(admiral::span<const std::complex<T>>(ein), admiral::span(eout)));
-    REQUIRE_NOTHROW(
-        admiral::inverse(admiral::span<const std::complex<T>>(ein), admiral::span(eout)));
+    REQUIRE_THROWS_AS(p.forward(admiral::span(short_data)), admiral::size_error);
+    REQUIRE_THROWS_AS(p.inverse(admiral::span(short_data)), admiral::size_error);
 }
 
-TEMPLATE_TEST_CASE("one-shot with nthreads transforms correctly", "[fft][oneshot][threads]",
-                   float, double) {
+TEMPLATE_TEST_CASE("plan with nthreads transforms correctly", "[fft][plan][threads]", float,
+                   double) {
     using T = TestType;
     const std::size_t N = 1 << 16;
     std::vector<std::complex<T>> x(N), y(N);
     for (std::size_t j = 0; j < N; ++j) x[j] = unit_phasor<T>(turn_fraction(3, j, N));
 
-    admiral::forward(admiral::span<const std::complex<T>>(x), admiral::span(y), {2});
+    const admiral::plan<T> p(N, {2});
+    p.forward(x.data(), y.data());
 
     REQUIRE_THAT(double(std::abs(y[3])), WithinAbsT(double(N), double(N) * fft_tol<T>()));
 
     std::vector<std::complex<T>> back(N);
-    admiral::inverse(admiral::span<const std::complex<T>>(y), admiral::span(back), {2});
+    p.inverse(y.data(), back.data(), admiral::detail::inv_extent<T>(N));
     require_close(back, x, fft_tol<T>());
 }
 
-TEMPLATE_TEST_CASE("N-D one-shot with nthreads transforms correctly",
-                   "[fft][oneshot][threads]", float, double) {
+TEMPLATE_TEST_CASE("N-D plan with nthreads transforms correctly", "[fft][plan][threads]", float,
+                   double) {
     using T = TestType;
     const std::array<std::size_t, 2> shape{64u, 64u};
     const std::size_t N = shape[0] * shape[1];
@@ -173,70 +162,149 @@ TEMPLATE_TEST_CASE("N-D one-shot with nthreads transforms correctly",
     }
 
     std::vector<std::complex<T>> y = x;
-    admiral::forward(y.data(), shape, {3});
+    const admiral::plan<T> p(shape, {3});
+    p.forward(y.data());
     REQUIRE_THAT(double(std::abs(y[5 * shape[1] + 3])),
                  WithinAbsT(double(N), double(N) * fft_tol<T>()));
-    admiral::inverse(y.data(), shape, {3});
+    p.inverse(y.data(), admiral::detail::inv_extent<T>(N));
     require_close(y, x, fft_tol<T>());
 }
 
-TEMPLATE_TEST_CASE("options::debug traces without changing the result",
-                   "[fft][options][debug]", float, double) {
+// The one-shots build a plan and run it. Each test compares a one-shot with the plan path, at a
+// scale other than 1, so a wrong scale or a wrong direction makes the error norm large.
+namespace {
+
+template<typename T>
+std::vector<std::complex<T>> one_shot_signal(std::size_t n) {
+    std::vector<std::complex<T>> x(n);
+    for (std::size_t j = 0; j < n; ++j)
+        x[j] = {T(j % 7) - T(3), T(j % 5) - T(2)};
+    return x;
+}
+
+} // namespace
+
+TEMPLATE_TEST_CASE("1-D one-shots match the plan", "[fft][oneshot]", float, double, long double) {
     using T = TestType;
-    constexpr unsigned kVerbose = 3;
+    for (const std::size_t n : {std::size_t{64}, std::size_t{63}, std::size_t{1000}}) {
+        INFO("n=" << n);
+        const auto x = one_shot_signal<T>(n);
+        const admiral::plan<T> p(n);
+        std::vector<std::complex<T>> want(n), got(n);
+        const auto cin = admiral::span<const std::complex<T>>(x);
 
-    auto ramp = [](std::size_t n) {
-        std::vector<std::complex<T>> v(n);
-        for (std::size_t j = 0; j < n; ++j) v[j] = {T(j % 7) - T(3), T(j % 5) - T(2)};
-        return v;
-    };
+        p.forward(x.data(), want.data(), T(2));
+        admiral::forward<T>(cin, admiral::span(got), {}, T(2));
+        require_close(got, want, fft_tol<T>());
 
-    SECTION("complex, 1-D and 2-D") {
-        for (const std::vector<std::size_t>& shape :
-             {std::vector<std::size_t>{1024}, std::vector<std::size_t>{60},
-              std::vector<std::size_t>{32, 24}}) {
-            CAPTURE(shape);
-            std::size_t n = 1;
-            for (const std::size_t e : shape) n *= e;
-            const auto x = ramp(n);
-            const admiral::span<const std::size_t> sp(shape);
-            const admiral::options loud{0, admiral::effort::estimate, kVerbose};
+        p.inverse(x.data(), want.data(), T(0.25));
+        admiral::inverse<T>(cin, admiral::span(got), {}, T(0.25));
+        require_close(got, want, fft_tol<T>());
 
-            std::vector<std::complex<T>> v = x;
-            admiral::plan<T>(sp).forward(v.data(), v.data());
-            const auto quiet = v;
-            v = x;
-            admiral::plan<T>(sp, loud).forward(v.data(), v.data());
-            REQUIRE(v == quiet);
+        p.forward(x.data(), want.data());
+        got = x;
+        admiral::forward<T>(admiral::span<const std::complex<T>>(got), admiral::span(got));
+        require_close(got, want, fft_tol<T>());
 
-            std::vector<std::complex<T>> dst(n);
-            admiral::plan<T>(sp).inverse(quiet.data(), dst.data());
-            const auto quiet_oop = dst;
-            admiral::plan<T>(sp, loud).inverse(quiet.data(), dst.data());
-            REQUIRE(dst == quiet_oop);
-        }
+        p.inverse(x.data(), want.data());
+        got = x;
+        admiral::inverse<T>(admiral::span<const std::complex<T>>(got), admiral::span(got));
+        require_close(got, want, fft_tol<T>());
+    }
+}
+
+TEMPLATE_TEST_CASE("1-D one-shots check the sizes", "[fft][oneshot]", float, double, long double) {
+    using T = TestType;
+    std::vector<std::complex<T>> in(64, {T(1), T(0)}), out(64), short_out(32);
+    const auto cin = admiral::span<const std::complex<T>>(in);
+
+    REQUIRE_THROWS_AS(admiral::forward<T>(cin, admiral::span(short_out)), admiral::size_error);
+    REQUIRE_THROWS_AS(admiral::inverse<T>(cin, admiral::span(short_out)), admiral::size_error);
+
+    std::vector<std::complex<T>> ein, eout;
+    REQUIRE_NOTHROW(
+        admiral::forward<T>(admiral::span<const std::complex<T>>(ein), admiral::span(eout)));
+    REQUIRE_NOTHROW(
+        admiral::inverse<T>(admiral::span<const std::complex<T>>(ein), admiral::span(eout)));
+}
+
+TEMPLATE_TEST_CASE("N-D one-shots match the plan", "[nd][oneshot]", float, double, long double) {
+    using T = TestType;
+    const std::array<std::size_t, 2> shape{12u, 20u};
+    const std::size_t N = shape[0] * shape[1];
+    const auto x = one_shot_signal<T>(N);
+    const admiral::plan<T> p(shape);
+    auto want = x, got = x;
+
+    p.forward(want.data(), T(2));
+    admiral::forward(got.data(), admiral::span<const std::size_t>(shape), {}, T(2));
+    require_close(got, want, fft_tol<T>());
+
+    p.inverse(want.data(), T(0.25));
+    admiral::inverse(got.data(), admiral::span<const std::size_t>(shape), {}, T(0.25));
+    require_close(got, want, fft_tol<T>());
+
+    want = x, got = x;
+    p.forward(want.data());
+    admiral::forward(got.data(), {12, 20});
+    require_close(got, want, fft_tol<T>());
+
+    p.inverse(want.data());
+    admiral::inverse(got.data(), {12, 20});
+    require_close(got, want, fft_tol<T>());
+}
+
+TEMPLATE_TEST_CASE("r2c and c2r one-shots match the plan", "[nd][oneshot][r2c]", float, double,
+                   long double) {
+    using T = TestType;
+    const std::vector<std::vector<std::size_t>> shapes{{30}, {12, 20}};
+    for (const auto& shape : shapes) {
+        const auto span_shape = admiral::span<const std::size_t>(shape);
+        const admiral::plan_r2c<T> p(span_shape);
+        std::vector<T> x(p.real_size());
+        for (std::size_t j = 0; j < x.size(); ++j)
+            x[j] = T(j % 7) - T(3);
+        std::vector<std::complex<T>> want(p.cplx_size()), got(p.cplx_size());
+        INFO("rank=" << shape.size());
+
+        p.forward(x.data(), want.data(), T(2));
+        admiral::forward(x.data(), got.data(), span_shape, {}, T(2));
+        require_close(got, want, fft_tol<T>());
+
+        p.forward(x.data(), want.data());
+        admiral::forward(x.data(), got.data(), span_shape);
+        require_close(got, want, fft_tol<T>());
+
+        // `inverse` overwrites its spectrum at rank 2 or more, so each call gets a copy.
+        std::vector<T> back_want(x.size()), back_got(x.size());
+        auto spec = want;
+        p.inverse(spec.data(), back_want.data(), T(0.25));
+        spec = want;
+        admiral::inverse(spec.data(), back_got.data(), span_shape, {}, T(0.25));
+        require_close(back_got, back_want, fft_tol<T>());
+
+        spec = want;
+        p.inverse(spec.data(), back_want.data());
+        spec = want;
+        admiral::inverse(spec.data(), back_got.data(), span_shape);
+        require_close(back_got, back_want, fft_tol<T>());
     }
 
-    SECTION("real, r2c and c2r") {
-        const std::array<std::size_t, 2> shape{16, 12};
-        admiral::plan_r2c<T> quiet(shape);
-        admiral::plan_r2c<T> loud(shape, {0, admiral::effort::estimate, kVerbose});
-        std::vector<T> in(quiet.real_size());
-        for (std::size_t j = 0; j < in.size(); ++j) in[j] = T(j % 11) - T(5);
+    // The braced shape overloads.
+    const admiral::plan_r2c<T> p({12, 20});
+    std::vector<T> x(p.real_size());
+    for (std::size_t j = 0; j < x.size(); ++j)
+        x[j] = T(j % 7) - T(3);
+    std::vector<std::complex<T>> want(p.cplx_size()), got(p.cplx_size());
+    p.forward(x.data(), want.data());
+    admiral::forward(x.data(), got.data(), {12, 20});
+    require_close(got, want, fft_tol<T>());
 
-        std::vector<std::complex<T>> spec(quiet.cplx_size());
-        quiet.forward(in.data(), spec.data());
-        const auto spec_quiet = spec;
-        loud.forward(in.data(), spec.data());
-        REQUIRE(spec == spec_quiet);
-
-        std::vector<T> back(in.size());
-        quiet.inverse(spec.data(), back.data());
-        const auto back_quiet = back;
-        spec = spec_quiet;
-        loud.inverse(spec.data(), back.data());
-        REQUIRE(back == back_quiet);
-    }
+    std::vector<T> back_want(x.size()), back_got(x.size());
+    auto spec = want;
+    p.inverse(spec.data(), back_want.data());
+    admiral::inverse(want.data(), back_got.data(), {12, 20});
+    require_close(back_got, back_want, fft_tol<T>());
 }
 
 // Execution is a const operation on every plan type (the header's thread-safety contract), so a
@@ -328,31 +396,6 @@ std::size_t words_differ(const E* a, const E* b, std::size_t n) {
     return d;
 }
 
-// forward_many and inverse_many against a loop of forward and inverse, at distances with gaps.
-// The buffers hold one transform when howmany is 0, so the compare also shows a stray write.
-template<typename T>
-void check_many(const admiral::plan_r2c<T>& p, std::size_t howmany, std::optional<T> fct,
-                std::optional<T> ifct) {
-    using C = std::complex<T>;
-    const T sentinel = T(-7.25);
-    const std::size_t rows = std::max<std::size_t>(howmany, 1);
-    const std::size_t idist = p.real_size() + 3, odist = p.cplx_size() + 2;
-    const std::size_t rdist = p.real_size() + 5;
-    const auto in = make_real_input<T>(rows * idist, 0xBA7C);
-    std::vector<C> got(rows * odist, C(sentinel, sentinel)), want = got;
-    p.forward_many(in.data(), idist, got.data(), odist, howmany, fct);
-    for (std::size_t t = 0; t < howmany; ++t)
-        p.forward(in.data() + t * idist, want.data() + t * odist, fct);
-    REQUIRE(words_differ(got.data(), want.data(), got.size()) == 0);
-
-    // The inverse of those spectra. At rank 2 or more it overwrites them.
-    std::vector<T> rgot(rows * rdist, sentinel), rwant = rgot;
-    p.inverse_many(got.data(), odist, rgot.data(), rdist, howmany, ifct);
-    for (std::size_t t = 0; t < howmany; ++t)
-        p.inverse(want.data() + t * odist, rwant.data() + t * rdist, ifct);
-    REQUIRE(words_differ(rgot.data(), rwant.data(), rgot.size()) == 0);
-}
-
 // Rows of a batch against rows of a one-transform route: the number of rows whose words differ.
 template<typename E>
 std::size_t rows_differ(const E* a, std::size_t adist, const E* b, std::size_t bdist,
@@ -374,8 +417,8 @@ struct batch_run {
 // A batch plan at distances rdist and cdist. The inverse reads a copy of the forward output.
 template<typename T>
 batch_run<T> run_batch(admiral::span<const std::size_t> shape, std::size_t howmany,
-                       std::size_t rdist, std::size_t cdist, std::optional<T> fct,
-                       std::optional<T> ifct, const std::vector<T>& packed_in) {
+                       std::size_t rdist, std::size_t cdist, T fct, T ifct,
+                       const std::vector<T>& packed_in) {
     using C = std::complex<T>;
     const T sentinel = T(-7.25);
     const admiral::plan_r2c<T> p(shape, howmany, rdist, cdist);
@@ -398,9 +441,8 @@ batch_run<T> run_batch(admiral::span<const std::size_t> shape, std::size_t howma
 // within fft_tol; the gaps keep their sentinel. Returns the number of transforms whose words
 // differ from those of the one-transform plan: forward, then inverse.
 template<typename T>
-std::array<std::size_t, 2> check_batch(admiral::span<const std::size_t> shape,
-                                       std::size_t howmany, std::optional<T> fct,
-                                       std::optional<T> ifct) {
+std::array<std::size_t, 2> check_batch(admiral::span<const std::size_t> shape, std::size_t howmany,
+                                       T fct, T ifct) {
     using C = std::complex<T>;
     const admiral::plan_r2c<T> one(shape);
     const std::size_t nr = one.real_size(), nc = one.cplx_size();
@@ -436,70 +478,21 @@ std::array<std::size_t, 2> check_batch(admiral::span<const std::size_t> shape,
     return {rows_differ(packed.spec.data(), nc, want.data(), nc, nc, howmany),
             rows_differ(packed.back.data(), nr, rwant.data(), nr, nr, howmany)};
 }
-
 }
 
-TEMPLATE_TEST_CASE("plan_r2c forward_many and inverse_many give the bits of one transform",
-                   "[fft][real][many]", float, double, long double) {
+TEMPLATE_TEST_CASE("plan_r2c batch distances below the transform size throw", "[fft][real][many]",
+                   float, double, long double) {
     using T = TestType;
-    using C = std::complex<T>;
-    using opt = std::optional<T>;
-    // A one-word change and the sign of a zero imaginary part must show: the compare is not blind.
-    // valgrind computes x87 long double at 53 bits, so there the next long double after 1 rounds
-    // back to 1 and the one-ulp control has no change to see. The volatile keeps the compiler
-    // from folding the step at full precision.
-    {
-        const C one(T(1), T(0));
-        std::array<C, 3> a{one, one, one}, b = a, z = a;
-        volatile T step = std::nextafter(T(1), T(2));
-        b[1] = C(T(step), T(0));
-        z[2] = C(T(1), -T(0));
-        if (b[1] != a[1])
-            REQUIRE(words_differ(a.data(), b.data(), a.size()) == 1);
-        else
-            WARN("one-ulp control skipped: the run time rounds the next value after 1 to 1");
-        REQUIRE(words_differ(a.data(), z.data(), a.size()) == 1);
-    }
-    SECTION("rank 1") {
-        // n <= 17 takes the small-n codelets, odd n the odd route, even n > 17 the c2c of n / 2.
-        for (const std::size_t n : {1u, 2u, 3u, 4u, 5u, 8u, 15u, 16u, 17u, 18u, 31u, 64u, 100u,
-                                    256u, 1000u}) {
-            const admiral::plan_r2c<T> p(n);
-            // At float and double, the default scales (none, 1 and 1 / n) run the row loop of
-            // the engine; 0.5 and 2 / n run one transform at a time.
-            const T inv = admiral::detail::inv_extent<T>(n);
-            for (const std::size_t howmany : {0u, 1u, 3u, 9u}) {
-                CAPTURE(n, howmany);
-                check_many(p, howmany, opt{}, opt{});
-                check_many(p, howmany, opt{T(1)}, opt{inv});
-                check_many(p, howmany, opt{T(0.5)}, opt{T(2) * inv});
-            }
-        }
-    }
-    SECTION("rank 1 with a pool, rank 2 and rank 3") {
-        admiral::options two;
-        two.nthreads = 2;
-        const admiral::plan_r2c<T> pooled(64, two), r2({3, 8}), r3({2, 3, 4});
-        for (const auto* p : {&pooled, &r2, &r3}) check_many(*p, 3, opt{}, opt{});
-    }
-    SECTION("distances below the transform size") {
-        const admiral::plan_r2c<T> p(16);
-        std::vector<T> x(64);
-        std::vector<C> s(64);
-        REQUIRE_THROWS_AS(p.forward_many(x.data(), 16, s.data(), 8, 2), admiral::size_error);
-        REQUIRE_THROWS_AS(p.inverse_many(s.data(), 8, x.data(), 16, 2), admiral::size_error);
-        REQUIRE_THROWS_AS(p.inverse_many(s.data(), 9, x.data(), 15, 2), admiral::size_error);
-        // One transform reads no distance; overlapping inputs of a forward are allowed.
-        REQUIRE_NOTHROW(p.forward_many(x.data(), 0, s.data(), 0, 1));
-        REQUIRE_NOTHROW(p.forward_many(x.data(), 1, s.data(), 9, 3));
-    }
+    // Each distance must hold one transform when the batch has more than one.
+    REQUIRE_THROWS_AS(admiral::plan_r2c<T>(16, 2, 16, 8), admiral::size_error);
+    REQUIRE_THROWS_AS(admiral::plan_r2c<T>(16, 2, 15, 9), admiral::size_error);
+    REQUIRE_NOTHROW(admiral::plan_r2c<T>(16, 1, 0, 0));
 }
 
 TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many]",
                    float, double, long double) {
     using T = TestType;
     using C = std::complex<T>;
-    using opt = std::optional<T>;
     SECTION("rank 1") {
         for (const std::size_t n : {1u, 2u, 3u, 4u, 5u, 8u, 15u, 16u, 17u, 18u, 31u, 64u, 100u,
                                     256u, 1000u}) {
@@ -507,8 +500,9 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
             const T inv = admiral::detail::inv_extent<T>(n);
             for (const std::size_t howmany : {0u, 1u, 3u, 9u, 33u}) {
                 CAPTURE(n, howmany);
-                check_batch<T>(shape, howmany, opt{}, opt{});
-                check_batch<T>(shape, howmany, opt{T(0.5)}, opt{T(2) * inv});
+                check_batch<T>(shape, howmany, T(1), inv);
+                check_batch<T>(shape, howmany, T(1), T(1));
+                check_batch<T>(shape, howmany, T(0.5), T(2) * inv);
             }
         }
     }
@@ -520,13 +514,16 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
         // over and every row without tiles keep the bits of forward and inverse.
         for (const std::size_t n : {30u, 150u}) {
             const std::size_t tiled[] = {n};
-            for (const std::size_t d : check_batch<T>(tiled, 33, opt{}, opt{})) {
+            const T inv = admiral::detail::inv_extent<T>(n);
+            for (const std::size_t d : check_batch<T>(tiled, 33, T(1), inv)) {
                 CAPTURE(n, d);
                 REQUIRE((std::is_same_v<T, long double> ? d == 0 : (d > 0 && d <= 32)));
             }
         }
         const std::size_t untiled[] = {64};
-        for (const std::size_t d : check_batch<T>(untiled, 33, opt{}, opt{})) REQUIRE(d == 0);
+        for (const std::size_t d :
+             check_batch<T>(untiled, 33, T(1), admiral::detail::inv_extent<T>(64)))
+            REQUIRE(d == 0);
         const admiral::plan_r2c<T> one(30), p(30, 33, 30, 16);
         const auto x = make_real_input<T>(33 * 30, 0xBA7E);
         std::vector<C> got(33 * 16), last(16);
@@ -537,7 +534,8 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
     SECTION("rank 2") {
         const std::size_t shape[] = {3, 8};
         for (const std::size_t howmany : {1u, 3u})
-            for (const std::size_t d : check_batch<T>(shape, howmany, opt{}, opt{}))
+            for (const std::size_t d :
+                 check_batch<T>(shape, howmany, T(1), admiral::detail::inv_extent<T>(24)))
                 REQUIRE(d == 0);
     }
     SECTION("sizes and distances") {
@@ -563,8 +561,8 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
 
 // numpy passes its irfft input to `inverse` without a copy. At rank 1, float and double read
 // `spec` and do not change it, and the imaginary parts at DC and at Nyquist (even sizes) do not
-// change the output bits. The test covers `inverse` of one-transform and batch plans and
-// `inverse_many`, with and without a scale, with the default options and the numpy options
+// change the output bits. The test covers `inverse` of one-transform and batch plans, at fct
+// 1/n and 2, with the default options and the numpy options
 // (nthreads 0, effort::fast). It sets those parts to inf and -0.25 in the first and last rows.
 // 2^20 runs the threaded route under nthreads 0. A greedy cover of the source lines at x86-64
 // SSE2 picked the sizes from 1 to 80, 99, 100, 127, 128, 255, 256, 257, 1000, 1024, 4095, 4096,
@@ -585,7 +583,7 @@ TEMPLATE_TEST_CASE("plan_r2c rank-1 inverse keeps spec and ignores its edge imag
             const auto x = make_real_input<T>(rows * n, 0xC0DE + unsigned(n));
             std::vector<C> spec(rows * nc);
             batch.forward(x.data(), spec.data());
-            std::vector<T> want[2][3]; // [scale][call]: the outputs with the edges of forward
+            std::vector<T> want[2][2]; // [scale][call]: the outputs with the edges of forward
             for (const bool edge : {false, true}) {
                 if (edge)
                     for (const std::size_t r : {std::size_t{0}, rows - 1}) {
@@ -594,17 +592,15 @@ TEMPLATE_TEST_CASE("plan_r2c rank-1 inverse keeps spec and ignores its edge imag
                             spec[r * nc + nc - 1].imag(T(-0.25));
                     }
                 for (int f = 0; f < 2; ++f) {
-                    const std::optional<T> fct = f ? std::optional<T>{T(2)} : std::nullopt;
+                    const T fct = f ? T(2) : admiral::detail::inv_extent<T>(n);
                     const std::vector<C> keep = spec;
-                    for (int call = 0; call < 3; ++call) {
+                    for (int call = 0; call < 2; ++call) {
                         CAPTURE(n, opts.nthreads, edge, f, call);
                         std::vector<T> out(rows * n);
                         if (call == 0)
                             one.inverse(spec.data(), out.data(), fct);
-                        else if (call == 1)
-                            batch.inverse(spec.data(), out.data(), fct);
                         else
-                            one.inverse_many(spec.data(), nc, out.data(), n, rows, fct);
+                            batch.inverse(spec.data(), out.data(), fct);
                         REQUIRE(words_differ(spec.data(), keep.data(), spec.size()) == 0);
                         std::vector<T>& w = want[f][call];
                         if (edge)

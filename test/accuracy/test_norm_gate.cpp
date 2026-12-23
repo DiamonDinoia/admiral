@@ -25,12 +25,6 @@
 #include <admiral/detail/ct_math.hpp>
 #include <admiral/detail/plan.hpp>
 
-// The row-batched c2r entries of the numpy binding (src/inst_real.cpp.in).
-extern "C" void admiral_c2r_rows_f32(const std::complex<float>* in, float* out, std::size_t rows,
-                                     std::size_t n);
-extern "C" void admiral_c2r_rows_f64(const std::complex<double>* in, double* out,
-                                     std::size_t rows, std::size_t n);
-
 namespace {
 
 using dd = admiral::detail::ct_dd;
@@ -136,7 +130,7 @@ TEST_CASE("one-shot plan transforms stay at machine precision in norm", "[norm_g
             }
             std::vector<std::complex<double>> out(n);
             admiral::plan<double> p(n, opts);
-            p.inverse(x.data(), out.data());
+            p.inverse(x.data(), out.data(), admiral::detail::inv_extent<double>(n));
             const double e = rel_err(out.data(), rre, rim);
             INFO("c2c inverse n=" << n << " seed=" << seed << " rel_err " << e);
             REQUIRE(e <= 4.0 * eps * std::log2(static_cast<double>(n)));
@@ -236,26 +230,8 @@ TEMPLATE_TEST_CASE("real transforms stay finite and accurate with a bin near the
             SECTION("plan") {
                 std::vector<T> out(n);
                 admiral::plan_r2c<T> p(n, opts);
-                p.inverse(spec.data(), out.data());
+                p.inverse(spec.data(), out.data(), admiral::detail::inv_extent<T>(n));
                 require_real_close(out.data(), rre, shift, tol);
-            }
-            SECTION("16 rows") {
-                // The row-batched entry of the numpy binding: 16 rows take the tile path
-                // when n * sizeof(T) <= 4096 and the SIMD width is 16 or less.
-                constexpr std::size_t rows = 16;
-                std::vector<std::complex<T>> in(rows * m);
-                for (std::size_t r = 0; r < rows; ++r)
-                    std::copy(spec.begin(), spec.end(),
-                              in.begin() + static_cast<std::ptrdiff_t>(r * m));
-                std::vector<T> out(rows * n);
-                if constexpr (std::is_same_v<T, float>)
-                    admiral_c2r_rows_f32(in.data(), out.data(), rows, n);
-                else
-                    admiral_c2r_rows_f64(in.data(), out.data(), rows, n);
-                for (std::size_t r = 0; r < rows; ++r) {
-                    INFO("row " << r);
-                    require_real_close(out.data() + r * n, rre, shift, tol);
-                }
             }
         }
         if (r2r) SECTION("r2r inverse n=" + std::to_string(n)) {
@@ -278,7 +254,8 @@ TEMPLATE_TEST_CASE("real transforms stay finite and accurate with a bin near the
                     }
                 for (auto& v : rre) v = v / dd{dn};
                 std::vector<T> out(n);
-                admiral::plan_r2r<T>(n, kind, 1, opts).inverse(x.data(), out.data());
+                admiral::plan_r2r<T>(n, kind, 1, opts)
+                    .inverse(x.data(), out.data(), T(1) / T(2 * n));
                 require_real_close(out.data(), rre, shift, tol);
             }
         }
@@ -343,12 +320,17 @@ TEMPLATE_TEST_CASE("normalized inverse c2c stays finite and accurate with bins n
             std::vector<std::complex<T>> out(x);
             if (name == nullptr) {
                 const admiral::plan<T> p(n, opts);
-                if (in_place) p.inverse(out.data());
-                else          p.inverse(x.data(), out.data());
+                if (in_place)
+                    p.inverse(out.data(), admiral::detail::inv_extent<T>(n));
+                else
+                    p.inverse(x.data(), out.data(), admiral::detail::inv_extent<T>(n));
             } else {
                 const P p(n, false, route);
-                if (in_place) p.execute(out.data(), out.data());
-                else          p.execute(x.data(), out.data());
+                const T fct = admiral::detail::inv_extent<T>(n);
+                if (in_place)
+                    p.execute(out.data(), out.data(), fct);
+                else
+                    p.execute(x.data(), out.data(), fct);
             }
             std::vector<std::complex<double>> got(n);
             bool finite = true;

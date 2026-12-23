@@ -233,30 +233,27 @@ TEMPLATE_TEST_CASE("four_step split: argmin, admissible, and order-blind",
     };
 
     for (std::size_t N = 2; N <= 6000; ++N) {
-        const four_step_split sym = choose_four_step_split(N);
         const four_step_split ex = choose_four_step_split_exec<TestType>(N);
 
         bool any = false;
         for (std::size_t n1 = 2; n1 * n1 <= N; ++n1)
-            if (N % n1 == 0) any = any || admissible(n1, N / n1);
-        REQUIRE(sym.valid() == any);
+            if (N % n1 == 0)
+                any = any || admissible(n1, N / n1);
         REQUIRE(ex.valid() == any);
         REQUIRE(four_step_supported(N) == (N > kFourStepLeafMax && any));
         if (!any) continue;
 
-        for (const four_step_split s : {sym, ex}) {
-            REQUIRE(s.n1 * s.n2 == N);
-            REQUIRE(admissible(s.n1, s.n2));
-        }
+        REQUIRE(ex.n1 * ex.n2 == N);
+        REQUIRE(admissible(ex.n1, ex.n2));
         const double fwd = exec_cost(ex.n1, ex.n2), rev = exec_cost(ex.n2, ex.n1);
         REQUIRE(std::abs(fwd - rev) <= 1e-12 * std::abs(fwd));
 
         double floor_cost = std::numeric_limits<double>::max();
         for (std::size_t n1 = 2; n1 * n1 <= N; ++n1) {
             if (N % n1 != 0 || !admissible(n1, N / n1)) continue;
-            floor_cost = std::min(floor_cost, gate_four_step_cost(n1, N / n1));
+            floor_cost = std::min(floor_cost, exec_cost(n1, N / n1));
         }
-        REQUIRE(gate_four_step_cost(sym.n1, sym.n2) == floor_cost);
+        REQUIRE(fwd <= floor_cost * (1 + 1e-12));
     }
 }
 
@@ -299,4 +296,25 @@ TEMPLATE_TEST_CASE("baked elected chain table rows match this build's live elect
             REQUIRE(hit == &row);
         }
     }
+}
+
+// More than 128 divisors overflow the stack rows of dif_chain_dp, so the election takes the heap
+// rows. 110880 = 2^5 * 3^2 * 5 * 7 * 11 has 144 divisors.
+TEMPLATE_TEST_CASE("DIF factor planner elects over more than 128 divisors", "[factor_plan]", float,
+                   double) {
+    using namespace admiral::detail;
+    constexpr std::size_t N = 110880;
+    const std::vector<std::size_t> divs = ascending_divisors(N);
+    REQUIRE(divs.size() == 144);
+    REQUIRE(std::is_sorted(divs.begin(), divs.end()));
+    for (const std::size_t d : divs)
+        REQUIRE(N % d == 0);
+
+    std::size_t stack[128];
+    REQUIRE(ascending_divisors_into(N, stack, 128) == 0);
+    std::vector<std::size_t> into(144);
+    REQUIRE(ascending_divisors_into(N, into.data(), into.size()) == 144);
+    REQUIRE(into == divs);
+
+    check_optimal<TestType>(N);
 }

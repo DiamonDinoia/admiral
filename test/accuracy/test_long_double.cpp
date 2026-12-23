@@ -71,7 +71,7 @@ TEST_CASE("long double 1-D c2c matches reference_dft", "[longdouble]") {
         }
         auto rt = x;
         p.forward(rt.data());
-        p.inverse(rt.data());
+        p.inverse(rt.data(), admiral::detail::inv_extent<lt_t>(n));
         require_close_lt(x, rt);
     }
 }
@@ -84,7 +84,7 @@ TEST_CASE("long double N-D c2c round-trips", "[longdouble]") {
         admiral::plan<lt_t> p(shape);
         auto w = x;
         p.forward(w.data());
-        p.inverse(w.data());
+        p.inverse(w.data(), admiral::detail::inv_extent<lt_t>(total));
         require_close_lt(x, w);
     }
 }
@@ -109,7 +109,7 @@ TEST_CASE("long double r2c/c2r round-trip", "[longdouble]") {
 
         std::vector<lc_t> spec_copy = spec;
         std::vector<lt_t> back(n);
-        rp.inverse(spec_copy.data(), back.data());
+        rp.inverse(spec_copy.data(), back.data(), admiral::detail::inv_extent<lt_t>(n));
         require_close_lt(x, back);
     }
 }
@@ -125,7 +125,7 @@ TEST_CASE("long double r2c N-D round-trip", "[longdouble]") {
     rp.forward(x.data(), spec.data());
     std::vector<lc_t> spec_copy = spec;
     std::vector<lt_t> back(total);
-    rp.inverse(spec_copy.data(), back.data());
+    rp.inverse(spec_copy.data(), back.data(), admiral::detail::inv_extent<lt_t>(total));
     require_close_lt(x, back);
 }
 
@@ -183,7 +183,8 @@ TEST_CASE("long double c2r stays finite and accurate with a bin near the type ma
         const auto back = reference_dft<lt_t, lt_t>(full, false);
         std::vector<lt_t> ref(n), out(n);
         for (std::size_t j = 0; j < n; ++j) ref[j] = back[j].real() / static_cast<lt_t>(n);
-        admiral::plan_r2c<lt_t>(n).inverse(spec.data(), out.data());
+        admiral::plan_r2c<lt_t>(n).inverse(spec.data(), out.data(),
+                                           admiral::detail::inv_extent<lt_t>(n));
         bool finite = true;
         for (auto& v : out) {
             finite = finite && std::isfinite(v);
@@ -409,8 +410,8 @@ TEST_CASE("long double plans thread without sharing scratch", "[longdouble][thre
 
         std::vector<lt_t> ra(rserial.real_size()), rb(rserial.real_size());
         auto ca_copy = ca, cb_copy = cb;
-        rserial.inverse(ca_copy.data(), ra.data());
-        rthreaded.inverse(cb_copy.data(), rb.data());
+        rserial.inverse(ca_copy.data(), ra.data(), admiral::detail::inv_extent<lt_t>(total));
+        rthreaded.inverse(cb_copy.data(), rb.data(), admiral::detail::inv_extent<lt_t>(total));
         require_close_lt(ra, rb);
         require_close_lt(r, ra);
     }
@@ -714,11 +715,11 @@ TEST_CASE("long double c2c rounds every output correctly above the x87 lengths",
         x87.execute<false>(z.data(), lt_t(0.125), 0);
         t.check("inverse at 1/8", n, flat(inv, f128(0.125)), flat(y), flat(z), fx, f128(0.125));
 
-        // The default scale folds in 1 / n exactly, not 1 / n rounded to long double.
+        // The scale default_transform_fct folds in 1 / n exactly, not 1 / n rounded to long double.
         const lt_t def = admiral::detail::default_transform_fct<lt_t>(false, n);
         y = x;
         z = x;
-        p.inverse(y.data());
+        p.inverse(y.data(), def);
         x87.execute<false>(z.data(), def, 0);
         t.check("inverse at the default scale", n, flat(inv, f128(1) / f128(n)), flat(y), flat(z),
                 fx, f128(1) / f128(n));
@@ -780,7 +781,7 @@ TEST_CASE("long double r2c and c2r round every output correctly above the x87 le
         for (std::size_t i = 0; i < n; ++i) rb[i] = back[i].re / f128(n);
         std::vector<lt_t> o(n), o87(n);
         auto s1 = spec, s2 = spec;
-        p.inverse(s1.data(), o.data());
+        p.inverse(s1.data(), o.data(), admiral::detail::inv_extent<lt_t>(n));
         x87.inverse(s2.data(), o87.data(), lt_t(1), 0);
         t.check("c2r", n, rb, o, o87, flat(full), f128(1) / f128(n));
     }
@@ -825,7 +826,7 @@ TEST_CASE("long double c2c rounds sampled bins correctly at a large prime length
             p.forward(y.data());
             x87.execute<true>(z.data(), lt_t(1), 0);
         } else {
-            p.inverse(y.data());
+            p.inverse(y.data(), admiral::detail::inv_extent<lt_t>(n));
             x87.execute<false>(z.data(), admiral::detail::default_transform_fct<lt_t>(false, n), 0);
         }
         std::vector<lt_t> gy, gz;

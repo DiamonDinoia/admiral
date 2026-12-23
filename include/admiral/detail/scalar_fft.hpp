@@ -7,7 +7,6 @@
 #include <complex>
 #include <cstddef>
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -38,10 +37,6 @@ inline std::complex<T> scalar_twiddle(std::size_t k, std::size_t n, bool forward
     const T rem = static_cast<T>(k4 % n) / static_cast<T>(4 * n);
     const T ang = T(2) * detail::numbers::pi_v<T> * rem;
     T c = std::cos(ang), sn = std::sin(ang);
-#ifdef ADM_TRIG_TEST_SHIM
-    c = static_cast<T>(trig_test_shim(double(ang), double(c)));
-    sn = static_cast<T>(trig_test_shim(double(-ang), double(sn)));
-#endif
     T re, im;
     switch (q) {
     case 0: re = c;   im = sn;  break;
@@ -449,7 +444,7 @@ public:
 
     void inverse(std::complex<T>* spec, T* out, T extra_scale, std::size_t tid) const {
         if (small_inv_) {
-            c2r_small_scaled(small_inv_, spec, out, n_, extra_scale);
+            c2r_small_scaled(small_inv_, spec, out, n_, inv_extent<T>(n_) * extra_scale);
             return;
         }
         soa_scratch<T, 1> buf_sc(2 * (even_ ? n_ / 2 : n_));
@@ -467,7 +462,7 @@ public:
         std::complex<T>* z = buf;
         // The recombine drops the imaginary parts of DC and Nyquist, matching pocketfft's
         // c2r and the odd path above.
-        c2r_even_recombine(spec, tw_.data(), z, M);
+        c2r_even_recombine(spec, tw_.data(), z, M, inv_extent<T>(n_));
         eng_.template execute<false>(z, T(1), tid);
         for (std::size_t j = 0; j < M; ++j) {
             out[2 * j] = z[j].real() * extra_scale;
@@ -519,14 +514,14 @@ private:
 
 public:
     [[nodiscard]] std::size_t size() const noexcept { return plan.size(); }
-    void run(bool is_forward, std::complex<T>* data, const T* fct) const {
+    void run(bool is_forward, std::complex<T>* data, T fct) const {
         run(is_forward, data, data, fct);
     }
-    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst,
-             const T* fct) const {
-        const T s = fct ? *fct : default_transform_fct<T>(is_forward, plan.size());
-        if (is_forward) plan.template execute<true>(src, dst, s, pool_.get());
-        else plan.template execute<false>(src, dst, s, pool_.get());
+    void run(bool is_forward, const std::complex<T>* src, std::complex<T>* dst, T fct) const {
+        if (is_forward)
+            plan.template execute<true>(src, dst, fct, pool_.get());
+        else
+            plan.template execute<false>(src, dst, fct, pool_.get());
     }
 
 private:
@@ -589,45 +584,37 @@ public:
     [[nodiscard]] std::size_t real_size() const noexcept { return rows_ * n_; }
     [[nodiscard]] std::size_t cplx_size() const noexcept { return rows_ * nh_; }
 
-    void forward(const T* in, std::complex<T>* out, std::optional<T> fct) const {
-        // The value reads through a nullable pointer after the codelet call: the engaged
-        // flag is a byte load next to nothing, and the value load happens only when set.
-        // Reading the unengaged optional's value slot loads stack garbage; an 80-bit load
-        // of it costs an x87 assist per call.
-        const T* fp = fct ? &*fct : nullptr;
+    void forward(const T* in, std::complex<T>* out, T fct) const {
         // The fast entry runs the codelet straight on the user buffers; every other shape
         // takes the out-of-line general body.
         if (fast_fwd_) {
             fwd_leaf_(in, out);
-            if (fp) {
-                const T s = *fp;
-                if (s != T(1))
-                    for (std::size_t k = 0; k < nh_; ++k) out[k] *= s;
-            }
+            if (fct != T(1))
+                for (std::size_t k = 0; k < nh_; ++k)
+                    out[k] *= fct;
             return;
         }
-        forward_general(in, out, fct.value_or(T(1)));
+        forward_general(in, out, fct);
     }
 
-    void inverse(std::complex<T>* spec, T* out, std::optional<T> fct) const {
-        const T* fp = fct ? &*fct : nullptr;
+    void inverse(std::complex<T>* spec, T* out, T fct) const {
         if (fast_inv_) {
-            T s = T(1);
-            if (fp) s = *fp * static_cast<T>(real_size());
-            c2r_small_scaled(inv_leaf_, spec, out, n_, s);
+            c2r_small_scaled(inv_leaf_, spec, out, n_, fct);
             return;
         }
-        const T v = fct.value_or(T(1));
-        inverse_general(spec, out, fct ? v * static_cast<T>(real_size()) : T(1));
+        // The engines apply 1 / real_size(), so the extra scale is fct * real_size(). An exact
+        // 1 / real_size() keeps the bits of the engines.
+        const std::size_t nr = real_size();
+        inverse_general(spec, out, fct == inv_extent<T>(nr) ? T(1) : fct * static_cast<T>(nr));
     }
 
-    // No tile route: a batch plan (batch true) runs one transform at a time too.
+    // No tile route: one transform at a time.
     void forward_many(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct, bool /*batch*/) const {
+                      std::size_t howmany, T fct) const {
         for (std::size_t t = 0; t < howmany; ++t) forward(in + t * idist, out + t * odist, fct);
     }
     void inverse_many(std::complex<T>* spec, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t howmany, std::optional<T> fct, bool /*batch*/) const {
+                      std::size_t howmany, T fct) const {
         for (std::size_t t = 0; t < howmany; ++t)
             inverse(spec + t * idist, out + t * odist, fct);
     }
@@ -665,7 +652,7 @@ private:
                 for (std::size_t r = begin; r < end; ++r) {
                     T* o = out + r * n_;
                     if (inv_leaf_) {
-                        c2r_small_scaled(inv_leaf_, spec + r * nh_, o, n_, s);
+                        c2r_small_scaled(inv_leaf_, spec + r * nh_, o, n_, inv_extent<T>(n_) * s);
                     } else {
                         inner_.inverse(spec + r * nh_, o, s, tid);
                     }

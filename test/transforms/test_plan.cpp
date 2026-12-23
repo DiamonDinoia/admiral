@@ -75,14 +75,16 @@ TEST_CASE("Plan execution produces correct results", "[plan]") {
 
     std::vector<std::complex<double>> plan_recovered(N);
     std::copy(plan_data.begin(), plan_data.end(), plan_recovered.begin());
-    inv_plan.inverse(span(plan_recovered));
+    inv_plan.inverse(span(plan_recovered), admiral::detail::inv_extent<double>(N));
 
     std::vector<std::complex<double>> direct_data(N);
     std::vector<std::complex<double>> input_copy = input;
-    admiral::forward(span<const std::complex<double>>(input_copy), span(direct_data));
+    admiral::plan<double>(input_copy.size()).forward(input_copy.data(), direct_data.data());
 
     std::vector<std::complex<double>> direct_recovered(N);
-    admiral::inverse(span<const std::complex<double>>(direct_data), span(direct_recovered));
+    admiral::plan<double>(direct_data.size())
+        .inverse(direct_data.data(), direct_recovered.data(),
+                 admiral::detail::inv_extent<double>(N));
 
     require_close(plan_data, direct_data, fft_tol<double>());
     require_close(plan_recovered, direct_recovered, fft_tol<double>());
@@ -104,7 +106,7 @@ TEMPLATE_TEST_CASE("Plan round-trip (power-of-2 sizes)", "[plan][roundtrip]", fl
 
         std::vector<std::complex<T>> data = input;
         fwd_plan.forward(span(data));
-        inv_plan.inverse(span(data));
+        inv_plan.inverse(span(data), admiral::detail::inv_extent<T>(N));
 
         require_close(input, data, fft_tol<T>());
     };
@@ -131,7 +133,7 @@ TEMPLATE_TEST_CASE("Plan round-trip (prime sizes)", "[plan][roundtrip][prime]", 
 
         std::vector<std::complex<T>> data = input;
         fwd_plan.forward(span(data));
-        inv_plan.inverse(span(data));
+        inv_plan.inverse(span(data), admiral::detail::inv_extent<T>(N));
 
         require_close(input, data, fft_tol<T>());
     };
@@ -158,7 +160,7 @@ TEMPLATE_TEST_CASE("Plan round-trip (composite sizes)", "[plan][roundtrip][compo
 
         std::vector<std::complex<T>> data = input;
         fwd_plan.forward(span(data));
-        inv_plan.inverse(span(data));
+        inv_plan.inverse(span(data), admiral::detail::inv_extent<T>(N));
 
         require_close(input, data, fft_tol<T>());
     };
@@ -188,7 +190,7 @@ TEST_CASE("Plan reuse with different data", "[plan][reuse]") {
 
         std::vector<std::complex<double>> data = input;
         plan.forward(span(data));
-        plan.inverse(span(data));
+        plan.inverse(span(data), admiral::detail::inv_extent<double>(N));
 
         require_close(input, data, fft_tol<double>(2.0));
     }
@@ -253,11 +255,11 @@ void check_catalog_size(std::size_t N) {
     const auto input = make_input<T>(N);
 
     std::vector<std::complex<T>> out(N);
-    admiral::forward(span<const std::complex<T>>(input), span(out));
+    admiral::plan<T>(input.size()).forward(input.data(), out.data());
     require_close(out, reference_dft<T>(input, true), fft_tol<T>());
 
     std::vector<std::complex<T>> rt(N);
-    admiral::inverse(span<const std::complex<T>>(out), span(rt));
+    admiral::plan<T>(out.size()).inverse(out.data(), rt.data(), admiral::detail::inv_extent<T>(N));
     require_close(rt, input, fft_tol<T>(2.0));
 }
 
@@ -266,10 +268,10 @@ void check_noncatalog_size_roundtrip(std::size_t N) {
     const auto input = make_input<T>(N);
 
     std::vector<std::complex<T>> out(N);
-    admiral::forward(span<const std::complex<T>>(input), span(out));
+    admiral::plan<T>(input.size()).forward(input.data(), out.data());
 
     std::vector<std::complex<T>> rt(N);
-    admiral::inverse(span<const std::complex<T>>(out), span(rt));
+    admiral::plan<T>(out.size()).inverse(out.data(), rt.data(), admiral::detail::inv_extent<T>(N));
     require_close(rt, input, fft_tol<T>(2.0));
 }
 
@@ -317,7 +319,7 @@ TEMPLATE_TEST_CASE("Plan precision (forward+inverse)", "[plan][precision]", floa
 
     std::vector<std::complex<T>> data = input;
     plan.forward(span(data));
-    plan.inverse(span(data));
+    plan.inverse(span(data), admiral::detail::inv_extent<T>(N));
 
     require_close(input, data, fft_tol<T>());
 }
@@ -347,7 +349,7 @@ TEMPLATE_TEST_CASE("Plan out-of-place execute (src preserved, matches in-place)"
         require_close(inplace, dst, tol);
 
         std::vector<std::complex<T>> back(N);
-        plan.inverse(dst.data(), back.data());
+        plan.inverse(dst.data(), back.data(), admiral::detail::inv_extent<T>(N));
         require_close(input, back, tol);
     }
 }
@@ -377,7 +379,7 @@ TEMPLATE_TEST_CASE("plan_r2c of a 1- or 2-point signal is exact", "[plan][r2c][e
 
     std::vector<std::complex<T>> spec{T(3), T(5)};
     std::vector<T> back(2);
-    p2.inverse(spec, span(back));
+    p2.inverse(spec, span(back), admiral::detail::inv_extent<T>(2));
     REQUIRE(std::abs(back[0] - T(4)) <= T(8) * std::numeric_limits<T>::epsilon());
     REQUIRE(std::abs(back[1] - T(-1)) <= T(8) * std::numeric_limits<T>::epsilon());
 }
@@ -395,7 +397,7 @@ TEMPLATE_TEST_CASE("plan with effort::measure picks a working route", "[plan][me
         p.forward(x.data(), y.data());
         require_close(y, reference_dft(x, true), fft_tol<T>());
         std::vector<std::complex<T>> back(n);
-        p.inverse(y.data(), back.data());
+        p.inverse(y.data(), back.data(), admiral::detail::inv_extent<T>(n));
         require_close(back, x, fft_tol<T>());
     }
 }
@@ -411,7 +413,7 @@ TEMPLATE_TEST_CASE("effort::measure elects a chain that agrees with estimate",
         std::vector<std::complex<T>> x(n), a(n), b(n);
         for (auto& v : x) v = {T(u(rng)), T(u(rng))};
         admiral::plan<T>(n, {0, admiral::effort::estimate}).forward(x.data(), a.data());
-        for (const admiral::effort eff : {admiral::effort::automatic, admiral::effort::measure}) {
+        for (const admiral::effort eff : {admiral::effort::measure}) {
             admiral::plan<T>(n, {0, eff}).forward(x.data(), b.data());
             require_close(b, a, fft_tol<T>());
         }
@@ -459,7 +461,7 @@ TEMPLATE_TEST_CASE("plan with effort::measure at N=1 and N=2 stays exact", "[pla
     REQUIRE_FALSE(P::route_available(R::bluestein, 2));
     REQUIRE(P::route_available(R::bluestein, 3));
     for (const R r : {R::codelet, R::good_thomas, R::iterative_dif, R::four_step,
-                      R::four_step_batched, R::four_step_large, R::rader, R::bluestein}) {
+                      R::four_step_large, R::rader, R::bluestein}) {
         if (P::route_available(r, 1)) {
             std::vector<std::complex<T>> a{{T(2), T(-1)}}, b(1);
             P(1, true, r, 1).execute(a.data(), b.data());
@@ -610,5 +612,32 @@ TEST_CASE("plan construction sweeps n = 2..4096 and the gate sizes", "[plan][swe
         CAPTURE(n);
         REQUIRE(admiral::plan_r2c<double>(n).real_size() == n);
         REQUIRE(admiral::plan_r2c<float>(n).real_size() == n);
+    }
+}
+
+// A forward codelet has no scaled kernel: run_codelet scales after the kernel. The inverse
+// takes the scale on its loads and never reaches that arm.
+TEMPLATE_TEST_CASE("forward codelet plan applies a non-default fct after the kernel",
+                   "[plan][codelet]", float, double) {
+    using T = TestType;
+    using P = admiral::detail::plan_impl<T>;
+    const T fct = T(2.5);
+    for (const std::size_t n : {std::size_t{5}, std::size_t{16}, std::size_t{45}}) {
+        CAPTURE(n);
+        const P p(n, true);
+        REQUIRE(std::string(p.route_name()) == "codelet");
+
+        const auto x = make_signal<T>(n);
+        auto want = reference_dft<T>(x, true);
+        for (auto& v : want)
+            v *= fct;
+
+        std::vector<std::complex<T>> got(n);
+        p.execute(x.data(), got.data(), fct);
+        require_close(got, want, fft_tol<T>());
+
+        auto in_place = x;
+        p.execute(in_place.data(), in_place.data(), fct);
+        require_close(in_place, want, fft_tol<T>());
     }
 }

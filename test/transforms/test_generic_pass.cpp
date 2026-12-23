@@ -8,19 +8,10 @@
 
 #include <complex>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 using admiral::detail::dif_factor_plan;
-using admiral::detail::exec_options;
 using admiral::detail::plan_impl;
-
-template<typename O, typename = void>
-inline constexpr bool has_pool_member = false;
-template<typename O>
-inline constexpr bool has_pool_member<O, std::void_t<decltype(std::declval<O&>().pool)>> = true;
-static_assert(!has_pool_member<exec_options<float>>);
-static_assert(!has_pool_member<exec_options<double>>);
 
 namespace {
 
@@ -29,9 +20,10 @@ void check_forced(std::size_t N, const dif_factor_plan& ov, bool forward, bool i
     auto in = make_signal<T>(N);
     std::vector<std::complex<T>> out(in);
     plan_impl<T> pl(N, forward, 1, &ov);
-    const exec_options<T> one{T(1)};
-    if (in_place) pl.execute(out.data(), out.data(), one);
-    else          pl.execute(in.data(), out.data(), one);
+    if (in_place)
+        pl.execute(out.data(), out.data());
+    else
+        pl.execute(in.data(), out.data());
     require_close(out, reference_dft<T>(in, forward), fft_tol<T>(8));
 }
 
@@ -52,8 +44,7 @@ void impulse_flat(std::size_t N, double tol_scale) {
     std::vector<std::complex<T>> in(N, {T(0), T(0)}), got(N);
     in[0] = {T(1), T(0)};
     plan_impl<T> fwd(N, true, 1, nullptr);
-    const exec_options<T> one{T(1)};
-    fwd.execute(in.data(), got.data(), one);
+    fwd.execute(in.data(), got.data());
     T num = 0;
     for (const auto& v : got) num += std::norm(v - std::complex<T>{T(1), T(0)});
     const double rel = std::sqrt(double(num) / double(N));
@@ -80,14 +71,13 @@ TEMPLATE_TEST_CASE("generic prime pass: forced chains vs naive DFT", "[accuracy]
         const std::vector<std::complex<T>> in = make_signal<T>(25575);
         std::vector<std::complex<T>> buf(in);
         plan_impl<T> fwd(25575, true, 1, &ov), inv(25575, false, 1, &ov);
-        const exec_options<T> one{T(1)};
-        const exec_options<T> unscale{T(1) / T(25575)};
+        const T unscale = T(1) / T(25575);
         if (ip) {
-            fwd.execute(buf.data(), buf.data(), one);
+            fwd.execute(buf.data(), buf.data());
             inv.execute(buf.data(), buf.data(), unscale);
         } else {
             std::vector<std::complex<T>> spec(in.size());
-            fwd.execute(in.data(), spec.data(), one);
+            fwd.execute(in.data(), spec.data());
             inv.execute(spec.data(), buf.data(), unscale);
         }
         require_close(buf, in, fft_tol<T>(2));
@@ -174,22 +164,20 @@ TEMPLATE_TEST_CASE("boundary-generic chains transform correctly", "[coverage][ge
          {std::size_t{13}, std::size_t{26}, std::size_t{65}, std::size_t{806}}) {
         std::vector<std::complex<T>> in(N), out(N);
         in = make_signal<T>(N);
-        const exec_options<T> one{T(1)};
         plan_impl<T> fwd(N, true, 1, nullptr);
-        fwd.execute(in.data(), out.data(), one);
+        fwd.execute(in.data(), out.data());
         require_close(out, reference_dft<T>(in, true), fft_tol<T>(4));
     }
     {
         const auto chain = dif_factor_plan{3, 31};
         std::vector<std::complex<T>> in(93), out(93);
         in = make_signal<T>(93);
-        const exec_options<T> one{T(1)};
         plan_impl<T> pl(93, true, 1, &chain);
-        pl.execute(in.data(), out.data(), one);
+        pl.execute(in.data(), out.data());
         require_close(out, reference_dft<T>(in, true), fft_tol<T>(4));
     }
     {
-        // Inverse coverage for the generic-first pass (odd-review P2): the mutation
+        // Inverse coverage for the generic-first pass: the mutation
         // plane_refs<Forward> -> plane_refs<true> in dif_pass_first_prime fails only here.
         // Radix 16 sits in the wide dif_radix_set only; narrow builds force 8*2 at the
         // same n so the generic-first shape is covered there too.

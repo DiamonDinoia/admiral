@@ -29,6 +29,23 @@ static_assert(admiral::detail::choose_large_split(1 << 20).n1 == 1024);
 static_assert(!admiral::detail::choose_large_split(17).valid());
 static_assert(!admiral::detail::choose_large_split(3720).valid());
 
+TEST_CASE("is_11_smooth matches trial division and passes every power of two", "[route]") {
+    using admiral::detail::is_11_smooth;
+    // The route sites dropped their has_single_bit test on the second clause.
+    for (std::size_t p = 1; p != 0; p <<= 1)
+        REQUIRE(is_11_smooth(p));
+    REQUIRE_FALSE(is_11_smooth(0));
+    for (std::size_t n = 1; n <= 20000; ++n) {
+        std::size_t m = n, f = 2;
+        for (; f * f <= m; ++f)
+            while (m % f == 0)
+                m /= f;
+        const std::size_t largest = m > 1 ? m : f - 1;
+        CAPTURE(n);
+        REQUIRE(is_11_smooth(n) == (n == 1 || largest <= 11));
+    }
+}
+
 TEMPLATE_TEST_CASE("forced route names itself and round-trips", "[coverage][route]",
                    float, double) {
     using P = admiral::detail::plan_impl<TestType>;
@@ -41,14 +58,13 @@ TEMPLATE_TEST_CASE("forced route names itself and round-trips", "[coverage][rout
         return n;
     };
     const std::pair<R, const char*> routes[] = {
-        {R::codelet,           "codelet"},
-        {R::iterative_dif,     "iterative_dif"},
-        {R::four_step,         "four_step"},
-        {R::four_step_batched, "four_step_batched"},
-        {R::four_step_large,   "four_step_large"},
-        {R::rader,             "rader"},
-        {R::bluestein,         "bluestein"},
-        {R::good_thomas,       "good_thomas"},
+        {R::codelet, "codelet"},
+        {R::iterative_dif, "iterative_dif"},
+        {R::four_step, "four_step"},
+        {R::four_step_large, "four_step_large"},
+        {R::rader, "rader"},
+        {R::bluestein, "bluestein"},
+        {R::good_thomas, "good_thomas"},
     };
 
     std::size_t exercised = 0;
@@ -76,7 +92,7 @@ TEMPLATE_TEST_CASE("forced route names itself and round-trips", "[coverage][rout
         const auto x = make_signal<TestType>(n);
         auto got = x;
         fwd.execute(admiral::span(got));
-        inv.execute(admiral::span(got));
+        inv.execute(admiral::span(got), admiral::detail::inv_extent<TestType>(n));
         require_close(x, got, fft_tol<TestType>(2));
     }
 
@@ -99,7 +115,8 @@ TEMPLATE_TEST_CASE("forced four_step_large round-trips at every admitted size",
         const auto x = make_signal<TestType>(n);
         auto got = x;
         P(n, true, R::four_step_large).execute(admiral::span(got));
-        P(n, false, R::four_step_large).execute(admiral::span(got));
+        P(n, false, R::four_step_large)
+            .execute(admiral::span(got), admiral::detail::inv_extent<TestType>(n));
         require_close(x, got, fft_tol<TestType>(2));
         ++checked;
     }
@@ -125,12 +142,14 @@ TEMPLATE_TEST_CASE("threaded four_step_large round-trips forced and raced",
 
     auto got = x;
     P(n, true, R::four_step_large, threads).execute(admiral::span(got));
-    P(n, false, R::four_step_large, threads).execute(admiral::span(got));
+    P(n, false, R::four_step_large, threads)
+        .execute(admiral::span(got), admiral::detail::inv_extent<TestType>(n));
     require_close(x, got, fft_tol<TestType>(2));
 
     got = x;
-    P(n, true, threads, nullptr, admiral::effort::automatic).execute(admiral::span(got));
-    P(n, false, threads, nullptr, admiral::effort::automatic).execute(admiral::span(got));
+    P(n, true, threads, nullptr, admiral::effort::measure).execute(admiral::span(got));
+    P(n, false, threads, nullptr, admiral::effort::measure)
+        .execute(admiral::span(got), admiral::detail::inv_extent<TestType>(n));
     require_close(x, got, fft_tol<TestType>(2));
 }
 
@@ -150,8 +169,9 @@ TEMPLATE_TEST_CASE("raced route round-trips where the gate admits four_step_larg
 
     const auto x = make_signal<TestType>(n);
     auto got = x;
-    P(n, true, threads, nullptr, admiral::effort::automatic).execute(admiral::span(got));
-    P(n, false, threads, nullptr, admiral::effort::automatic).execute(admiral::span(got));
+    P(n, true, threads, nullptr, admiral::effort::measure).execute(admiral::span(got));
+    P(n, false, threads, nullptr, admiral::effort::measure)
+        .execute(admiral::span(got), admiral::detail::inv_extent<TestType>(n));
     require_close(x, got, fft_tol<TestType>(2));
 }
 
@@ -192,13 +212,13 @@ TEMPLATE_TEST_CASE("route election survives an invalid large split under threads
     using namespace admiral::detail;
     using P = admiral::detail::plan_impl<TestType>;
 
-    // 3720's large split is invalid; measure/automatic at nthreads > 1 is the arm that once
+    // 3720's large split is invalid; measure at nthreads > 1 is the arm that once
     // took sp.n2 % sp.n1 on it.
     constexpr std::size_t n = 3720;
     static_assert(n > BASE_MODEL_NMAX);
 
     REQUIRE_NOTHROW(P(n, true, 2, nullptr, admiral::effort::measure));
-    REQUIRE_NOTHROW(P(n, true, 2, nullptr, admiral::effort::automatic));
+    REQUIRE_NOTHROW(P(n, true, 2, nullptr, admiral::effort::measure));
 }
 
 template<typename T>
@@ -305,7 +325,7 @@ TEMPLATE_TEST_CASE("plan rejects bad sizes and handles N==1", "[coverage][route]
 
     REQUIRE_THROWS_AS(P(0u, true), admiral::size_error);
     REQUIRE_THROWS_AS(P(0u, true, 1u, nullptr, admiral::effort::estimate), admiral::size_error);
-    REQUIRE_THROWS_AS(P(0u, true, 1u, nullptr, admiral::effort::automatic), admiral::size_error);
+    REQUIRE_THROWS_AS(P(0u, true, 1u, nullptr, admiral::effort::measure), admiral::size_error);
     REQUIRE_THROWS_AS(P(0u, true, 1u, nullptr, admiral::effort::measure), admiral::size_error);
 
     const admiral::detail::dif_factor_plan chain;
@@ -328,6 +348,37 @@ TEMPLATE_TEST_CASE("plan rejects bad sizes and handles N==1", "[coverage][route]
         REQUIRE(run[r * stride].real() == TestType(2 * (r + 1)));
         REQUIRE(run[r * stride + 1] == std::complex<TestType>(TestType(0), TestType(0)));
     }
+}
+
+// The batch rule: execute_many takes the codelet at every catalog length, whatever route
+// execute runs (batch_takes_codelet). The forced codelet plan is the reference. f32 47 runs the
+// cost-node route in execute, so a many-path that follows the route differs in bits there.
+TEMPLATE_TEST_CASE("execute_many takes the codelet at every catalog length", "[coverage][route]",
+                   float, double) {
+    using T = TestType;
+    using P = admiral::detail::plan_impl<T>;
+    constexpr std::size_t rows = 3;
+    std::size_t off_route = 0;
+    for (const bool fwd : {true, false})
+        for (std::size_t n = 2; n <= 130; ++n) {
+            if (!admiral::detail::batch_takes_codelet(n))
+                continue;
+            CAPTURE(n, fwd);
+            const P p(n, fwd), ref(n, fwd, P::route_kind::codelet);
+            if (p.route() != P::route_kind::codelet)
+                ++off_route;
+            const std::size_t stride = n + 1;
+            std::vector<std::complex<T>> a(rows * stride);
+            for (std::size_t i = 0; i < a.size(); ++i)
+                a[i] = {T(std::sin(0.37 * double(i))), T(std::cos(0.91 * double(i)))};
+            auto b = a;
+            p.execute_many(a.data(), rows, stride);
+            ref.execute_many(b.data(), rows, stride);
+            CHECK(a == b);
+        }
+    // f32 47 is a cost-node cell on every ISA.
+    if constexpr (sizeof(T) == 4 && admiral::detail::is_codelet_catalog(47))
+        CHECK(off_route > 0);
 }
 
 TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][route]", float,
@@ -415,7 +466,8 @@ TEMPLATE_TEST_CASE("Rader with a codelet inner transform", "[coverage][route][ca
         const P pl(p, forward, R::rader);
         REQUIRE(std::string(pl.route_name()) == "rader");
         auto got = x;
-        pl.execute(admiral::span(got));
+        pl.execute(admiral::span(got),
+                   {forward ? TestType(1) : admiral::detail::inv_extent<TestType>(p)});
         auto ref = reference_dft(x, forward);
         if (!forward)
             for (auto& v : ref) v /= TestType(p);
@@ -438,7 +490,8 @@ TEMPLATE_TEST_CASE("forced Bluestein with a codelet-catalog pad", "[coverage][ro
         REQUIRE(std::string(pl.route_name()) == "bluestein");
         auto x = make_signal<TestType>(n);
         auto got = x;
-        pl.execute(admiral::span(got));
+        pl.execute(admiral::span(got),
+                   {forward ? TestType(1) : admiral::detail::inv_extent<TestType>(n)});
         auto ref = reference_dft(x, forward);
         if (!forward)
             for (auto& v : ref) v /= TestType(n);
@@ -484,6 +537,14 @@ TEST_CASE("serial four_step_large admission follows the injected line and the fa
         const large_route_serial_override_scope pin(20 * mib, 24 * mib);
         REQUIRE_FALSE(routes_large<double>(524288, 1));
         REQUIRE_FALSE(routes_large<float>(2097152, 1));  // and rejected again under 24 MiB
+    }
+    {
+        // The floor: no line admits at or below 2 MiB f64 (4 MiB f32), even a 1 KiB line.
+        const large_route_serial_override_scope pin(1024, 1024);
+        REQUIRE_FALSE(routes_large<double>(131072, 1)); // 2 MiB
+        REQUIRE(routes_large<double>(262144, 1));       // 4 MiB
+        REQUIRE_FALSE(routes_large<float>(524288, 1));  // 4 MiB
+        REQUIRE(routes_large<float>(1048576, 1));       // 8 MiB
     }
     REQUIRE(large_route_serial_override(16) == 0);
     REQUIRE(large_route_serial_override(8) == 0);
@@ -757,24 +818,24 @@ TEMPLATE_TEST_CASE("fast3d cube execution matches the separable 3-D reference",
             REQUIRE(p.uses_fast3d());
 
             // The seat folds the whole factor into one pass; mirror by scaling the
-            // unnormalized reference once. The default inverse is 1/N^3.
+            // unnormalized reference once. The inverse runs at the round-trip factor 1/N^3.
             const auto ref0 = reference_cube3d<T, long double>(in, n, forward);
             std::vector<std::complex<long double>> ref(n3);
             const long double def = forward ? 1.0L : 1.0L / static_cast<long double>(n3);
             for (std::size_t i = 0; i < n3; ++i) ref[i] = ref0[i] * def;
+            const T fct = admiral::detail::default_transform_fct<T>(forward, n3);
 
             auto a = in;
-            p.execute(a.data());
+            p.execute(a.data(), fct);
             require_close_pointwise(a, ref);
 
             std::vector<std::complex<T>> b(n3);
-            p.execute(in.data(), b.data());
+            p.execute(in.data(), b.data(), fct);
             require_close_pointwise(b, ref);
 
             // A custom factor rides the same single fold on both plan kinds.
-            const T two = T(2);
             std::vector<std::complex<T>> c(n3);
-            p.execute(in.data(), c.data(), &two);
+            p.execute(in.data(), c.data(), T(2));
             std::vector<std::complex<long double>> refc(n3);
             for (std::size_t i = 0; i < n3; ++i) refc[i] = ref0[i] * 2.0L;
             require_close_pointwise(c, refc);

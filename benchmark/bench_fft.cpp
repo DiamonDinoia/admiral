@@ -1,29 +1,26 @@
 #include <admiral/admiral.hpp>
-#include <iostream>
+#include <admiral/detail/math.hpp>
+#include <admiral/detail/plan.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <vector>
-#include <iomanip>
 #include <complex>
 #include <cstdio>
 #include <cstdlib>
+#include <ducc0/fft/fft.h>
 #include <fstream>
-#include <algorithm>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <nanobench.h>
 #include <numeric>
 #include <optional>
-#include <functional>
-#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <ducc0/fft/fft.h>
-#include <nanobench.h>
-#include <admiral/detail/four_step.hpp>
-#include <admiral/detail/four_step_large.hpp>
-#include <admiral/detail/math.hpp>
-#include <admiral/detail/plan.hpp>
-#include <admiral/detail/twiddles.hpp>
+#include <vector>
 
 #include "bench_harness.hpp"
 
@@ -181,154 +178,6 @@ std::vector<std::vector<std::size_t>> parse_nd_shape_list(const std::string& s) 
     return shapes;
 }
 
-std::vector<unsigned> parse_radix_list(const std::string& s) {
-    std::vector<unsigned> radices;
-    size_t pos = 0;
-    while (pos < s.size()) {
-        size_t sep = s.find_first_of(",-", pos);
-        if (sep == std::string::npos) sep = s.size();
-        if (sep != pos) {
-            radices.push_back(static_cast<unsigned>(std::stoul(s.substr(pos, sep - pos))));
-        }
-        pos = sep + 1;
-    }
-    return radices;
-}
-
-admiral::detail::dif_factor_plan make_dif_factor_plan(const std::vector<unsigned>& radices) {
-    admiral::detail::dif_factor_plan plan;
-    for (unsigned radix : radices) {
-        plan.push(radix);
-    }
-    return plan;
-}
-
-std::string join_radices(const std::vector<unsigned>& radices) {
-    std::ostringstream os;
-    for (std::size_t i = 0; i < radices.size(); ++i) {
-        if (i != 0) os << '-';
-        os << radices[i];
-    }
-    return os.str();
-}
-
-void enumerate_dif_radix_sequences_impl(std::size_t remaining,
-                                        std::vector<unsigned>& current,
-                                        std::vector<std::vector<unsigned>>& out) {
-    static constexpr unsigned kRadices[] = {2, 3, 4, 5, 7, 8, 11, 16, 32};
-    static constexpr std::size_t kNumRadices =
-        admiral::detail::dif_wide_radices ? 9u : 7u;
-    if (remaining == 1) {
-        out.push_back(current);
-        return;
-    }
-    for (std::size_t ri = 0; ri < kNumRadices; ++ri) {
-        const unsigned radix = kRadices[ri];
-        if (remaining % radix != 0) continue;
-        current.push_back(radix);
-        enumerate_dif_radix_sequences_impl(remaining / radix, current, out);
-        current.pop_back();
-    }
-}
-
-std::vector<std::vector<unsigned>> enumerate_dif_radix_sequences(std::size_t n) {
-    std::vector<std::vector<unsigned>> sequences;
-    std::vector<unsigned> current;
-    if (n > 1) enumerate_dif_radix_sequences_impl(n, current, sequences);
-    return sequences;
-}
-
-template<typename T>
-admiral::detail::plan_impl<T> make_factor_sweep_plan(std::size_t n,
-                                                 bool is_forward,
-                                                 const std::vector<unsigned>& radices) {
-    const auto plan = make_dif_factor_plan(radices);
-    return admiral::detail::plan_impl<T>(n, is_forward, 1, &plan);
-}
-
-template<typename T>
-void factor_sweep_size(std::size_t N, const std::vector<unsigned>& radices, int reps) {
-    std::vector<std::complex<T>> data(N);
-    for (std::size_t i = 0; i < N; ++i)
-        data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
-
-    auto fwd_plan = make_factor_sweep_plan<T>(N, true, radices);
-    auto inv_plan = make_factor_sweep_plan<T>(N, false, radices);
-    std::vector<std::complex<T>> buf(N);
-
-    std::copy(data.begin(), data.end(), buf.begin());
-    fwd_plan.execute(span(buf));
-    const double l2err = l2_rel_error<T>(buf, reference_forward_dft<T>(data));
-    if (!(l2err <= default_accuracy_tol<T>())) {
-        std::cout << N << ',' << ((sizeof(T) == 4) ? "f32" : "f64") << ','
-                  << join_radices(radices)
-                  << ",0,0,0,0,0,0,0,"
-                  << std::scientific << std::setprecision(6) << l2err << std::defaultfloat
-                  << ",FAIL\n";
-        return;
-    }
-
-    volatile T sink = T(0);
-    const NbStat fft_fwd = nb_measure("factor_fft_fwd", reps, 0, [&]() {
-        std::copy(data.begin(), data.end(), buf.begin());
-        fwd_plan.execute(span(buf));
-        sink += buf[N / 2].real();
-    });
-    const NbStat fft_rt = nb_measure("factor_fft_rt", reps, 0, [&]() {
-        std::copy(data.begin(), data.end(), buf.begin());
-        fwd_plan.execute(span(buf));
-        inv_plan.execute(span(buf));
-        sink += buf[N / 2].real();
-    });
-    const NbStat ducc_fwd = nb_measure("factor_ducc_fwd", reps, 0, [&]() {
-        auto out = ducc0_forward_fft<T>(data);
-        sink += out[N / 2].real();
-    });
-    const NbStat ducc_rt = nb_measure("factor_ducc_rt", reps, 0, [&]() {
-        auto fwd = ducc0_forward_fft<T>(data);
-        auto inv = ducc0_inverse_fft<T>(fwd);
-        sink += inv[N / 2].real();
-    });
-    (void)sink;
-
-    const bool use_cyc = fft_fwd.cyc > 0.0 && ducc_fwd.cyc > 0.0
-                      && fft_rt.cyc > 0.0 && ducc_rt.cyc > 0.0;
-    const double fwd_ratio = use_cyc ? fft_fwd.cyc / ducc_fwd.cyc : fft_fwd.us / ducc_fwd.us;
-    const double rt_ratio = use_cyc ? fft_rt.cyc / ducc_rt.cyc : fft_rt.us / ducc_rt.us;
-    const double max_err =
-        std::max(std::max(fft_fwd.err, fft_rt.err), std::max(ducc_fwd.err, ducc_rt.err));
-
-    std::cout << N << ','
-              << ((sizeof(T) == 4) ? "f32" : "f64") << ','
-              << join_radices(radices) << ','
-              << std::fixed << std::setprecision(6)
-              << fft_fwd.us << ','
-              << fft_rt.us << ','
-              << ducc_fwd.us << ','
-              << ducc_rt.us << ','
-              << fwd_ratio << ','
-              << rt_ratio << ','
-              << max_err << ','
-              << std::scientific << std::setprecision(6) << l2err << std::defaultfloat
-              << ",OK"
-              << '\n';
-}
-
-template<typename T>
-void factor_sweep_precision(const std::vector<std::size_t>& sizes, int reps) {
-    for (std::size_t N : sizes) {
-        const auto sequences = enumerate_dif_radix_sequences(N);
-        if (sequences.empty()) {
-            std::cerr << "factor-sweep: size " << N
-                      << " has no factorization using candidate DIF radices\n";
-            continue;
-        }
-        for (const auto& radices : sequences) {
-            factor_sweep_size<T>(N, radices, reps);
-        }
-    }
-}
-
 template<typename T>
 void benchmark_size(size_t N, const std::string& type) {
     std::vector<std::complex<T>> data(N);
@@ -350,7 +199,7 @@ void benchmark_size(size_t N, const std::string& type) {
     double fft_rt_time = time_execution("fft_rt", [&]() {
         std::copy(data.begin(), data.end(), fft_temp1.begin());
         fwd_plan.forward(span(fft_temp1));
-        inv_plan.inverse(span(fft_temp1));
+        inv_plan.inverse(span(fft_temp1), T(1) / T(N));
         ankerl::nanobench::doNotOptimizeAway(fft_temp1.data());
     });
 
@@ -574,11 +423,8 @@ inline double fft_flops(std::size_t N) {
 }
 
 template<typename T>
-bool compare_min_of_n(std::size_t N, int reps, long inner,
-                      const std::vector<unsigned>* factor_override = nullptr,
-                      double tol = default_accuracy_tol<T>(), int nthreads = 1,
-                      int adm_nthreads = 1,
-                      admiral::effort adm_eff = admiral::effort::estimate) {
+bool compare_min_of_n(std::size_t N, int reps, long inner, int nthreads = 1, int adm_nthreads = 1) {
+    const double tol = default_accuracy_tol<T>();
     const std::size_t nt = static_cast<std::size_t>(nthreads);
     const std::size_t adm_nt =
         admiral::detail::resolve_nthreads(static_cast<std::size_t>(adm_nthreads));
@@ -586,11 +432,10 @@ bool compare_min_of_n(std::size_t N, int reps, long inner,
     for (std::size_t i = 0; i < N; ++i)
         data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
 
-    const std::optional<admiral::detail::dif_factor_plan> override_plan =
-        factor_override ? std::optional<admiral::detail::dif_factor_plan>(make_dif_factor_plan(*factor_override))
-                        : std::nullopt;
-    admiral::detail::plan_impl<T> fwd_plan(N, true, adm_nt, override_plan ? &*override_plan : nullptr, adm_eff);
-    admiral::detail::plan_impl<T> inv_plan(N, false, adm_nt, override_plan ? &*override_plan : nullptr, adm_eff);
+    admiral::detail::plan_impl<T> fwd_plan(N, true, adm_nt);
+    admiral::detail::plan_impl<T> inv_plan(N, false, adm_nt);
+    // The round trip divides by N, as ducc0 does.
+    const T inv_scale = admiral::detail::inv_extent<T>(N);
     std::vector<std::complex<T>> buf(N);
 
     std::copy(data.begin(), data.end(), buf.begin());
@@ -600,7 +445,7 @@ bool compare_min_of_n(std::size_t N, int reps, long inner,
         l2err = l2_rel_error<T>(buf, reference_forward_dft<T>(data));
     } else {
         std::vector<std::complex<T>> rt(buf.begin(), buf.end());
-        inv_plan.execute(span(rt));
+        inv_plan.execute(span(rt), inv_scale);
         std::vector<std::complex<double>> ref_d(N);
         for (std::size_t i = 0; i < N; ++i)
             ref_d[i] = std::complex<double>(static_cast<double>(data[i].real()),
@@ -629,7 +474,7 @@ bool compare_min_of_n(std::size_t N, int reps, long inner,
     const NbStat fft_rt = nb_measure("fft_rt", reps, inner, [&]() {
         std::copy(data.begin(), data.end(), buf.begin());
         fwd_plan.execute(span(buf));
-        inv_plan.execute(span(buf));
+        inv_plan.execute(span(buf), inv_scale);
         sink += buf[N / 2].real();
     });
     const NbStat ducc_fwd = nb_measure("ducc_fwd", reps, inner, [&]() {
@@ -673,13 +518,8 @@ bool compare_min_of_n(std::size_t N, int reps, long inner,
     const double fft_fpc = use_cyc ? flops / fft_fwd.cyc : 0.0;
     const double ducc_fpc = use_cyc ? flops / ducc_fwd.cyc : 0.0;
 
-    std::cout << "CMP size=" << std::setw(5) << N
-              << " prec=" << ((sizeof(T) == 4) ? "f32" : "f64")
-              << " m=" << metric << " adm_t=" << adm_nt
-              << (adm_eff == admiral::effort::measure    ? " adm_M"
-                  : adm_eff == admiral::effort::automatic ? " adm_A"
-                                                          : "")
-              << std::fixed
+    std::cout << "CMP size=" << std::setw(5) << N << " prec=" << ((sizeof(T) == 4) ? "f32" : "f64")
+              << " m=" << metric << " adm_t=" << adm_nt << std::fixed
               << " fft_fwd_us=" << std::setprecision(4) << std::setw(10) << fft_fwd.us
               << " ducc_fwd_us=" << std::setw(10) << ducc_fwd.us
               << " fwd_ratio=" << std::setprecision(3) << std::setw(7) << fwd_ratio
@@ -688,8 +528,7 @@ bool compare_min_of_n(std::size_t N, int reps, long inner,
               << " rt_ratio=" << std::setprecision(3) << std::setw(7) << rt_ratio
               << " err=" << std::setprecision(1) << std::setw(4) << (max_err * 100.0) << "%"
               << " l2err=" << std::scientific << std::setprecision(1) << l2err << std::defaultfloat
-              << std::setprecision(2)
-              << " || fft_GFLOPS=" << std::setw(7) << fft_gflops
+              << std::setprecision(2) << " || fft_GFLOPS=" << std::setw(7) << fft_gflops
               << " ducc_GFLOPS=" << std::setw(7) << ducc_gflops;
     if (use_cyc) {
         std::cout << " fft_f/c=" << std::setw(5) << fft_fpc
@@ -724,111 +563,6 @@ bool compare_min_of_n(std::size_t N, int reps, long inner,
 }
 
 template<typename T>
-bool compare_factors_ab(std::size_t N,
-                        const std::vector<unsigned>& fa,
-                        const std::vector<unsigned>& fb,
-                        int rounds, int reps, long inner,
-                        double tol = default_accuracy_tol<T>()) {
-    std::vector<std::complex<T>> data(N);
-    for (std::size_t i = 0; i < N; ++i)
-        data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
-
-    std::vector<std::complex<T>> buf(N);
-    volatile T sink = T(0);
-
-    struct phase { std::vector<double> fs, rt, fd, sd; bool any_wall; };
-    auto run_phase = [&](const std::vector<unsigned>& ff,
-                         const std::vector<unsigned>& fs_) -> phase {
-        const auto pf = make_dif_factor_plan(ff);
-        const auto ps = make_dif_factor_plan(fs_);
-        admiral::detail::plan_impl<T> f_fwd(N, true, 1, &pf), f_inv(N, false, 1, &pf);
-        admiral::detail::plan_impl<T> s_fwd(N, true, 1, &ps), s_inv(N, false, 1, &ps);
-        auto t_fwd = [&](admiral::detail::plan_impl<T>& p) {
-            return nb_measure("ab_fwd", reps, inner, [&]() {
-                std::copy(data.begin(), data.end(), buf.begin());
-                p.execute(span(buf)); sink += buf[N / 2].real();
-            });
-        };
-        auto t_rt = [&](admiral::detail::plan_impl<T>& pf2, admiral::detail::plan_impl<T>& pi) {
-            return nb_measure("ab_rt", reps, inner, [&]() {
-                std::copy(data.begin(), data.end(), buf.begin());
-                pf2.execute(span(buf)); pi.execute(span(buf)); sink += buf[N / 2].real();
-            });
-        };
-        for (int w = 0; w < 3; ++w) {
-            std::copy(data.begin(), data.end(), buf.begin()); f_fwd.execute(span(buf)); f_inv.execute(span(buf));
-            std::copy(data.begin(), data.end(), buf.begin()); s_fwd.execute(span(buf)); s_inv.execute(span(buf));
-            sink += buf[0].real();
-        }
-        phase p; p.any_wall = false;
-        for (int r = 0; r < rounds; ++r) {
-            NbStat ff_s, sf_s, fr_s, sr_s;
-            if ((r & 1) == 0) { ff_s = t_fwd(f_fwd); sf_s = t_fwd(s_fwd); fr_s = t_rt(f_fwd, f_inv); sr_s = t_rt(s_fwd, s_inv); }
-            else              { sf_s = t_fwd(s_fwd); ff_s = t_fwd(f_fwd); sr_s = t_rt(s_fwd, s_inv); fr_s = t_rt(f_fwd, f_inv); }
-            const NbStat df = nb_measure("ab_ducc", reps, inner, [&]() {
-                auto out = ducc0_forward_fft<T>(data); sink += out[N / 2].real();
-            });
-            const bool cyc = ff_s.cyc > 0 && sf_s.cyc > 0 && fr_s.cyc > 0 && sr_s.cyc > 0 && df.cyc > 0;
-            p.any_wall = p.any_wall || !cyc;
-            const auto M = [&](const NbStat& s) { return cyc ? s.cyc : s.us; };
-            p.fs.push_back(M(ff_s) / M(sf_s));
-            p.rt.push_back(M(fr_s) / M(sr_s));
-            p.fd.push_back(M(ff_s) / M(df));
-            p.sd.push_back(M(sf_s) / M(df));
-        }
-        return p;
-    };
-
-    {
-        const auto pa = make_dif_factor_plan(fa);
-        const auto pb = make_dif_factor_plan(fb);
-        auto accurate = [&](const admiral::detail::dif_factor_plan& p) {
-            admiral::detail::plan_impl<T> fp(N, true, 1, &p);
-            std::copy(data.begin(), data.end(), buf.begin());
-            fp.execute(span(buf));
-            return l2_rel_error<T>(buf, reference_forward_dft<T>(data)) <= tol;
-        };
-        if (!accurate(pa) || !accurate(pb)) {
-            std::cout << "ABCMP size=" << N << "  <== FAIL (a or b inaccurate, not timed)\n";
-            return false;
-        }
-    }
-
-    const phase ab = run_phase(fa, fb);
-    const phase ba = run_phase(fb, fa);
-    (void)sink;
-
-    const double mab_f = geomean_of(ab.fs), mba_f = geomean_of(ba.fs);
-    const double mab_r = geomean_of(ab.rt), mba_r = geomean_of(ba.rt);
-    const double mfwd = std::sqrt(mab_f / mba_f);
-    const double mrt  = std::sqrt(mab_r / mba_r);
-    const double spread = std::max(mad_of(ab.fs), mad_of(ba.fs))
-                        + 0.5 * std::abs(mab_f * mba_f - 1.0);
-    const bool any_wall = ab.any_wall || ba.any_wall;
-    const double a_ducc = std::sqrt(geomean_of(ab.fd) * geomean_of(ba.sd));
-    const double b_ducc = std::sqrt(geomean_of(ab.sd) * geomean_of(ba.fd));
-
-    const bool robust_a = (mfwd < 1.0 - 2.0 * spread) && (mrt < 1.0);
-    const bool robust_b = (mfwd > 1.0 + 2.0 * spread) && (mrt > 1.0);
-    const char* verdict = robust_a ? "A faster (robust)"
-                        : robust_b ? "B faster (robust)"
-                                   : "tie (within noise)";
-    std::cout << "ABCMP size=" << std::setw(5) << N
-              << " prec=" << ((sizeof(T) == 4) ? "f32" : "f64")
-              << " m=" << (any_wall ? "WALL!" : "cyc") << std::fixed << std::setprecision(3)
-              << " A=[" << join_radices(fa) << "] B=[" << join_radices(fb) << "]"
-              << " | fwd A/B=" << std::setw(6) << mfwd
-              << " (A/ducc=" << a_ducc << " B/ducc=" << b_ducc << ")"
-              << " | rt A/B=" << std::setw(6) << mrt
-              << " | rounds=" << rounds << "x2 spread=" << std::setprecision(1)
-              << (spread * 100.0) << "%"
-              << "  <== " << verdict
-              << (any_wall ? "  [perf counters UNAVAILABLE: ratio is wall-clock, NOT trustworthy]" : "")
-              << "\n";
-    return true;
-}
-
-template<typename T>
 bool verify_size(std::size_t N, double tol) {
     std::vector<std::complex<T>> data(N);
     for (std::size_t i = 0; i < N; ++i)
@@ -848,231 +582,6 @@ bool verify_size(std::size_t N, double tol) {
 }
 
 template<typename T>
-void codelet_sweep(int reps, long inner, bool with_ducc) {
-    const char* prec = (sizeof(T) == 4) ? "f32" : "f64";
-    const double tol = default_accuracy_tol<T>();
-    for (const std::size_t N : admiral::detail::CODELET_CATALOG_SIZES) {
-        std::vector<std::complex<T>> data(N);
-        for (std::size_t i = 0; i < N; ++i)
-            data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
-
-        std::vector<std::complex<T>> buf(data);
-        admiral::detail::codelet_dispatch<T, true>(buf.data(), buf.data(), N);
-        const double l2 = l2_rel_error<T>(buf, reference_forward_dft<T>(data));
-        if (!(l2 <= tol)) {
-            std::cout << N << "," << prec << ",FAIL,l2=" << std::scientific << l2
-                      << std::defaultfloat << "\n";
-            continue;
-        }
-
-        volatile T sink = T(0);
-        const NbStat cs = nb_measure("codelet", reps, inner, [&]() {
-            std::copy(data.begin(), data.end(), buf.begin());
-            admiral::detail::codelet_dispatch<T, true>(buf.data(), buf.data(), N);
-            sink += buf[N / 2].real();
-        });
-        NbStat dc{0, 0, 0, 0};
-        if (with_ducc) {
-            dc = nb_measure("ducc", reps, inner, [&]() {
-                auto out = ducc0_forward_fft<T>(data);
-                sink += out[N / 2].real();
-            });
-        }
-        (void)sink;
-        const bool uc = cs.cyc > 0.0;
-        const double metric = uc ? cs.cyc : cs.us;
-        const double lgn = std::log2(double(N));
-        const double ratio = (with_ducc && uc && dc.cyc > 0.0) ? cs.cyc / dc.cyc
-                            : (with_ducc && dc.us > 0.0) ? cs.us / dc.us : 0.0;
-        std::cout << N << "," << prec << "," << (uc ? "cyc" : "wall")
-                  << std::fixed << std::setprecision(2)
-                  << "," << metric
-                  << "," << cs.us
-                  << "," << metric / double(N)
-                  << "," << metric / (double(N) * lgn)
-                  << "," << (with_ducc ? dc.cyc : 0.0)
-                  << std::setprecision(3) << "," << ratio
-                  << std::setprecision(1) << "," << (cs.err * 100.0) << "%"
-                  << std::scientific << std::setprecision(1) << "," << l2 << std::defaultfloat
-                  << (cs.err > bench::kStableMdape ? ",UNSTABLE" : "")
-                  << "\n";
-    }
-}
-
-template<typename T>
-void fs_split_sweep(const std::vector<std::size_t>& sizes, int reps) {
-    namespace d = admiral::detail;
-    const char* prec = (sizeof(T) == 4) ? "f32" : "f64";
-    const double tol = default_accuracy_tol<T>();
-    for (std::size_t N : sizes) {
-        const d::four_step_split def = d::choose_four_step_split(N);
-        if (!def.valid()) continue;
-        std::vector<std::complex<T>> data(N);
-        for (std::size_t i = 0; i < N; ++i)
-            data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
-        const auto ref = reference_forward_dft<T>(data);
-        for (std::size_t n1 = 2; n1 <= N / 2; ++n1) {
-            if (N % n1 != 0) continue;
-            const std::size_t n2 = N / n1;
-            if (n1 > 64 || n2 > 64) continue;
-            if (!d::is_codelet_catalog(n1) || !d::is_codelet_catalog(n2)) continue;
-            const auto tw = d::build_four_step_twiddles<T, true>(n1, n2);
-            std::vector<std::complex<T>> out(N), G(N);
-            d::four_step_execute<T, true>(data.data(), out.data(), n1, n2, tw.data(), G.data());
-            const double l2 = l2_rel_error<T>(out, ref);
-            if (!(l2 <= tol)) continue;
-            volatile T sink = T(0);
-            const NbStat s = nb_measure("fs", reps, 0, [&]() {
-                d::four_step_execute<T, true>(data.data(), out.data(), n1, n2, tw.data(), G.data());
-                sink += out[N / 2].real();
-            });
-            (void)sink;
-            const bool uc = s.cyc > 0.0;
-            std::cout << N << "," << prec << "," << n1 << "," << n2
-                      << std::fixed << std::setprecision(1)
-                      << "," << (uc ? s.cyc : s.us) << "," << s.us
-                      << "," << (s.err * 100.0)
-                      << "," << ((n1 == def.n1 && n2 == def.n2) ? 1 : 0) << "\n";
-        }
-    }
-}
-
-template<typename T>
-void decomp_report(const std::vector<std::size_t>& sizes) {
-    namespace d = admiral::detail;
-    const char* prec = (sizeof(T) == 4) ? "f32" : "f64";
-    for (std::size_t N : sizes) {
-        if (N < 2) continue;
-        d::plan_impl<T> plan(N, true);
-        const char* route = plan.route_name();
-        const d::four_step_split used = plan.four_step_split_used();
-
-        constexpr double INF = 1e30;
-        const d::four_step_split fs = d::choose_four_step_split(N);
-        const double fs_cost = fs.valid() ? d::gate_four_step_cost(fs.n1, fs.n2) : INF;
-        const bool smooth = admiral::detail::has_single_bit(N) || d::is_codelet_supported(N);
-        const double dif_cost = smooth ? d::fft_model_cyc<T>(N) : INF;
-        const double cod_cost = (N <= d::kFourStepLeafMax && d::is_codelet_catalog(N))
-                                    ? d::gate_leaf_cyc(N) : INF;
-        const double blue_cost = d::bluestein_exec_cost<T>(N);
-        const bool prime = d::ct_is_prime(static_cast<unsigned>(N));
-        const double rader_cost =
-            (prime && d::rader_supported(N)) ? d::rader_model_cost<T>(N) : INF;
-
-        struct C { double c; const char* name; } cands[] = {
-            {cod_cost, "codelet"}, {dif_cost, "iterative_dif"},
-            {fs_cost, "four_step"}, {rader_cost, "rader"}, {blue_cost, "bluestein"}};
-        const C* best = &cands[0];
-        for (const C& c : cands) if (c.c < best->c) best = &c;
-
-        const d::base_cost_entry meas = d::base_cost_for<T>(N);
-        const bool table_routed = meas.cyc >= 0.f;
-        const char* opt_route = best->name;
-        double meas_cyc = -1.0;
-        if (table_routed) {
-            switch (meas.form) {
-                case d::base_form::codelet:       opt_route = "codelet"; break;
-                case d::base_form::iterative_dif: opt_route = "iterative_dif"; break;
-                case d::base_form::good_thomas:   opt_route = "good_thomas"; break;
-                case d::base_form::four_step:         opt_route = "four_step"; break;
-                case d::base_form::four_step_batched: opt_route = "four_step_batched"; break;
-                case d::base_form::rader:             opt_route = "rader"; break;
-                case d::base_form::bluestein:         opt_route = "bluestein"; break;
-            }
-            meas_cyc = static_cast<double>(meas.cyc);
-        }
-
-        char split[48] = "-";
-        if (std::string(route).rfind("four_step", 0) == 0 && used.valid())
-            std::snprintf(split, sizeof split, "%zux%zu", used.n1, used.n2);
-        char opt[48] = "-";
-        if (std::string(opt_route) == "four_step" && fs.valid())
-            std::snprintf(opt, sizeof opt, "%zux%zu", fs.n1, fs.n2);
-
-        const bool mismatch = std::string(opt_route) != route
-            && !(std::string(opt_route) == "four_step"
-                 && std::string(route) == "four_step_batched");
-        auto fc = [](double v) {
-            if (v >= 1e29) return std::string("inf");
-            std::ostringstream os; os << std::fixed << std::setprecision(0) << v; return os.str();
-        };
-        std::cout << N << "," << prec << "," << route << "," << split
-                  << "," << opt_route << "," << opt
-                  << "," << fc(cod_cost) << "," << fc(dif_cost) << "," << fc(fs_cost)
-                  << "," << fc(rader_cost) << "," << fc(blue_cost)
-                  << "," << (meas_cyc < 0.0 ? std::string("-") : fc(meas_cyc))
-                  << (mismatch ? ",MISMATCH" : ",") << "\n";
-    }
-}
-
-template<typename T>
-void route_ab_dif_one(std::size_t N,
-                      const std::vector<unsigned>& factors_override,
-                      int rounds, int reps, long inner) {
-    const char* prec = (sizeof(T) == 4) ? "f32" : "f64";
-
-    std::vector<std::complex<T>> data(N);
-    for (std::size_t i = 0; i < N; ++i)
-        data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
-
-    const admiral::detail::dif_factor_plan dif_plan =
-        factors_override.empty()
-            ? admiral::detail::build_dif_factor_plan<T>(N)
-            : make_dif_factor_plan(factors_override);
-
-    const char* def_route = [&]() -> const char* {
-        admiral::detail::plan_impl<T> probe(N, true);
-        return probe.route_name();
-    }();
-
-    const std::string shape_str = std::to_string(N);
-    volatile T sink = T(0);
-
-    auto makeDefault = [&data, &sink, N]() {
-        auto fwd = std::make_shared<admiral::detail::plan_impl<T>>(N, true);
-        auto inv = std::make_shared<admiral::detail::plan_impl<T>>(N, false);
-        auto buf = std::make_shared<std::vector<std::complex<T>>>(N);
-        ab_engine e;
-        e.fwd = [&data, &sink, fwd, buf]() {
-            std::copy(data.begin(), data.end(), buf->begin());
-            fwd->execute(span(*buf));
-            sink += (*buf)[buf->size() / 2].real();
-        };
-        e.rt = [&data, &sink, fwd, inv, buf]() {
-            std::copy(data.begin(), data.end(), buf->begin());
-            fwd->execute(span(*buf));
-            inv->execute(span(*buf));
-            sink += (*buf)[buf->size() / 2].real();
-        };
-        return e;
-    };
-
-    auto makeDif = [&data, &sink, N, &dif_plan]() {
-        auto fwd = std::make_shared<admiral::detail::plan_impl<T>>(N, true,  1, &dif_plan);
-        auto inv = std::make_shared<admiral::detail::plan_impl<T>>(N, false, 1, &dif_plan);
-        auto buf = std::make_shared<std::vector<std::complex<T>>>(N);
-        ab_engine e;
-        e.fwd = [&data, &sink, fwd, buf]() {
-            std::copy(data.begin(), data.end(), buf->begin());
-            fwd->execute(span(*buf));
-            sink += (*buf)[buf->size() / 2].real();
-        };
-        e.rt = [&data, &sink, fwd, inv, buf]() {
-            std::copy(data.begin(), data.end(), buf->begin());
-            fwd->execute(span(*buf));
-            inv->execute(span(*buf));
-            sink += (*buf)[buf->size() / 2].real();
-        };
-        return e;
-    };
-
-    const std::string nameA = std::string("def[") + def_route + "]";
-    engine_ab_core("RABDIF", shape_str, prec, nameA.c_str(), "dif",
-                   makeDefault, makeDif, rounds, reps, inner);
-    (void)sink;
-}
-
-template<typename T>
 void base_cost_size(std::size_t N, int rounds, int reps, long inner) {
     namespace d = admiral::detail;
     using plan_t = d::plan_impl<T>;
@@ -1088,11 +597,12 @@ void base_cost_size(std::size_t N, int rounds, int reps, long inner) {
     const auto ref = reference_forward_dft<T>(data);
 
     struct Form { const char* name; rk kind; };
-    static constexpr Form kForms[] = {
-        {"codelet", rk::codelet},         {"iterative_dif", rk::iterative_dif},
-        {"good_thomas", rk::good_thomas}, {"four_step", rk::four_step},
-        {"four_step_batched", rk::four_step_batched},
-        {"rader", rk::rader},             {"bluestein", rk::bluestein}};
+    static constexpr Form kForms[] = {{"codelet", rk::codelet},
+                                      {"iterative_dif", rk::iterative_dif},
+                                      {"good_thomas", rk::good_thomas},
+                                      {"four_step", rk::four_step},
+                                      {"rader", rk::rader},
+                                      {"bluestein", rk::bluestein}};
     std::vector<Form> forms;
     for (const Form& f : kForms)
         if (plan_t::route_available(f.kind, N)) forms.push_back(f);
@@ -1163,197 +673,19 @@ void base_cost_size(std::size_t N, int rounds, int reps, long inner) {
     }
     (void)sink;
 }
-
-template<typename T>
-void chain_sweep(std::size_t N, int rounds, int reps, long inner, std::size_t max_chains) {
-    using plan_t = admiral::detail::plan_impl<T>;
-    namespace d      = admiral::detail;
-    const char* prec = sizeof(T) == 8 ? "f64" : "f32";
-
-    std::vector<unsigned> pool(d::dif_candidate_radices.begin(), d::dif_candidate_radices.end());
-    pool.insert(pool.end(), d::dif_generic_radices.begin(), d::dif_generic_radices.end());
-    std::vector<std::vector<unsigned>> chains;
-    std::vector<unsigned>              cur;
-    std::size_t                        enumerated = 0;
-    auto rec = [&](auto&& self, std::size_t rest) -> void {
-        if (rest == 1) {
-            ++enumerated;
-            if (const auto p = make_dif_factor_plan(cur); plan_t::dif_chain_shape_ok(N, p))
-                chains.push_back(cur);
-            return;
-        }
-        for (const unsigned r : pool)
-            if (rest % r == 0) { cur.push_back(r); self(self, rest / r); cur.pop_back(); }
-    };
-    rec(rec, N);
-    if (chains.empty()) {
-        std::cout << "CHAINSWEEP size= " << N << " prec=" << prec << " <== no runnable chain\n";
-        return;
-    }
-    const std::size_t found = chains.size();
-    if (found > max_chains) {
-        std::vector<std::vector<unsigned>> keep;
-        for (std::size_t i = 0; i < max_chains; ++i) keep.push_back(chains[i * found / max_chains]);
-        const d::dif_chain_list cands = d::dif_chain_candidates<T>(N);
-        for (std::size_t ci = 0; ci < cands.count; ++ci) {
-            const d::dif_factor_plan& fp = cands[ci];
-            std::vector<unsigned> c;
-            for (std::size_t i = 0; i < fp.count; ++i) c.push_back(static_cast<unsigned>(fp[i]));
-            if (!c.empty() && std::find(keep.begin(), keep.end(), c) == keep.end()
-                && std::find(chains.begin(), chains.end(), c) != chains.end())
-                keep.push_back(std::move(c));
-        }
-        chains.swap(keep);
-    }
-
-    if (rounds == 0) {
-        for (const auto& c : chains) {
-            const auto            fp = make_dif_factor_plan(c);
-            std::array<double, 9> col{};
-            double                fitted = 0.0;
-            std::size_t           n = N, veto = 0;
-            for (const unsigned r : c) {
-                const std::size_t ido = n / r;
-                if (ido > 1 && ido < xsimd::batch<T>::size) ++veto;
-                if constexpr (d::dif_surface_is_analytic<T>) {
-                    const std::size_t idx = d::dif_cost_index(r);
-                    const double      B =
-                        static_cast<double>(d::dif_pass_footprint_bytes<T>(N, r, ido));
-                    if (idx < d::dif_cost_radices.size()) {
-                        const double A = d::dif_surface_t<T>::arith[idx];
-                        if (ido == 1) { col[8] += 1.0; col[7] += A / double(N); }
-                        else {
-                            const double m =
-                                B <= 2048.0 * 1024.0 ? d::dif_interior_kernel_mult(r) : 1.0;
-                            col[0] += m;
-                            col[1] += std::sqrt(A) * m;
-                            if (ido < xsimd::batch<T>::size) col[2] += m / double(ido);
-                            col[6] += 1.0 / double(N);
-                        }
-                        if (B > 48.0 * 1024.0 && B <= 2048.0 * 1024.0) col[3] += 1.0;
-                        else if (B > 2048.0 * 1024.0) { col[4] += 1.0; col[5] += std::sqrt(A); }
-                    }
-                }
-                n /= r;
-            }
-            if constexpr (d::dif_surface_is_analytic<T>)
-                for (std::size_t i = 0; i < 9; ++i) fitted += d::dif_surface_t<T>::c[i] * col[i];
-            const double model = d::dif_chain_cost<T>(N, fp) / double(N);
-            std::cout << "CHAINMODEL size= " << N << " prec=" << prec
-                      << " chain=" << join_radices(c) << " model= " << std::fixed
-                      << std::setprecision(4) << model << " veto= " << veto << " res= "
-                      << (d::dif_surface_is_analytic<T> ? model - fitted : 0.0) << " col=";
-            for (const double v : col) std::cout << " " << std::setprecision(6) << v;
-            std::cout << std::defaultfloat << "\n";
-        }
-        return;
-    }
-
-    std::vector<std::complex<T>> data(N);
-    for (std::size_t i = 0; i < N; ++i)
-        data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
-    const auto   ref = reference_forward_dft<T>(data);
-    const double tol = default_accuracy_tol<T>();
-
-    struct Arm {
-        const std::vector<unsigned>*                  chain;
-        std::unique_ptr<plan_t>                       plan;
-        std::vector<std::complex<T>>                  buf;
-        double                                        cyc = std::numeric_limits<double>::max();
-        double                                        us  = std::numeric_limits<double>::max();
-        double                                        err = 1.0;
-    };
-    std::vector<Arm> arms;
-    arms.reserve(chains.size() + 1);
-    auto add = [&](const std::vector<unsigned>& c) {
-        const auto fp = make_dif_factor_plan(c);
-        Arm        a{&c, std::make_unique<plan_t>(N, true, 1, &fp), std::vector<std::complex<T>>(N)};
-        std::copy(data.begin(), data.end(), a.buf.begin());
-        a.plan->execute(span(a.buf));
-        if (l2_rel_error<T>(a.buf, ref) <= tol) arms.push_back(std::move(a));
-    };
-    for (const auto& c : chains) add(c);
-    if (arms.empty()) {
-        std::cout << "CHAINSWEEP size= " << N << " prec=" << prec << " <== all chains inaccurate\n";
-        return;
-    }
-    add(*arms.front().chain);
-    const std::size_t dup = arms.size() - 1;
-
-    volatile T sink = T(0);
-    for (auto& a : arms)
-        for (int w = 0; w < 3; ++w) {
-            std::copy(data.begin(), data.end(), a.buf.begin());
-            a.plan->execute(span(a.buf));
-            sink += a.buf[N / 2].real();
-        }
-    for (int r = 0; r < rounds; ++r)
-        for (std::size_t k = 0; k < arms.size(); ++k) {
-            Arm&         a  = arms[(k + static_cast<std::size_t>(r)) % arms.size()];
-            const NbStat st = nb_measure("chain_fwd", reps, inner, [&]() {
-                std::copy(data.begin(), data.end(), a.buf.begin());
-                a.plan->execute(span(a.buf));
-                sink += a.buf[N / 2].real();
-            });
-            if (st.cyc > 0.0 && st.cyc < a.cyc) { a.cyc = st.cyc; a.err = st.err; }
-            a.us = std::min(a.us, st.us);
-        }
-    (void)sink;
-
-    const double gamma = arms[dup].cyc > 0.0 ? arms[dup].cyc / arms[0].cyc : 0.0;
-    std::cout << "CHAINSWEEP-ENV size= " << N << " prec=" << prec
-              << " timed=" << arms.size() - 1 << " kept=" << chains.size()
-              << " runnable=" << found << " enumerated=" << enumerated << " gamma=" << std::fixed
-              << std::setprecision(3) << gamma << std::defaultfloat << "\n";
-    for (std::size_t i = 0; i < dup; ++i)
-        std::cout << "CHAIN size= " << N << " prec=" << prec
-                  << " chain=" << join_radices(*arms[i].chain) << " cyc= " << std::fixed
-                  << std::setprecision(1) << arms[i].cyc << " cpe= " << std::setprecision(4)
-                  << arms[i].cyc / static_cast<double>(N) << " ns= " << std::setprecision(1)
-                  << arms[i].us * 1000.0 << " err= " << std::setprecision(3) << arms[i].err
-                  << " model= " << std::setprecision(1)
-                  << d::dif_chain_cost<T>(N, make_dif_factor_plan(*arms[i].chain))
-                  << std::defaultfloat << "\n";
-}
-
-template<typename T>
-void model_dump(std::size_t lo, std::size_t hi) {
-    using plan_t = admiral::detail::plan_impl<T>;
-    namespace d      = admiral::detail;
-    const char* prec = sizeof(T) == 8 ? "f64" : "f32";
-    for (std::size_t N = lo; N <= hi; ++N) {
-        auto emit = [&](const char* form, double cyc) {
-            std::cout << "MODEL size= " << N << " prec=" << prec << " form=" << form
-                      << " cyc= " << std::fixed << std::setprecision(2) << cyc
-                      << std::defaultfloat << "\n";
-        };
-        if (N <= d::kFourStepLeafMax && d::is_codelet_catalog(N))
-            emit("codelet", d::gate_leaf_cyc(N));
-        if (plan_t::route_available(plan_t::route_kind::iterative_dif, N)) {
-            emit("iterative_dif", d::dif_chain_cost<T>(N, d::dif_elected_chain<T>(N)));
-        }
-        if (const auto s = d::choose_four_step_split(N); s.valid())
-            emit("four_step", d::gate_four_step_cost(s.n1, s.n2));
-        if (d::rader_supported(N))
-            emit("rader", d::rader_model_cost<T>(N));
-        emit("bluestein", d::bluestein_exec_cost<T>(N));
-    }
-}
-
 }
 
 int main(int argc, char** argv) {
     {
         bool verify = false;
         std::string v_prec = "both";
-        double tol_override = -1.0;
         std::vector<std::size_t> sizes;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--verify") verify = true;
         }
-        if (const auto v = find_arg(argc, argv, "--prec=")) v_prec = *v;
-        if (const auto v = find_arg_double(argc, argv, "--tol=")) tol_override = *v;
+        if (const auto v = find_arg(argc, argv, "--prec="))
+            v_prec = *v;
         if (const auto v = find_arg(argc, argv, "--sizes=", parse_size_list)) sizes = *v;
         if (verify) {
             if (sizes.empty()) {
@@ -1366,7 +698,7 @@ int main(int argc, char** argv) {
             bool ok = true;
             auto run = [&](auto tag) {
                 using T = decltype(tag);
-                const double tol = tol_override < 0.0 ? default_accuracy_tol<T>() : tol_override;
+                const double tol = default_accuracy_tol<T>();
                 for (std::size_t N : sizes) ok = verify_size<T>(N, tol) && ok;
             };
             if (v_prec == "f64" || v_prec == "both") run(double{});
@@ -1378,183 +710,73 @@ int main(int argc, char** argv) {
 
     {
         bool compare_nd_mode = false;
-        bool fail_on_lose = false;
         bool r2c = false;
-        bool robust = false;
         std::string cmp_prec = "both";
         int reps = 9;
-        int rounds = 7;
         int nthreads = 1;
         long inner = 0;
         std::vector<std::vector<std::size_t>> shapes;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
-            if (arg == "--compare-nd" || arg == "--compare-2d") compare_nd_mode = true;
-            else if (arg == "--r2c") r2c = true;
-            else if (arg == "--robust") robust = true;
-            else if (arg == "--fail-on-lose") fail_on_lose = true;
+            if (arg == "--compare-nd")
+                compare_nd_mode = true;
+            else if (arg == "--r2c")
+                r2c = true;
         }
         if (const auto v = find_arg(argc, argv, "--prec=")) cmp_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg_int(argc, argv, "--rounds=")) rounds = *v;
+        if (const auto v = find_arg_int(argc, argv, "--reps="))
+            reps = *v;
         if (const auto v = find_arg_int(argc, argv, "--nthreads=")) nthreads = *v;
         if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
         if (const auto v = find_arg(argc, argv, "--shapes=", parse_nd_shape_list)) shapes = *v;
         if (compare_nd_mode) {
             if (shapes.empty())
-                shapes = {{256, 256}, {512, 512}, {1024, 1024},
-                          {64, 64, 64}, {128, 128, 128},
-                          {60, 60}, {120, 120},
-                          {16, 256}, {256, 16}, {1024, 64},
-                          {8, 8, 8, 8}};
-            bool ok = true;
+                shapes = {{256, 256},      {512, 512}, {1024, 1024}, {64, 64, 64},
+                          {128, 128, 128}, {60, 60},   {120, 120},   {16, 256},
+                          {256, 16},       {1024, 64}, {8, 8, 8, 8}};
             auto run = [&](auto tag) {
                 using T = decltype(tag);
                 for (const auto& shape : shapes)
-                    ok = (robust
-                              ? (r2c ? compare_nd_r2c_robust<T>(shape, rounds, reps, inner, nthreads)
-                                     : compare_nd_robust<T>(shape, rounds, reps, inner, nthreads))
-                              : (r2c ? compare_nd_r2c<T>(shape, reps, inner, nthreads)
-                                     : compare_nd<T>(shape, reps, inner, nthreads))) && ok;
+                    r2c ? compare_nd_r2c<T>(shape, reps, inner, nthreads)
+                        : compare_nd<T>(shape, reps, inner, nthreads);
             };
             if (cmp_prec == "f64" || cmp_prec == "both") run(double{});
             if (cmp_prec == "f32" || cmp_prec == "both") run(float{});
-            return (fail_on_lose && !ok) ? 1 : 0;
-        }
-    }
-
-    {
-        bool overhead = false;
-        std::string ov_prec = "f64";
-        admiral::effort ov_eff = admiral::effort::estimate;
-        int reps = 9;
-        long inner = 0;
-        std::vector<std::vector<std::size_t>> shapes;
-        for (int i = 1; i < argc; ++i) {
-            const std::string arg = argv[i];
-            if (arg == "--overhead") overhead = true;
-            else if (arg.rfind("--effort=", 0) == 0) {
-                // Rejected rather than ignored like the flags above it: every other unknown value
-                // here shows up as missing output, while an unparsed effort silently falls back to
-                // the default and prints a full, plausible table taken under the wrong route policy.
-                const std::string v = arg.substr(9);
-                if (v == "measure") ov_eff = admiral::effort::measure;
-                else if (v == "auto" || v == "automatic") ov_eff = admiral::effort::automatic;
-                else if (v == "estimate") ov_eff = admiral::effort::estimate;
-                else {
-                    std::cerr << "admiral_benchmark: unknown --effort=" << v << "\n";
-                    return 1;
-                }
-            }
-        }
-        if (const auto v = find_arg(argc, argv, "--prec=")) ov_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (const auto v = find_arg(argc, argv, "--shapes=", parse_nd_shape_list)) shapes = *v;
-        if (overhead) {
-            if (shapes.empty())
-                shapes = {{4, 4, 4}, {8, 8, 8}, {16, 16}, {16, 16, 16}, {32, 32}};
-            bool ok = true;
-            auto run = [&](auto tag) {
-                using T = decltype(tag);
-                for (const auto& shape : shapes)
-                    ok = bench_execute_overhead<T>(shape, reps, inner, ov_eff) && ok;
-            };
-            if (ov_prec == "f64" || ov_prec == "both") run(double{});
-            if (ov_prec == "f32" || ov_prec == "both") run(float{});
-            return ok ? 0 : 1;
+            return 0;
         }
     }
 
     {
         bool compare = false;
-        bool fail_on_lose = false;
         std::string cmp_prec = "both";
         int reps = 9;
         int nthreads = 1;
         int adm_nthreads = 1;
-        admiral::effort adm_eff = admiral::effort::estimate;
         long inner = 0;
-        double tol_override = -1.0;
         std::vector<std::size_t> sizes;
-        std::vector<unsigned> factor_override;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
-            if (arg == "--compare") compare = true;
-            else if (arg == "--fail-on-lose") fail_on_lose = true;
-            else if (arg.rfind("--adm-effort=", 0) == 0) {
-                const std::string v = arg.substr(13);
-                adm_eff = v == "measure"                          ? admiral::effort::measure
-                          : (v == "auto" || v == "automatic")     ? admiral::effort::automatic
-                          : v == "estimate"                       ? admiral::effort::estimate
-                                                                  : throw std::invalid_argument(
-                                                                        "--adm-effort=" + v);
-            }
+            if (arg == "--compare")
+                compare = true;
         }
         if (const auto v = find_arg(argc, argv, "--prec=")) cmp_prec = *v;
         if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
         if (const auto v = find_arg_int(argc, argv, "--nthreads=")) nthreads = *v;
         if (const auto v = find_arg_int(argc, argv, "--adm-nthreads=")) adm_nthreads = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (const auto v = find_arg_double(argc, argv, "--tol=")) tol_override = *v;
-        if (const auto v = find_arg(argc, argv, "--sizes=", parse_size_list)) sizes = *v;
-        if (const auto v = find_arg(argc, argv, "--factors=", parse_radix_list))
-            factor_override = *v;
+        if (const auto v = find_arg_long(argc, argv, "--inner="))
+            inner = *v;
+        if (const auto v = find_arg(argc, argv, "--sizes=", parse_size_list))
+            sizes = *v;
         if (compare) {
             if (sizes.empty())
-                sizes = {2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,
-                         3,5,7,11,13,17,31,
-                         6,10,12,15,20,24,30,100,
-                         36,48,60,90,120,210,360,720,1000,2520,
-                         67,121,127,251};
-            bool ok = true;
+                sizes = {2,    4,    8,     16,    32,  64,   128,  256, 512, 1024, 2048,
+                         4096, 8192, 16384, 32768, 3,   5,    7,    11,  13,  17,   31,
+                         6,    10,   12,    15,    20,  24,   30,   100, 36,  48,   60,
+                         90,   120,  210,   360,   720, 1000, 2520, 67,  121, 127,  251};
             auto run = [&](auto tag) {
                 using T = decltype(tag);
-                const double tol = tol_override < 0.0 ? default_accuracy_tol<T>() : tol_override;
                 for (std::size_t N : sizes)
-                    ok = compare_min_of_n<T>(N, reps, inner,
-                                             factor_override.empty() ? nullptr : &factor_override,
-                                             tol, nthreads, adm_nthreads, adm_eff) && ok;
-            };
-            if (cmp_prec == "f64" || cmp_prec == "both") run(double{});
-            if (cmp_prec == "f32" || cmp_prec == "both") run(float{});
-            return (fail_on_lose && !ok) ? 1 : 0;
-        }
-    }
-
-    {
-        std::string ab_arg;
-        std::string cmp_prec = "both";
-        int reps = 9, rounds = 7;
-        long inner = 0;
-        double tol_override = -1.0;
-        if (const auto v = find_arg(argc, argv, "--factors-ab=")) ab_arg = *v;
-        if (const auto v = find_arg(argc, argv, "--prec=")) cmp_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg_int(argc, argv, "--rounds=")) rounds = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (const auto v = find_arg_double(argc, argv, "--tol=")) tol_override = *v;
-        if (!ab_arg.empty()) {
-            const auto colon = ab_arg.find(':');
-            if (colon == std::string::npos) {
-                std::cerr << "--factors-ab needs two ':'-separated factor lists\n";
-                return 1;
-            }
-            const auto fa = parse_radix_list(ab_arg.substr(0, colon));
-            const auto fb = parse_radix_list(ab_arg.substr(colon + 1));
-            const auto prod = [](const std::vector<unsigned>& f) {
-                std::size_t q = 1; for (unsigned r : f) q *= r; return q;
-            };
-            const std::size_t na = prod(fa), nb = prod(fb);
-            if (na != nb || na == 0) {
-                std::cerr << "--factors-ab: the two factorizations multiply to "
-                          << na << " vs " << nb << ", must match\n";
-                return 1;
-            }
-            auto run = [&](auto tag) {
-                using T = decltype(tag);
-                const double tol = tol_override < 0.0 ? default_accuracy_tol<T>() : tol_override;
-                compare_factors_ab<T>(na, fa, fb, rounds, reps, inner, tol);
+                    compare_min_of_n<T>(N, reps, inner, nthreads, adm_nthreads);
             };
             if (cmp_prec == "f64" || cmp_prec == "both") run(double{});
             if (cmp_prec == "f32" || cmp_prec == "both") run(float{});
@@ -1568,7 +790,6 @@ int main(int argc, char** argv) {
         std::string cmp_prec = "both";
         int reps = 9, rounds = 9;
         long inner = 0;
-        double tol_override = -1.0;
         std::vector<std::size_t> sizes;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
@@ -1577,19 +798,20 @@ int main(int argc, char** argv) {
         if (const auto v = find_arg(argc, argv, "--prec=")) cmp_prec = *v;
         if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
         if (const auto v = find_arg_int(argc, argv, "--rounds=")) rounds = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (const auto v = find_arg_double(argc, argv, "--tol=")) tol_override = *v;
+        if (const auto v = find_arg_long(argc, argv, "--inner="))
+            inner = *v;
         if (const auto v = find_arg(argc, argv, "--sizes=", parse_size_list)) sizes = *v;
         if (fftw_ab) {
             if (sizes.empty()) { std::cerr << "--fftw-ab needs --sizes=\n"; return 1; }
             auto run = [&](auto tag) {
                 using T = decltype(tag);
-                const double tol = tol_override < 0.0 ? default_accuracy_tol<T>() : tol_override;
+                const double tol = default_accuracy_tol<T>();
                 for (std::size_t N : sizes) {
                     std::vector<std::complex<T>> data(N), buf(N);
                     for (std::size_t i = 0; i < N; ++i)
                         data[i] = std::complex<T>(std::sin(T(i) * T(0.1)), std::cos(T(i) * T(0.1)));
                     admiral::detail::plan_impl<T> fwd(N, true), inv(N, false);
+                    const T inv_scale = admiral::detail::inv_extent<T>(N);
                     std::copy(data.begin(), data.end(), buf.begin());
                     fwd.execute(span(buf));
                     fftw_c2c<T> fftw(N);
@@ -1608,7 +830,7 @@ int main(int argc, char** argv) {
                             data_d[i] = std::complex<double>(static_cast<double>(data[i].real()),
                                                              static_cast<double>(data[i].imag()));
                         std::vector<std::complex<T>> rt(buf.begin(), buf.end());
-                        inv.execute(span(rt));
+                        inv.execute(span(rt), inv_scale);
                         l2 = l2_rel_error<T>(rt, data_d);
                         fl2 = l2_rel_error<T>(fftw.roundtrip(data), data_d);
                     }
@@ -1622,7 +844,8 @@ int main(int argc, char** argv) {
                         fwd.execute(data.data(), buf.data()); sink += buf[N / 2].real(); }); };
                     auto t_fft_rt = [&]() { return nb_measure("fab_r", reps, inner, [&]() {
                         std::copy(data.begin(), data.end(), buf.begin());
-                        fwd.execute(span(buf)); inv.execute(span(buf));
+                        fwd.execute(span(buf));
+                        inv.execute(span(buf), inv_scale);
                         sink += buf[N / 2].real(); }); };
                     auto t_ftw_fwd = [&]() { return nb_measure("fab_wf", reps, inner, [&]() {
                         sink += fftw.forward_into(data)[N / 2].real(); }); };
@@ -1630,7 +853,8 @@ int main(int argc, char** argv) {
                         sink += fftw.roundtrip(data)[N / 2].real(); }); };
                     for (int w = 0; w < 3; ++w) {
                         std::copy(data.begin(), data.end(), buf.begin());
-                        fwd.execute(span(buf)); inv.execute(span(buf));
+                        fwd.execute(span(buf));
+                        inv.execute(span(buf), inv_scale);
                         sink += fftw.roundtrip(data)[N / 2].real();
                     }
                     std::vector<double> fr, rr;
@@ -1667,235 +891,6 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-
-    {
-        std::string ca_arg;
-        std::string cmp_prec = "both";
-        int reps = 9, rounds = 15;
-        long inner = 0;
-        double tol_override = -1.0;
-        if (const auto v = find_arg(argc, argv, "--cost-audit=")) ca_arg = *v;
-        if (const auto v = find_arg(argc, argv, "--prec=")) cmp_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg_int(argc, argv, "--rounds=")) rounds = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (const auto v = find_arg_double(argc, argv, "--tol=")) tol_override = *v;
-        if (!ca_arg.empty()) {
-            const auto colon = ca_arg.find(':');
-            const std::size_t N = std::strtoul(ca_arg.substr(0, colon).c_str(), nullptr, 10);
-            std::vector<unsigned> cand;
-            if (colon != std::string::npos) cand = parse_radix_list(ca_arg.substr(colon + 1));
-            auto fmt = [](const std::vector<unsigned>& f) {
-                std::string s;
-                for (std::size_t i = 0; i < f.size(); ++i) { if (i) s += '-'; s += std::to_string(f[i]); }
-                return s.empty() ? std::string("none") : s;
-            };
-            auto run = [&](auto tag) {
-                using T = decltype(tag);
-                const auto p = admiral::detail::build_dif_factor_plan<T>(N);
-                std::vector<unsigned> dp(p.radices.begin(),
-                                         p.radices.begin()
-                                             + static_cast<std::ptrdiff_t>(p.count));
-                std::cout << (sizeof(T) == 8 ? "f64" : "f32") << " N=" << N
-                          << " closed-form-DP=" << fmt(dp);
-                if (!cand.empty()) std::cout << " candidate=" << fmt(cand);
-                std::cout << "\n";
-                if (!cand.empty()) {
-                    const double tol = tol_override < 0.0 ? default_accuracy_tol<T>() : tol_override;
-                    compare_factors_ab<T>(N, dp, cand, rounds, reps, inner, tol);
-                }
-            };
-            if (cmp_prec == "f64" || cmp_prec == "both") run(double{});
-            if (cmp_prec == "f32" || cmp_prec == "both") run(float{});
-            return 0;
-        }
-    }
-
-    {
-        std::string range, md_prec = "both";
-        if (const auto v = find_arg(argc, argv, "--model-dump=")) range = *v;
-        if (const auto v = find_arg(argc, argv, "--prec=")) md_prec = *v;
-        if (!range.empty()) {
-            const auto dash = range.find('-');
-            const std::size_t lo = std::stoul(range.substr(0, dash));
-            const std::size_t hi = dash == std::string::npos ? lo
-                                                            : std::stoul(range.substr(dash + 1));
-            if (md_prec == "f64" || md_prec == "both") model_dump<double>(lo, hi);
-            if (md_prec == "f32" || md_prec == "both") model_dump<float>(lo, hi);
-            return 0;
-        }
-    }
-
-    {
-        std::vector<std::size_t> sizes;
-        std::string              cs_prec = "both";
-        int                      reps = 9, rounds = 7;
-        long                     inner = 0;
-        std::size_t              max_chains = 96;
-        if (const auto v = find_arg(argc, argv, "--chain-sweep=", parse_size_list)) sizes = *v;
-        if (const auto v = find_arg(argc, argv, "--prec=")) cs_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg_int(argc, argv, "--rounds=")) rounds = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (const auto v = find_arg_size(argc, argv, "--max-chains=")) max_chains = *v;
-        if (!sizes.empty()) {
-            for (const std::size_t N : sizes) {
-                if (cs_prec == "f64" || cs_prec == "both") chain_sweep<double>(N, rounds, reps, inner, max_chains);
-                if (cs_prec == "f32" || cs_prec == "both") chain_sweep<float>(N, rounds, reps, inner, max_chains);
-            }
-            return 0;
-        }
-    }
-
-    {
-        std::string pass_arg;
-        std::string pp = "f64";
-        bool last = false;
-        int reps = 13;
-        long inner = 0, perf_iters = 0;
-        for (int i = 1; i < argc; ++i) {
-            const std::string arg = argv[i];
-            if (arg == "--last") last = true;
-        }
-        if (const auto v = find_arg(argc, argv, "--pass=")) pass_arg = *v;
-        if (const auto v = find_arg(argc, argv, "--prec=")) pp = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (const auto v = find_arg_long(argc, argv, "--perf-iters=")) perf_iters = *v;
-        if (!pass_arg.empty()) {
-            const auto f = parse_radix_list(pass_arg);
-            if (f.size() != 3) {
-                std::cerr << "--pass needs IP,ido,l1 (3 comma/dash-separated values)\n";
-                return 1;
-            }
-            const unsigned IP = f[0];
-            const std::size_t ido = f[1], l1 = f[2];
-            if (last || ido == 1) {
-                if (pp == "f32") pass_microbench<float>(IP, 1, l1, true, reps, inner, perf_iters);
-                else             pass_microbench<double>(IP, 1, l1, true, reps, inner, perf_iters);
-            } else {
-                if (pp == "f32") pass_microbench<float>(IP, ido, l1, false, reps, inner, perf_iters);
-                else             pass_microbench<double>(IP, ido, l1, false, reps, inner, perf_iters);
-            }
-            return 0;
-        }
-    }
-
-    {
-        bool csweep = false;
-        std::string cs_prec = "both";
-        int reps = 12;
-        long inner = 0;
-        bool with_ducc = true;
-        for (int i = 1; i < argc; ++i) {
-            const std::string arg = argv[i];
-            if (arg == "--codelet-sweep") csweep = true;
-            else if (arg == "--no-ducc") with_ducc = false;
-        }
-        if (const auto v = find_arg(argc, argv, "--prec=")) cs_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (csweep) {
-            std::cout << "size,prec,metric,cyc,us,cyc_per_n,cyc_per_nlogn,ducc_cyc,ratio,err,l2\n";
-            if (cs_prec == "f64" || cs_prec == "both") codelet_sweep<double>(reps, inner, with_ducc);
-            if (cs_prec == "f32" || cs_prec == "both") codelet_sweep<float>(reps, inner, with_ducc);
-            return 0;
-        }
-    }
-
-    {
-        bool ssweep = false;
-        std::string sp = "both";
-        int reps = 12;
-        std::vector<std::size_t> sizes;
-        for (int i = 1; i < argc; ++i) {
-            const std::string arg = argv[i];
-            if (arg == "--fs-split-sweep") ssweep = true;
-        }
-        if (const auto v = find_arg(argc, argv, "--prec=")) sp = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg(argc, argv, "--sizes=", parse_size_list)) sizes = *v;
-        if (ssweep) {
-            if (sizes.empty())
-                for (std::size_t n = 65; n <= 512; ++n) sizes.push_back(n);
-            std::cout << "size,prec,n1,n2,cyc,us,err,def\n";
-            if (sp == "f64" || sp == "both") fs_split_sweep<double>(sizes, reps);
-            if (sp == "f32" || sp == "both") fs_split_sweep<float>(sizes, reps);
-            return 0;
-        }
-    }
-
-    {
-        bool report = false;
-        std::string rp_prec = "both";
-        std::vector<std::size_t> sizes;
-        for (int i = 1; i < argc; ++i) {
-            const std::string arg = argv[i];
-            if (arg == "--decomp-report") report = true;
-            else if (arg.rfind("--sizes=", 0) == 0) sizes = parse_size_list(arg.substr(8));
-            else if (arg.rfind("--range=", 0) == 0) {
-                const std::string r = arg.substr(8);
-                const auto dash = r.find('-');
-                const std::size_t lo = std::stoul(r.substr(0, dash));
-                const std::size_t hi = std::stoul(r.substr(dash + 1));
-                for (std::size_t n = lo; n <= hi; ++n) sizes.push_back(n);
-            }
-        }
-        if (const auto v = find_arg(argc, argv, "--prec=")) rp_prec = *v;
-        if (report) {
-            if (sizes.empty())
-                for (std::size_t n = 2; n <= 2048; ++n) sizes.push_back(n);
-            std::cout << "N,prec,planner_route,split,model_best_route,opt_split,"
-                         "cod,dif,fs,rader,blue,meas,flag\n";
-            if (rp_prec == "f64" || rp_prec == "both") decomp_report<double>(sizes);
-            if (rp_prec == "f32" || rp_prec == "both") decomp_report<float>(sizes);
-            return 0;
-        }
-    }
-
-    {
-        bool factor_sweep = false;
-        std::string sweep_prec = "both";
-        int reps = 9;
-        std::vector<std::size_t> sizes;
-        std::vector<unsigned> factor_override;
-        for (int i = 1; i < argc; ++i) {
-            const std::string arg = argv[i];
-            if (arg == "--factor-sweep") factor_sweep = true;
-        }
-        if (const auto v = find_arg(argc, argv, "--prec=")) sweep_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg(argc, argv, "--sizes=", parse_size_list)) sizes = *v;
-        if (const auto v = find_arg(argc, argv, "--factors=", parse_radix_list))
-            factor_override = *v;
-        if (factor_sweep) {
-            if (sizes.empty()) {
-                std::cerr << "--factor-sweep requires --sizes=a,b,c\n";
-                return 2;
-            }
-            if (!(sweep_prec == "f32" || sweep_prec == "f64" || sweep_prec == "both")) {
-                std::cerr << "--prec must be f32, f64, or both\n";
-                return 2;
-            }
-            std::cout << "size,prec,radices,fft_fwd_us,fft_rt_us,ducc_fwd_us,ducc_rt_us,fwd_ratio,rt_ratio,err,l2err,status\n";
-            if (!factor_override.empty()) {
-                if (sweep_prec == "f64" || sweep_prec == "both") {
-                    for (std::size_t N : sizes) factor_sweep_size<double>(N, factor_override, reps);
-                }
-                if (sweep_prec == "f32" || sweep_prec == "both") {
-                    for (std::size_t N : sizes) factor_sweep_size<float>(N, factor_override, reps);
-                }
-                return 0;
-            }
-            if (sweep_prec == "f64" || sweep_prec == "both") {
-                factor_sweep_precision<double>(sizes, reps);
-            }
-            if (sweep_prec == "f32" || sweep_prec == "both") {
-                factor_sweep_precision<float>(sizes, reps);
-            }
-            return 0;
-        }
-    }
 
     {
         std::string bc_arg;
@@ -1938,28 +933,6 @@ int main(int argc, char** argv) {
             if (bc_prec == "f64" || bc_prec == "both") run(double{});
             if (bc_prec == "f32" || bc_prec == "both") run(float{});
             if (bc_saved) std::cout.rdbuf(bc_saved);
-            return 0;
-        }
-    }
-
-    {
-        std::size_t rab_dif_N = 0;
-        std::string cmp_prec = "both";
-        int reps = 15, rounds = 15;
-        long inner = 0;
-        std::vector<unsigned> factors_override;
-        if (const auto v = find_arg_size(argc, argv, "--route-ab-dif=")) rab_dif_N = *v;
-        if (const auto v = find_arg(argc, argv, "--prec=")) cmp_prec = *v;
-        if (const auto v = find_arg_int(argc, argv, "--reps=")) reps = *v;
-        if (const auto v = find_arg_int(argc, argv, "--rounds=")) rounds = *v;
-        if (const auto v = find_arg_long(argc, argv, "--inner=")) inner = *v;
-        if (const auto v = find_arg(argc, argv, "--factors=", parse_radix_list))
-            factors_override = *v;
-        if (rab_dif_N > 0) {
-            if (cmp_prec == "f64" || cmp_prec == "both")
-                route_ab_dif_one<double>(rab_dif_N, factors_override, rounds, reps, inner);
-            if (cmp_prec == "f32" || cmp_prec == "both")
-                route_ab_dif_one<float>(rab_dif_N, factors_override, rounds, reps, inner);
             return 0;
         }
     }

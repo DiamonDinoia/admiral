@@ -103,11 +103,10 @@ Checks:
   - 'cert-dcl50-cpp'
   - 'cert-dcl58-cpp'
   - '-cert-err33-c'
-  # OFF: the tree ignores exactly two classes of stdio return, both deliberately. One is
-  # the fputs/fprintf calls in debug.hpp (a trace that fails to print must not change
-  # what the program computes). The other is fclose on the read-only sysfs stream in
-  # cache.hpp. Enabling it adds `[[maybe_unused]] auto _ =` at eight sites and finds
-  # no defect.
+  # OFF: seven sites ignore a stdio return, deliberately. cache.hpp has fclose twice on a
+  # read-only sysfs stream and one snprintf. thread_pool.hpp and fftw_compat.cpp have fprintf
+  # and fputs diagnostics to stderr. Enabling it adds `[[maybe_unused]] auto _ =` at seven
+  # sites and finds no defect.
   - 'cert-err52-cpp'
   - 'cert-err60-cpp'
   - 'cert-flp30-c'

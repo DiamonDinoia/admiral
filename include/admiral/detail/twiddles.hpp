@@ -463,18 +463,6 @@ template<typename T>
     }
 }
 
-template<typename T>
-[[nodiscard]] inline double dif_chain_cost(std::size_t N, const dif_factor_plan& p) {
-    double      total = 0.0;
-    std::size_t n     = N;
-    for (std::size_t i = 0; i < p.count; ++i) {
-        total += dif_is_generic_radix(p[i]) ? dif_generic_stage_cost<T>(N, n, p[i])
-                                           : dif_stage_cost<T>(N, n, p[i]);
-        n /= p[i];
-    }
-    return total;
-}
-
 enum class dif_fuse : std::uint8_t { plain = 0, f2head, f2tail, f3head, f3tail };
 
 using dif_fused_pair_set = std::integer_sequence<std::size_t, 4, 5, 8>;
@@ -664,7 +652,7 @@ template<typename T>
 
 // The base planner's contract: a generic radix sits in a middle pass and its ido fills a
 // vector tile. Every route outside the odd-prime class keeps this contract; measured
-// (odd-review Check 5, 465/555/615-class): generic-first chains lose 1.05-3.6x to it.
+// (465/555/615-class): generic-first chains lose 1.05-3.6x to it.
 template<typename T>
 [[nodiscard]] inline bool dif_chain_shape_strict_ok(std::size_t N, const dif_factor_plan& p) {
     if (p.count == 0) return false;

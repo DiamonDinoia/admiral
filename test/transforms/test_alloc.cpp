@@ -9,8 +9,12 @@
 #include <admiral/admiral.hpp>
 #include <admiral/detail/cache.hpp>
 #include <admiral/detail/dd_fft.hpp>
+#include <admiral/detail/four_step_large.hpp>
 #include <admiral/detail/scratch.hpp>
 
+#include "utils/reference.hpp"
+
+#include <algorithm>
 #include <atomic>
 #include <complex>
 #include <cstddef>
@@ -18,6 +22,7 @@
 #include <cstdlib>
 #include <new>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -251,3 +256,43 @@ TEST_CASE("scratch seam pairs alloc and free across the allocator line", "[alloc
         admiral::detail::scratch_free(p, kAlign);
     }
 }
+
+#if ADM_THREADS
+// Callers on several threads share one plan, each with a pool of its own. Every caller must get
+// the result of the serial transform, so no caller may write to state of the plan.
+TEST_CASE("concurrent execute_ws callers match the serial transform", "[alloc][scratch][threads]") {
+    using admiral::detail::four_step_large_plan;
+    using admiral::detail::thread_pool;
+    constexpr std::size_t N = std::size_t{1} << 18;
+    constexpr unsigned callers = 4, rounds = 8;
+    const four_step_large_plan<double> fsp(N, true);
+    std::vector<std::vector<std::complex<double>>> in, want;
+    for (unsigned t = 0; t < callers; ++t) {
+        in.push_back(make_input<double>(N, 0xC0 + t));
+        want.emplace_back(N);
+        fsp.execute(in[t].data(), want[t].data(), 1.0, nullptr);
+    }
+    std::atomic<unsigned> ready{0};
+    std::vector<double> worst(callers, 0.0);
+    std::vector<std::thread> th;
+    th.reserve(callers);
+    for (unsigned t = 0; t < callers; ++t)
+        th.emplace_back([&, t] {
+            thread_pool pool(2);
+            std::vector<std::complex<double>> got(N);
+            ready.fetch_add(1);
+            while (ready.load() < callers) {
+            }
+            for (unsigned r = 0; r < rounds; ++r) {
+                fsp.execute(in[t].data(), got.data(), 1.0, &pool);
+                worst[t] = std::max(worst[t], relerrtwonorm(want[t], got));
+            }
+        });
+    for (auto& x : th)
+        x.join();
+    for (unsigned t = 0; t < callers; ++t) {
+        CAPTURE(t);
+        CHECK(worst[t] <= fft_tol<double>());
+    }
+}
+#endif

@@ -38,6 +38,7 @@ jobs:
             # benchmark/ or scripts/ cannot move its own numbers.
             rm -rf pr/benchmark pr/scripts
             cp -r base/benchmark base/scripts pr/
+            # Same configure line as perf-master.yml. It stays inline: the PR must not edit it.
             cmake -S $side -B build-$side -G Ninja -DCMAKE_BUILD_TYPE=Release \
               -DADM_TARGET_ARCH=x86-64-v3 -DADM_BUILD_TESTS=OFF -DCMAKE_CXX_COMPILER=g++-14
             cmake --build build-$side

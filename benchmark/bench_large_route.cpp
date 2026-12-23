@@ -505,8 +505,7 @@ int run_cells(const Cfg& cfg, const std::vector<std::size_t>& sizes, std::FILE* 
         const char* stream = "na";
         std::string elected_name = timed->route_name();
         if (elected_name == "four_step_large") {
-            admiral::detail::large_split sp = admiral::detail::choose_fused_large_split<T>(n);
-            if (!sp.valid()) sp = admiral::detail::choose_large_split(n);
+            const admiral::detail::large_split sp = admiral::detail::large_plan_split<T>(n);
             stream = admiral::detail::four_step_stream_ok<T>(
                          dst.get(), sp.n2, n * sizeof(std::complex<T>))
                          ? "1"

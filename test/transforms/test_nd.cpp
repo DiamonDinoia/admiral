@@ -10,13 +10,12 @@
 #include <admiral/detail/simd_swizzle.hpp>
 
 #include <array>
-#include <complex>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <optional>
 #include <random>
 #include <vector>
 #if !defined(_WIN32)
@@ -52,7 +51,7 @@ void check_forward_analytical(std::array<std::size_t, Dim> shape, unsigned seed)
     }
 
     auto out = in;
-    admiral::forward(out.data(), shape);
+    admiral::plan<T>(shape).forward(out.data());
 
     std::size_t K_flat = 0;
     for (std::size_t d = 0; d < Dim; ++d)
@@ -70,8 +69,8 @@ void check_roundtrip(std::array<std::size_t, Dim> shape, unsigned seed) {
     const auto in = make_input<T>(n, seed);
 
     auto out = in;
-    admiral::forward(out.data(), shape);
-    admiral::inverse(out.data(), shape);
+    admiral::plan<T>(shape).forward(out.data());
+    admiral::plan<T>(shape).inverse(out.data(), admiral::detail::inv_extent<T>(n));
 
     const double tol = fft_tol<T>();
     INFO("round-trip Dim=" << Dim << " Ntot=" << n);
@@ -84,7 +83,7 @@ void check_parseval(std::array<std::size_t, Dim> shape, unsigned seed) {
     const auto in = make_input<T>(n, seed);
 
     auto out = in;
-    admiral::forward(out.data(), shape);
+    admiral::plan<T>(shape).forward(out.data());
 
     INFO("Dim=" << Dim);
     require_parseval<T>(in, out, n);
@@ -95,7 +94,7 @@ void check_r2c_analytical(std::array<std::size_t, Dim> shape) {
     const std::size_t n = shape_product(shape);
     std::vector<T> in(n, T(1));
     std::vector<std::complex<T>> out(cplx_count(shape));
-    admiral::forward(in.data(), out.data(), shape);
+    admiral::plan_r2c<T>(shape).forward(in.data(), out.data());
 
     std::vector<std::complex<T>> expected(out.size(), std::complex<T>(T(0), T(0)));
     expected[0] = std::complex<T>(static_cast<T>(n), T(0));
@@ -109,9 +108,10 @@ void check_r2c_roundtrip(std::array<std::size_t, Dim> shape, unsigned seed) {
     const auto in = make_real_input<T>(n, seed);
 
     std::vector<std::complex<T>> spec(cplx_count(shape));
-    admiral::forward(in.data(), spec.data(), shape);
+    admiral::plan_r2c<T>(shape).forward(in.data(), spec.data());
     std::vector<T> back(n);
-    admiral::inverse(spec.data(), back.data(), shape);
+    admiral::plan_r2c<T>(shape).inverse(spec.data(), back.data(),
+                                        admiral::detail::inv_extent<T>(n));
 
     INFO("r2c round-trip Dim=" << Dim << " Ntot=" << n);
     require_close(back, in, fft_tol<T>());
@@ -207,21 +207,22 @@ TEST_CASE("2D 16384-long strided f64 axis vs analytical", "[nd][2d]") {
     check_roundtrip<double, 2>({16384, 4}, 322);
 }
 
-TEMPLATE_TEST_CASE("1D via nd_plan matches legacy 1D FFT", "[nd][1d]", float, double) {
+TEMPLATE_TEST_CASE("1D plan in place matches out of place", "[nd][1d]", float, double) {
     using T = TestType;
     for (std::size_t N : {std::size_t{8}, std::size_t{16}, std::size_t{7},
                           std::size_t{13}, std::size_t{31}, std::size_t{60}}) {
         const auto in = make_input<T>(N, admiral::detail::width_cast<unsigned>(N + 100));
 
-        std::vector<std::complex<T>> legacy(N);
-        admiral::forward<T>(admiral::span<const std::complex<T>>(in), admiral::span(legacy));
+        const admiral::plan<T> p(N);
+        std::vector<std::complex<T>> out_of_place(N);
+        p.forward(in.data(), out_of_place.data());
 
-        auto nd = in;
-        admiral::forward(nd.data(), {N});
+        auto in_place = in;
+        p.forward(in_place.data());
 
         const double tol = fft_tol<T>();
         INFO("Dim=1 N=" << N);
-        require_close(nd, legacy, tol);
+        require_close(in_place, out_of_place, tol);
     }
 }
 
@@ -297,8 +298,8 @@ TEMPLATE_TEST_CASE("r2c tile rows match the half spectrum of c2c", "[nd][r2c]", 
         std::vector<C> got(rows * nh), full(rows * n), want(rows * nh);
         for (std::size_t i = 0; i < x.size(); ++i) full[i] = C(x[i], T(0));
         const std::array<std::size_t, 2> shape{rows, n};
-        admiral::forward(x.data(), got.data(), shape);
-        admiral::forward(full.data(), shape);
+        admiral::plan_r2c<T>(shape).forward(x.data(), got.data());
+        admiral::plan<T>(shape).forward(full.data());
         for (std::size_t r = 0; r < rows; ++r)
             for (std::size_t k = 0; k < nh; ++k) want[r * nh + k] = full[r * n + k];
         INFO("n=" << n);
@@ -333,7 +334,7 @@ TEMPLATE_TEST_CASE("Runtime nd_execute matches compile-time nd_plan", "[nd][disp
         const auto in = make_input<T>(n, seed);
 
         auto a = in;
-        admiral::forward(a.data(), shape);
+        admiral::plan<T>(shape).forward(a.data());
 
         auto b = in;
         const std::size_t dims[2] = {shape[0], shape[1]};
@@ -354,8 +355,7 @@ TEMPLATE_TEST_CASE("Runtime nd_execute matches compile-time nd_plan", "[nd][disp
 TEMPLATE_TEST_CASE("fast2d rank-2 path is bit-identical to the general nd_execute",
                    "[nd][dispatch]", float, double) {
     using T = TestType;
-    auto check_2d = [](std::array<std::size_t, 2> shape, unsigned seed, bool forward,
-                       std::optional<T> fct = std::nullopt) {
+    auto check_2d = [](std::array<std::size_t, 2> shape, unsigned seed, bool forward, T fct) {
         const std::size_t n = shape[0] * shape[1];
         const auto in = make_input<T>(n, seed);
 
@@ -363,25 +363,30 @@ TEMPLATE_TEST_CASE("fast2d rank-2 path is bit-identical to the general nd_execut
         const admiral::span<const std::size_t> sp(shape.data(), 2);
         admiral::detail::nd_runtime_plan<T> fast(sp, forward);
         admiral::detail::nd_runtime_plan<T> general(sp, forward, 1, admiral::effort::estimate,
-                                                    false, nullptr, 0, false);
+                                                    false, nullptr, false);
         REQUIRE(fast.uses_fast2d());
         REQUIRE_FALSE(general.uses_fast2d());
 
-        const T* const fp = fct ? &*fct : nullptr;
         auto a = in;
-        fast.execute(a.data(), fp);
+        fast.execute(a.data(), fct);
         auto b = in;
-        general.execute(b.data(), fp);
+        general.execute(b.data(), fct);
         REQUIRE(std::memcmp(a.data(), b.data(), n * sizeof(std::complex<T>)) == 0);
     };
+    // The default split (1/n1 and 1/n0 per axis), and fct 1, a custom factor of the inverse.
+    const auto both = [&](std::array<std::size_t, 2> shape, unsigned seed, bool forward) {
+        check_2d(shape, seed, forward,
+                 admiral::detail::default_transform_fct<T>(forward, shape[0] * shape[1]));
+        check_2d(shape, seed, forward, T(1));
+    };
     for (const bool forward : {true, false}) {
-        check_2d({16, 16}, 91, forward);
+        both({16, 16}, 91, forward);
         // A sanitizer build trims the codelet catalog at 16, and a row extent outside the
         // catalog has no codelet_dispatch_many run, which fast2d admission requires.
         if constexpr (admiral::detail::is_codelet_catalog(20)) {
-            check_2d({12, 20}, 92, forward);
+            both({12, 20}, 92, forward);
         }
-        check_2d({8, 15}, 93, forward);
+        both({8, 15}, 93, forward);
     }
     // A custom factor rides the innermost axis through make_scale_plan; the fast path must
     // reproduce that split exactly.
@@ -394,6 +399,31 @@ TEMPLATE_TEST_CASE("fast2d rank-2 path is bit-identical to the general nd_execut
     admiral::detail::nd_runtime_plan<T> f3(
         admiral::span<const std::size_t>(shape3.data(), 3), true);
     REQUIRE_FALSE(f3.uses_fast2d());
+}
+
+// The out-of-place row pass takes the batch codelet at every catalog length
+// (batch_takes_codelet), as the in-place pass does. f32 47 runs the cost-node route in a single
+// transform, so a row pass that follows the route moves the bits. nd_runtime_plan is built
+// here directly so that the test TU, not the library, holds the code under test.
+TEMPLATE_TEST_CASE("nd out-of-place rows take the batch codelet", "[nd][oop]", float, double) {
+    using T = TestType;
+    for (const bool forward : {true, false})
+        for (const std::size_t len : {13u, 16u, 47u}) {
+            if (!admiral::detail::batch_takes_codelet(len))
+                continue;
+            CAPTURE(len, forward);
+            const std::array<std::size_t, 2> shape{5, len};
+            const admiral::span<const std::size_t> sp(shape.data(), 2);
+            const admiral::detail::nd_runtime_plan<T> pl(sp, forward, 1, admiral::effort::estimate,
+                                                         false, nullptr, false);
+            const auto in = make_input<T>(5 * len, 0x2Fu);
+            auto ip = in;
+            std::vector<std::complex<T>> oop(in.size());
+            const T fct = admiral::detail::default_transform_fct<T>(forward, 5 * len);
+            pl.execute(ip.data(), fct);
+            pl.execute(in.data(), oop.data(), fct);
+            REQUIRE(std::memcmp(ip.data(), oop.data(), in.size() * sizeof(std::complex<T>)) == 0);
+        }
 }
 
 // Rule 4: `src == dst` may pick a store strategy, never the arithmetic. Catalog row lengths
@@ -410,8 +440,8 @@ TEMPLATE_TEST_CASE("N-D out-of-place bits equal in-place bits", "[nd][plan][oop]
         std::size_t n = 1;
         for (const std::size_t d : shape) n *= d;
         for (const std::size_t nthreads : {std::size_t{1}, std::size_t{4}}) {
-            for (const std::optional<T> fct : {std::optional<T>{}, std::optional<T>{T(0.25)}}) {
-                CAPTURE(shape, nthreads, fct.has_value());
+            for (const T fct : {T(1), T(0.25), admiral::detail::inv_extent<T>(n)}) {
+                CAPTURE(shape, nthreads, fct);
                 const auto in = make_input<T>(n, 0x00Bu);
                 const admiral::plan<T> pl(shape, {nthreads, admiral::effort::estimate});
                 std::vector<std::complex<T>> oop(n);
@@ -442,28 +472,15 @@ TEMPLATE_TEST_CASE("Unified plan<T> handles N-D via runtime shape", "[nd][plan]"
         p.forward(a.data());
 
         auto ref = in;
-        admiral::forward(ref.data(), shape);
+        admiral::plan<T>(shape).forward(ref.data());
         require_close(a, ref, fft_tol<T>());
 
-        p.inverse(a.data());
+        p.inverse(a.data(), admiral::detail::inv_extent<T>(n));
         require_close(a, in, fft_tol<T>());
     };
     check_2d({16, 16}, 71);
     check_2d({12, 20}, 72);
     check_2d({8, 8}, 73);
-
-    {
-        const std::size_t N = 64;
-        const auto in = make_input<T>(N, 74);
-
-        admiral::plan<T> p(N);
-        auto a = in;
-        p.forward(admiral::span<std::complex<T>>(a.data(), N));
-
-        std::vector<std::complex<T>> legacy(N);
-        admiral::forward<T>(admiral::span<const std::complex<T>>(in), admiral::span(legacy));
-        require_close(a, legacy, fft_tol<T>());
-    }
 }
 
 TEMPLATE_TEST_CASE("choose_line_route narrow-run criterion", "[nd][route]", float, double) {
@@ -531,42 +548,18 @@ TEMPLATE_TEST_CASE("choose_line_route page-strip gate is 2W", "[nd][route]", flo
     }
 }
 
-TEMPLATE_TEST_CASE("real_run_copy copies exactly its run", "[nd][swizzle]", float, double) {
-    using T = TestType;
-    constexpr std::size_t W = xsimd::batch<T>::size;
-
-    std::vector<T> src(3 * W);
-    for (std::size_t i = 0; i < src.size(); ++i) src[i] = T(i + 1);
-
-    bool saw_full = false, saw_masked = false;
-    for (std::size_t n = 0; n <= 2 * W; ++n) {
-        CAPTURE(n, W);
-        const auto cp = admiral::detail::real_run_copy<T>::make(n);
-        saw_full |= cp.full;
-        saw_masked |= cp.masked;
-        REQUIRE(cp.full == (n >= W));
-
-        std::vector<T> dst(3 * W, T(-1));
-        cp(src.data(), dst.data());
-        for (std::size_t i = 0; i < n; ++i) REQUIRE(dst[i] == src[i]);
-        for (std::size_t i = n; i < dst.size(); ++i) REQUIRE(dst[i] == T(-1));
-    }
-    REQUIRE(saw_full);
-    REQUIRE(saw_masked);
-}
-
 TEMPLATE_TEST_CASE("N-D plans honour the measuring efforts", "[nd][effort]", float, double) {
     using T = TestType;
     const std::array<std::size_t, 2> shape{40, 24};
     const std::size_t Ntot = shape[0] * shape[1];
     const auto in = make_input<T>(Ntot, 0xE770u);
 
-    for (const admiral::effort eff : {admiral::effort::automatic, admiral::effort::measure}) {
+    for (const admiral::effort eff : {admiral::effort::measure}) {
         CAPTURE(int(eff));
         admiral::plan<T> p(shape, {0, eff});
         std::vector<std::complex<T>> v = in;
         p.forward(v.data(), v.data());
-        p.inverse(v.data(), v.data());
+        p.inverse(v.data(), v.data(), admiral::detail::inv_extent<T>(Ntot));
         require_close(v, in, fft_tol<T>());
     }
 }
@@ -717,82 +710,79 @@ TEMPLATE_TEST_CASE("2D page-wide transposed columns match the reference DFT poin
     }
 }
 
-// nd_col_block floors the col_dif tile row at kColDifMinRowBytes once the array does not fit L3.
-// 4096 x 4096 x 64 fires on every host; the second shape sits at half this host's L3 and must not.
-TEMPLATE_TEST_CASE("col_dif tile row run is floored when the array does not fit L3",
-                   "[nd][col_dif]", float, double) {
+// nd_col_block sizes the col_dif tile row; each section pins one law of the sizing.
+TEMPLATE_TEST_CASE("col_dif tile sizing laws", "[nd][col_dif]", float, double) {
     using T = TestType;
     using admiral::detail::col_budget_block;
     using admiral::detail::nd_col_block;
     constexpr std::size_t W = xsimd::batch<T>::size;
     constexpr std::size_t elem = sizeof(std::complex<T>);
-    constexpr std::size_t floor_elems = admiral::detail::kColDifMinRowBytes / elem;
-    // 4096 x 4096 x 64 elements overflow a 32-bit size_t and no 32-bit process holds the array.
-    constexpr std::size_t big_runs = sizeof(std::size_t) > 4 ? 64 : 8;
-    const std::size_t big = nd_col_block<T>(4096, 4096, 1, big_runs, true, true);
-    INFO("big " << big << ", floor " << floor_elems);
-    REQUIRE(big >= floor_elems);
-    REQUIRE(big % W == 0);
-    REQUIRE(big <= 4096);
 
-    const std::size_t l3 = admiral::detail::cpu_cache().l3;
-    const std::size_t run_len = std::max<std::size_t>(W, l3 / (2 * 4096 * elem) / W * W);
-    const std::size_t budget = col_budget_block<T>(4096, 1);
-    const std::size_t unfloored =
-        budget < W ? std::min(run_len, W) : std::min(budget - budget % W, run_len);
-    REQUIRE(nd_col_block<T>(4096, run_len, 1, 1, true, true) == unfloored);
-}
+    // The tile row is floored at kColDifMinRowBytes once the array does not fit L3.
+    // 4096 x 4096 x 64 fires on every host; the second shape sits at half this host's L3 and
+    // must not.
+    SECTION("the row run is floored when the array does not fit L3") {
+        constexpr std::size_t floor_elems = admiral::detail::kColDifMinRowBytes / elem;
+        // 4096 x 4096 x 64 elements overflow a 32-bit size_t and no 32-bit process holds the array.
+        constexpr std::size_t big_runs = sizeof(std::size_t) > 4 ? 64 : 8;
+        const std::size_t big = nd_col_block<T>(4096, 4096, 1, big_runs, true, true);
+        INFO("big " << big << ", floor " << floor_elems);
+        REQUIRE(big >= floor_elems);
+        REQUIRE(big % W == 0);
+        REQUIRE(big <= 4096);
 
-// Past W columns the scratch tile is a multiple of W: the remainder of a run that is not a multiple
-// of W takes a last tile of its own. A col codelet tile has no scratch and keeps the whole run.
-// At len 32 both the budget tile and the L1 scratch tile hold 3 * W columns on every host.
-TEMPLATE_TEST_CASE("col_dif scratch tile is a multiple of W once the run is wider than W",
-                   "[nd][col_dif]", float, double) {
-    using T = TestType;
-    using admiral::detail::nd_col_block;
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    constexpr std::size_t len = 32;
-    REQUIRE(admiral::detail::col_budget_block<T>(len, 1) >= 3 * W);
-    REQUIRE(admiral::detail::cpu_cache().l1d / (4 * sizeof(T) * len) >= 3 * W);
-    for (std::size_t run = 1; run <= 3 * W; ++run) {
-        const std::size_t bt = nd_col_block<T>(len, run, 1, 1, true, true);
-        INFO("run " << run << ", tile " << bt);
-        REQUIRE(bt == (run > W ? run - run % W : run));
-        REQUIRE(nd_col_block<T>(len, run, 1, 1, false, true) == run);
+        const std::size_t l3 = admiral::detail::cpu_cache().l3;
+        const std::size_t run_len = std::max<std::size_t>(W, l3 / (2 * 4096 * elem) / W * W);
+        const std::size_t budget = col_budget_block<T>(4096, 1);
+        const std::size_t unfloored =
+            budget < W ? std::min(run_len, W) : std::min(budget - budget % W, run_len);
+        REQUIRE(nd_col_block<T>(4096, run_len, 1, 1, true, true) == unfloored);
     }
-}
 
-// An l2_resident in-place array whose run of scratch would pass half the L2 keeps the col_dif
-// scratch in L1 (W columns at least). Out of place the same lines touch twice the bytes, which
-// here pass half the L2, so the tile stays at the budget. The run is the widest multiple of W
-// whose array fits half the L2. A run whose array and scratch (6 * sizeof(T) * len bytes per
-// column) fit half the L2 keeps the whole run.
-TEMPLATE_TEST_CASE("col_dif tile keeps its scratch in L1 only when it pushes the array out of L2",
-                   "[nd][col_dif]", float, double) {
-    using T = TestType;
-    using admiral::detail::nd_col_block;
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    constexpr std::size_t len = 256, elem = sizeof(std::complex<T>);
-    const admiral::detail::cache_bytes& cc = admiral::detail::cpu_cache();
-    const std::size_t run = cc.l2 / 2 / (len * elem) / W * W;
-    REQUIRE(run > W);
-    REQUIRE(admiral::detail::l2_resident(len * run * elem));
-    REQUIRE(!admiral::detail::l2_resident(2 * len * run * elem));
-    const std::size_t l1_cols = std::max(W, cc.l1d / (4 * sizeof(T) * len));
-    const std::size_t ip = nd_col_block<T>(len, run, 1, 1, true, true);
-    const std::size_t oop = nd_col_block<T>(len, run, 1, 1, true, false);
-    const std::size_t two_runs = nd_col_block<T>(len, run, 1, 2, true, true);
-    const std::size_t small = cc.l2 / 2 / (6 * sizeof(T) * len) / W * W;
-    REQUIRE(small > l1_cols);
-    const std::size_t small_ip = nd_col_block<T>(len, small, 1, 1, true, true);
-    INFO("run " << run << ", in place " << ip << ", out of place " << oop << ", L1 columns "
-                << l1_cols << ", two runs " << two_runs << ", small run " << small << ", tile "
-                << small_ip);
-    REQUIRE(ip <= l1_cols);
-    REQUIRE(ip % W == 0);
-    REQUIRE(oop > ip);
-    REQUIRE(two_runs == oop);
-    REQUIRE(small_ip == small);
+    // Past W columns the scratch tile is a multiple of W: the remainder of a run that is not a
+    // multiple of W takes a last tile of its own. A col codelet tile has no scratch and keeps the
+    // whole run. At len 32 both the budget tile and the L1 scratch tile hold 3 * W columns on
+    // every host.
+    SECTION("the scratch tile is a multiple of W once the run is wider than W") {
+        constexpr std::size_t len = 32;
+        REQUIRE(admiral::detail::col_budget_block<T>(len, 1) >= 3 * W);
+        REQUIRE(admiral::detail::cpu_cache().l1d / (4 * sizeof(T) * len) >= 3 * W);
+        for (std::size_t run = 1; run <= 3 * W; ++run) {
+            const std::size_t bt = nd_col_block<T>(len, run, 1, 1, true, true);
+            INFO("run " << run << ", tile " << bt);
+            REQUIRE(bt == (run > W ? run - run % W : run));
+            REQUIRE(nd_col_block<T>(len, run, 1, 1, false, true) == run);
+        }
+    }
+
+    // An l2_resident in-place array whose run of scratch would pass half the L2 keeps the col_dif
+    // scratch in L1 (W columns at least). Out of place the same lines touch twice the bytes, which
+    // here pass half the L2, so the tile stays at the budget. The run is the widest multiple of W
+    // whose array fits half the L2. A run whose array and scratch (6 * sizeof(T) * len bytes per
+    // column) fit half the L2 keeps the whole run.
+    SECTION("the scratch stays in L1 only when the tile pushes the array out of L2") {
+        constexpr std::size_t len = 256;
+        const admiral::detail::cache_bytes& cc = admiral::detail::cpu_cache();
+        const std::size_t run = cc.l2 / 2 / (len * elem) / W * W;
+        REQUIRE(run > W);
+        REQUIRE(admiral::detail::l2_resident(len * run * elem));
+        REQUIRE(!admiral::detail::l2_resident(2 * len * run * elem));
+        const std::size_t l1_cols = std::max(W, cc.l1d / (4 * sizeof(T) * len));
+        const std::size_t ip = nd_col_block<T>(len, run, 1, 1, true, true);
+        const std::size_t oop = nd_col_block<T>(len, run, 1, 1, true, false);
+        const std::size_t two_runs = nd_col_block<T>(len, run, 1, 2, true, true);
+        const std::size_t small = cc.l2 / 2 / (6 * sizeof(T) * len) / W * W;
+        REQUIRE(small > l1_cols);
+        const std::size_t small_ip = nd_col_block<T>(len, small, 1, 1, true, true);
+        INFO("run " << run << ", in place " << ip << ", out of place " << oop << ", L1 columns "
+                    << l1_cols << ", two runs " << two_runs << ", small run " << small << ", tile "
+                    << small_ip);
+        REQUIRE(ip <= l1_cols);
+        REQUIRE(ip % W == 0);
+        REQUIRE(oop > ip);
+        REQUIRE(two_runs == oop);
+        REQUIRE(small_ip == small);
+    }
 }
 
 // 2048^2 at f64 is 64 MiB: on a host with less L3 the col_dif axis runs with the floored tile
@@ -856,7 +846,7 @@ TEMPLATE_TEST_CASE("N-D out-of-place catalog rows match the reference DFT", "[nd
         auto ref = reference_nd(out, shape, false);
         for (auto& v : ref) v /= static_cast<T>(n);
         std::vector<std::complex<T>> back(n);
-        p.inverse(out.data(), back.data());
+        p.inverse(out.data(), back.data(), admiral::detail::inv_extent<T>(n));
         require_close(back, ref, fft_tol<T>());
 
         auto fwd2 = reference_nd(in, shape, true);
@@ -866,50 +856,3 @@ TEMPLATE_TEST_CASE("N-D out-of-place catalog rows match the reference DFT", "[nd
         require_close(out2, fwd2, fft_tol<T>());
     }
 }
-
-#if !defined(_WIN32)
-// The debug level is plan-time state: a plan built with debug > 0 traces on every execute
-// form, fast1d and fast2d shapes included. Each shape is the one that skips the trace when the
-// fast path ignores the level, so the REQUIRE on the trace line fails if that path is taken.
-TEMPLATE_TEST_CASE("nd_runtime_plan traces on the fast shapes when built with debug",
-                   "[nd][debug]", float, double) {
-    using T = TestType;
-    for (const std::vector<std::size_t>& shape :
-         {std::vector<std::size_t>{16}, std::vector<std::size_t>{16, 16}}) {
-        CAPTURE(shape);
-        const admiral::span<const std::size_t> sp(shape);
-        std::size_t n = 1;
-        for (const std::size_t e : shape) n *= e;
-        const auto in = make_input<T>(n, 71);
-        const admiral::detail::nd_runtime_plan<T> quiet(sp, true);
-        const admiral::detail::nd_runtime_plan<T> loud(sp, true, 1, admiral::effort::estimate,
-                                                       false, nullptr, 1);
-        if (shape.size() == 2) REQUIRE(quiet.uses_fast2d());
-
-        char path[] = "/tmp/admiral_dbg_XXXXXX";
-        const int fd = mkstemp(path);
-        REQUIRE(fd >= 0);
-        std::fflush(stderr);
-        const int saved = dup(STDERR_FILENO);
-        dup2(fd, STDERR_FILENO);
-        auto a = in, b = in;
-        std::vector<std::complex<T>> c(n);
-        quiet.execute(a.data());
-        const std::size_t quiet_bytes = static_cast<std::size_t>(lseek(fd, 0, SEEK_CUR));
-        loud.execute(b.data());
-        const std::size_t in_place_bytes = static_cast<std::size_t>(lseek(fd, 0, SEEK_CUR));
-        loud.execute(in.data(), c.data());
-        const std::size_t oop_bytes = static_cast<std::size_t>(lseek(fd, 0, SEEK_CUR));
-        std::fflush(stderr);
-        dup2(saved, STDERR_FILENO);
-        close(saved);
-        close(fd);
-        unlink(path);
-
-        REQUIRE(quiet_bytes == 0);
-        REQUIRE(in_place_bytes > 0);
-        REQUIRE(oop_bytes > in_place_bytes);
-        REQUIRE(std::memcmp(a.data(), b.data(), n * sizeof(std::complex<T>)) == 0);
-    }
-}
-#endif

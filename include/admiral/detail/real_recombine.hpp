@@ -181,13 +181,12 @@ inline void r2c_even_recombine(const std::complex<T>* z, const std::complex<T>* 
     if ((M & 1) == 0) Xr[M / 2] = r2c_even_bin(zm, zm, tw[M / 2]);
 }
 
-// The 1 / M scale of the length-M inverse c2c goes here, so the caller runs the c2c with a
-// scale of 1. Unscaled, the c2c of a bin near the type maximum can overflow in its
-// intermediate sums while its output is finite.
-template <typename T>
+// The output scale h goes here, so the caller runs the length-M inverse c2c with a scale of 1.
+// h = 1 / (2 * M) gives the normalized c2r. Unscaled, the c2c of a bin near the type maximum
+// can overflow in its intermediate sums while its output is finite.
+template<typename T>
 inline void c2r_even_recombine(const std::complex<T>* X, const std::complex<T>* tw,
-                               std::complex<T>* Z, std::size_t M) {
-    const T h = T(0.5) * inv_extent<T>(M);
+                               std::complex<T>* Z, std::size_t M, T h) {
     // Edge bins: the imaginary parts of DC and Nyquist are ignored, matching
     // pocketfft's c2r. The spectrum input stays read-only for direct feeds.
     Z[0] = c2r_even_bin(std::complex<T>(X[0].real(), T(0)),
@@ -204,7 +203,6 @@ inline void c2r_even_recombine(const std::complex<T>* X, const std::complex<T>* 
     }
     if ((M & 1) == 0) Z[M / 2] = c2r_even_bin(zm, zm, tw[M / 2], h);
 }
-
 }
 }
 

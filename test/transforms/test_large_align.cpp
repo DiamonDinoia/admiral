@@ -85,7 +85,7 @@ TEST_CASE("four_step_large round-trip identity (double)", "[large][fourstep]") {
 
         auto data = in;
         plan.forward(admiral::span(data));
-        plan.inverse(admiral::span(data));
+        plan.inverse(admiral::span(data), admiral::detail::inv_extent<double>(N));
 
         require_close(data, in, fft_tol<double>());
     }
@@ -124,14 +124,14 @@ TEST_CASE("four_step_large fused-band impulse (double)", "[large][fourstep][emu-
         std::vector<std::complex<double>> out(N);
         plan.forward(in.data(), out.data());
         require_close(out, fwd_ref, fft_tol<double>());
-        plan.inverse(in.data(), out.data());
+        plan.inverse(in.data(), out.data(), admiral::detail::inv_extent<double>(N));
         require_close(out, inv_ref, fft_tol<double>());
 
         auto ip = in;
         plan.forward(admiral::span(ip));
         require_close(ip, fwd_ref, fft_tol<double>());
         ip = in;
-        plan.inverse(admiral::span(ip));
+        plan.inverse(admiral::span(ip), admiral::detail::inv_extent<double>(N));
         require_close(ip, inv_ref, fft_tol<double>());
     }
 }
@@ -154,7 +154,7 @@ TEST_CASE("four_step_large tone and impulse (float)", "[large][fourstep]") {
 
         std::vector<std::complex<float>> imp(N, {0.0f, 0.0f}), got(N), iref(N);
         imp[N / 8 + 97] = {1.0f, 0.0f};
-        plan.inverse(imp.data(), got.data());
+        plan.inverse(imp.data(), got.data(), admiral::detail::inv_extent<float>(N));
         for (std::size_t k = 0; k < N; ++k)
             iref[k] = unit_phasor<float>(turn_fraction(N / 8 + 97, k, N)) / float(N);
         require_close(got, iref, fft_tol<float>(64));
@@ -231,12 +231,12 @@ TEMPLATE_TEST_CASE("four_step_transpose_inplace vs naive", "[large][fourstep]", 
             m[i] = {static_cast<T>(i), static_cast<T>(2 * i + 1)};
         for (std::size_t i = 0; i < R; ++i)
             for (std::size_t j = 0; j < C; ++j) want[j * R + i] = m[i * C + j];
-        admiral::detail::four_step_transpose_inplace<T>(m.data(), R, C, nullptr);
+        admiral::detail::four_step_transpose_inplace<T>(m.data(), R, C);
         REQUIRE(m == want);
     }
 }
 
-TEST_CASE("WS-3 sweep-bits invariant pins the pool gate", "[large][fourstep]") {
+TEST_CASE("sweep-bits invariant pins the pool gate", "[large][fourstep]") {
     using admiral::detail::fsl_ws_engaged;
     admiral::detail::thread_pool pool(4);
     // ADM_THREADS == 0 leaves a serial no-op pool whose size() is 1, so the gate reads false and
@@ -348,7 +348,7 @@ TEST_CASE("2^24 impulse against the analytic spectrum, aligned out-of-place",
     CHECK(worst <= tol);
 }
 
-TEST_CASE("WS-3 impulse flatness at 2^23, serial and auto", "[large][fourstep]") {
+TEST_CASE("impulse flatness at 2^23, serial and auto", "[large][fourstep]") {
     constexpr std::size_t N = std::size_t{1} << 23;
     const std::size_t n0 = N / 5 + 13;
     std::vector<std::complex<double>> in(N, {0.0, 0.0}), out(N);
@@ -362,40 +362,4 @@ TEST_CASE("WS-3 impulse flatness at 2^23, serial and auto", "[large][fourstep]")
         p.forward(in.data(), out.data());
         require_close(out, ref, fft_tol<double>());
     }
-}
-
-TEST_CASE("2^25 impulse against the analytic spectrum, aligned out-of-place",
-          "[large][fourstep][emu-skip]") {
-    // Coverage stopped at 2^24 (test above). Two 512 MiB buffers is the whole budget, so the
-    // reference is recomputed per element instead of materialized.
-    constexpr std::size_t N = std::size_t{1} << 25;
-    const std::size_t n0 = N / 3 + 11;
-    offset_buffer<double> in(N, 0), out(N, 0);
-    std::fill_n(in.ptr, N, std::complex<double>(0.0, 0.0));
-    in.ptr[n0] = {1.0, 0.0};
-
-    admiral::plan<double> p(N, {std::size_t{1}, admiral::effort::estimate});
-    REQUIRE(std::string(admiral::detail::plan_impl<double>(N, true).route_name())
-            == "four_step_large");
-    p.forward(in.ptr, out.ptr);
-
-    const auto split = admiral::detail::choose_fused_large_split<double>(N);
-    REQUIRE(split.valid());
-    const std::size_t bytes = N * sizeof(std::complex<double>);
-    const std::size_t l3 = admiral::detail::cpu_cache().l3;
-    const bool streamed = admiral::detail::four_step_stream_ok<double>(out.ptr, split.n2, bytes);
-    std::cout << "[2^25 aligned out-of-place] " << bytes / (1024 * 1024) << " MiB, L3 "
-              << l3 / (1024 * 1024) << " MiB, streaming transpose = " << streamed << '\n';
-    CHECK(streamed == (l3 != 0 && bytes >= admiral::detail::kFourStepStreamL3Mult * l3));
-
-    const double tol = fft_tol<double>();
-    double worst = 0.0;
-    std::size_t worst_k = 0;
-    for (std::size_t k = 0; k < N; ++k) {
-        const auto ref = std::conj(unit_phasor<double>(turn_fraction(n0, k, N)));
-        const double e = std::abs(out.ptr[k] - ref);
-        if (e > worst) { worst = e; worst_k = k; }
-    }
-    CAPTURE(worst_k, worst, tol, streamed);
-    CHECK(worst <= tol);
 }

@@ -59,6 +59,7 @@ endif()
 add_executable(admiral_fit_cost_model tools/fit_cost_model.cpp)
 target_include_directories(admiral_fit_cost_model PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/include ${ADM_GENERATED_INCLUDE_DIR})
+target_link_libraries(admiral_fit_cost_model PRIVATE xsimd poet::poet)
 target_compile_features(admiral_fit_cost_model PRIVATE cxx_std_20)
 set_target_properties(admiral_fit_cost_model PROPERTIES POSITION_INDEPENDENT_CODE OFF)
 

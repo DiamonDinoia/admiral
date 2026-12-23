@@ -77,7 +77,7 @@ endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         # Measured 2026-10-26, gcc 14.2 at x86-64-v3, medians of 3 on the five slowest
-        # Debug TUs (memory/admiral/compile-cost/2026-10-26-g2-flags.md). At -Og -g
+        # Debug TUs. At -Og -g
         # -fno-var-tracking-assignments the summed CPU of those TUs is 170.7 s. At 6
         # parallel jobs the peak RSS is 12.30 GiB. The GH Debug job runs cmake --build
         # build with no explicit parallel level (ci.yml), so ninja runs its default of 6

@@ -24,8 +24,9 @@ int main(void) {
         x[i].imag = sin(phase);
     }
 
+    const size_t n = N;
     adm_plan p;
-    adm_status s = adm_plan_1d(&p, N, NULL);
+    adm_status s = adm_plan_nd(&p, &n, 1, NULL);
     if (s != ADM_SUCCESS) { printf("plan: %s\n", adm_error_string(s)); return 1; }
     if (adm_plan_size(p) != N) { puts("plan_size wrong"); return 1; }
 
@@ -58,8 +59,20 @@ int main(void) {
     if (worst > tol) rc = 1;
 
     /* Errors are statuses, not aborts. */
-    if (adm_plan_1d(&p, 0, NULL) == ADM_SUCCESS) { puts("zero size accepted"); rc = 1; }
-    if (adm_forward(NULL, N, NULL) != ADM_ERROR_NULL_POINTER) { puts("null not rejected"); rc = 1; }
+    const size_t zero = 0;
+    if (adm_plan_nd(&p, &zero, 1, NULL) == ADM_SUCCESS) {
+        puts("zero size accepted");
+        rc = 1;
+    }
+    {
+        adm_plan q = NULL;
+        if (adm_plan_nd(&q, &n, 1, NULL) != ADM_SUCCESS ||
+            adm_plan_execute_forward(q, NULL) != ADM_ERROR_NULL_POINTER) {
+            puts("null not rejected");
+            rc = 1;
+        }
+        adm_plan_destroy(q);
+    }
 
     free(x);
     puts(rc ? "FAIL" : "ok");

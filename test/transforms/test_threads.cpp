@@ -79,8 +79,8 @@ bool any_spawned_pinned(const std::vector<int>& before, const std::vector<int>& 
 }
 
 // Interposition witness: thread_pool pins workers via sched_setaffinity(pid=0) with a
-// single-cpu mask, exactly when the pool's `pin` flag was forwarded. Deterministic for
-// one-shot plans whose pool dies with the call, where a /proc sample races the exit.
+// single-cpu mask, exactly when the pool's `pin` flag was forwarded. Deterministic where a
+// /proc sample races the pool exit.
 std::atomic<std::size_t> pin_witnesses{0};
 }  // namespace
 
@@ -229,7 +229,7 @@ TEST_CASE("threaded unfused four_step_large agrees across nthreads (double)",
     auto b = in;
     p4.forward(admiral::span(b));
     require_close(b, a, forecast_tol<double>(N));
-    p4.inverse(admiral::span(b));
+    p4.inverse(admiral::span(b), admiral::detail::inv_extent<double>(N));
     require_close(b, in, forecast_tol<double>(N));
 }
 
@@ -251,9 +251,9 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
           "[threads]") {
     using admiral::detail::dhat_cyc;
     using admiral::detail::has_single_bit;
-    using admiral::detail::kAutoSerialElems;
     using admiral::detail::kPocketOnsetCyc;
     using admiral::detail::kPocketTierCyc;
+    using admiral::detail::kThreadMinElems;
     using admiral::detail::resolve_nthreads;
     using admiral::detail::sat_elems;
     using admiral::detail::wake_family_for;
@@ -288,11 +288,11 @@ TEST_CASE("resolve_nthreads wake law: serial floor, knee, pocket, pow2, cap, poo
     }
     REQUIRE(wake_family_for(32, 16).P == 128);
 
-    REQUIRE(resolve_nthreads(0, kAutoSerialElems - 1, 3, 1e9, 1, 0) == 1);
+    REQUIRE(resolve_nthreads(0, kThreadMinElems - 1, 3, 1e9, 1, 0) == 1);
     REQUIRE(resolve_nthreads(0, std::size_t{1} << 30, 0, 1e9, 1, 0) == 1);
 
     REQUIRE(resolve_nthreads(3) == 3);
-    REQUIRE(resolve_nthreads(3, kAutoSerialElems - 1, 0, 0, 0, 1) == 3);
+    REQUIRE(resolve_nthreads(3, kThreadMinElems - 1, 0, 0, 0, 1) == 3);
 
     for (std::size_t lg = 15; lg < 34; ++lg)
         for (const std::size_t K : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{5}})
@@ -625,8 +625,8 @@ TEST_CASE("options::pin_threads pinned plans reproduce unpinned bits", "[threads
     // batch shape guarantees a pool forms for nthreads=2, so the option-to-pool hop runs.
     const std::vector<std::size_t> shape = {64, 512};
     const auto in = make_input<double>(64 * 512, 0xB175u);
-    const admiral::options unpinned{2, admiral::effort::estimate, 0, false};
-    const admiral::options pinned{2, admiral::effort::estimate, 0, true};
+    const admiral::options unpinned{2, admiral::effort::estimate, false};
+    const admiral::options pinned{2, admiral::effort::estimate, true};
     auto a = in, b = in;
     admiral::plan<double> pa(shape, unpinned), pb(shape, pinned);
     pa.forward(a.data());
@@ -650,7 +650,7 @@ TEST_CASE("options::pin_threads reaches the large-route pool on a 1-D plan",
     // f64 four_step_large is elected from n=2^15 at nthreads=2 on the probed host; 2^20 sits
     // well inside that range regardless of nthreads.
     constexpr std::size_t N = std::size_t{1} << 20;
-    const admiral::options opts{2, admiral::effort::estimate, 0, /*pin_threads=*/true};
+    const admiral::options opts{2, admiral::effort::estimate, /*pin_threads=*/true};
 
     const auto before = live_tids();
     admiral::plan<double> p(N, opts);
@@ -662,10 +662,10 @@ TEST_CASE("options::pin_threads reaches the large-route pool on a 1-D plan",
 #endif  // __linux__
 
 #if defined(__linux__)
-TEST_CASE("options::pin_threads reaches the r2c/c2r one-shot pool", "[threads][poolpin]") {
-    // The one-shot forward/inverse build an nd_real_plan whose pool pins its worker only if
-    // the call site forwards opts.pin_threads; bits can't see a scheduling-only bug and the
-    // pool dies with the call, so count pinning syscalls instead of sampling /proc.
+TEST_CASE("options::pin_threads reaches the plan_r2c pool", "[threads][poolpin]") {
+    // A plan_r2c builds an nd_real_plan whose pool pins its worker only if the call site
+    // forwards opts.pin_threads; bits can't see a scheduling-only bug and each plan here dies
+    // after one call, so count pinning syscalls instead of sampling /proc.
     using admiral::detail::pool_pin_cpus;
     if (pool_pin_cpus().empty()) {
         WARN("pool pinning unavailable here (pool_pin_cpus() reports no cores); skipped");
@@ -673,20 +673,44 @@ TEST_CASE("options::pin_threads reaches the r2c/c2r one-shot pool", "[threads][p
     }
     // nthreads=2: the plan's pool spawns exactly one worker.
     const std::vector<std::size_t> shape = {64, 512};
-    const admiral::options opts{2, admiral::effort::estimate, 0, /*pin_threads=*/true};
+    const admiral::options opts{2, admiral::effort::estimate, /*pin_threads=*/true};
     std::vector<double> in(64 * 512, 1.0);
     std::vector<std::complex<double>> spec(64 * (512 / 2 + 1));
     std::vector<double> out(in.size());
 
     const std::size_t before_fwd = pin_witnesses.load(std::memory_order_relaxed);
-    admiral::forward(in.data(), spec.data(), shape, opts);
+    admiral::plan_r2c<double>(shape, opts).forward(in.data(), spec.data());
     REQUIRE(pin_witnesses.load(std::memory_order_relaxed) > before_fwd);
 
     const std::size_t before_inv = pin_witnesses.load(std::memory_order_relaxed);
-    admiral::inverse(spec.data(), out.data(), shape, opts);
+    admiral::plan_r2c<double>(shape, opts).inverse(spec.data(), out.data());
     REQUIRE(pin_witnesses.load(std::memory_order_relaxed) > before_inv);
 }
-#endif  // __linux__
+
+TEST_CASE("options::pin_threads reaches the r2c/c2r one-shot pool", "[threads][poolpin]") {
+    // A one-shot builds a plan_r2c from its options, so its pool pins its worker only if the
+    // one-shot forwards opts.pin_threads. The pool dies with the call, so count pinning
+    // syscalls instead of sampling /proc.
+    using admiral::detail::pool_pin_cpus;
+    if (pool_pin_cpus().empty()) {
+        WARN("pool pinning unavailable here (pool_pin_cpus() reports no cores); skipped");
+        return;
+    }
+    const std::vector<std::size_t> shape = {64, 512};
+    const admiral::options opts{2, admiral::effort::estimate, /*pin_threads=*/true};
+    std::vector<double> in(64 * 512, 1.0);
+    std::vector<std::complex<double>> spec(64 * (512 / 2 + 1));
+    std::vector<double> out(in.size());
+
+    const std::size_t before_fwd = pin_witnesses.load(std::memory_order_relaxed);
+    admiral::forward(in.data(), spec.data(), admiral::span<const std::size_t>(shape), opts);
+    REQUIRE(pin_witnesses.load(std::memory_order_relaxed) > before_fwd);
+
+    const std::size_t before_inv = pin_witnesses.load(std::memory_order_relaxed);
+    admiral::inverse(spec.data(), out.data(), admiral::span<const std::size_t>(shape), opts);
+    REQUIRE(pin_witnesses.load(std::memory_order_relaxed) > before_inv);
+}
+    #endif // __linux__
 
 // ---------------------------------------------------------------------------
 // Concurrent-execute safety: two threads on ONE plan with separate buffers

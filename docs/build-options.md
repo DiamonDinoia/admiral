@@ -78,6 +78,15 @@ Default: `ON`. Adds `-ffast-math`. `OFF` keeps strict IEEE semantics.
 :end-before: [doc:opt-ADM_USE_FAST_MATH-end]
 ```
 
+### `ADM_DISPATCH`
+
+Default: `OFF`. Compiles the engine once for each ISA tier above the floor (`cmake/tiers/`). Each plan runs the best tier that the CPU supports. `ADM_TARGET_ARCH` must name the floor tier (`x86-64` on x86-64). Needs `nm` and `objcopy`, and does not work with `CMAKE_INTERPROCEDURAL_OPTIMIZATION`.
+
+```{literalinclude} ../scripts/options.sh
+:start-after: [doc:opt-ADM_DISPATCH]
+:end-before: [doc:opt-ADM_DISPATCH-end]
+```
+
 ## Advanced options
 
 These options are for work on the library itself.

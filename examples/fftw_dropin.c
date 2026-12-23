@@ -15,7 +15,7 @@ int main(void) {
 
     fftw_plan q = fftw_plan_dft_1d(N, in, out, FFTW_FORWARD, FFTW_ESTIMATE);
     fftw_execute(q);      /* complex in -> out */
-    fftw_execute(p);      /* out -> in, divided by N */
+    fftw_execute(p);      /* out -> in, unscaled */
     fftw_destroy_plan(q);
     fftw_destroy_plan(p);
 

@@ -23,7 +23,7 @@ int check(const char* what, std::size_t n, std::size_t q) {
         const auto want = std::complex<T>(k == q ? T(n) : T(0), T(0));
         worst = std::max(worst, std::abs(y[k] - want));
     }
-    p.inverse(y.data(), x.data());
+    p.inverse(y.data(), x.data(), T(1) / T(n));
     for (std::size_t i = 0; i < n; ++i) {
         const auto phase = T(2) * admiral::detail::numbers::pi_v<T> * T(q) * T(i) / T(n);
         worst = std::max(worst, std::abs(x[i] - std::complex<T>(std::cos(phase), std::sin(phase))));

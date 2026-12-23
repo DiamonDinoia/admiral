@@ -107,7 +107,11 @@ static void do_plan(const char* tag, const std::vector<std::size_t>& shape, bool
     pinned<std::complex<T>> v(n); fill(v.data(), n);
     admiral::options o; o.nthreads = 1; o.eff = admiral::effort::estimate;
     admiral::plan<T> p(admiral::span<const std::size_t>(shape.data(), shape.size()), o);
-    if (fwd) p.forward(v.data()); else p.inverse(v.data());
+    // The inverse at 1/n, the scale of the goldens.
+    if (fwd)
+        p.forward(v.data());
+    else
+        p.inverse(v.data(), static_cast<T>(1.0 / double(n)));
     std::string nm; for (auto s : shape) nm += std::to_string(s) + "x";
     nm += fwd ? "F" : "I";
     emit<T>(tag, nm, v.data(), n);
@@ -122,7 +126,10 @@ static void do_strides(const char* tag, const digest_cases::StridesCase& c, bool
     fill(in.data(), need);
     admiral::options o; o.nthreads = 1; o.eff = admiral::effort::estimate;
     admiral::strides_plan<T> p(c.len, c.batch, c.istride, c.ibatch, c.ostride, c.obatch, o);
-    if (fwd) p.forward(in.data(), out.data()); else p.inverse(in.data(), out.data());
+    if (fwd)
+        p.forward(in.data(), out.data());
+    else
+        p.inverse(in.data(), out.data(), static_cast<T>(1.0 / double(c.len)));
     emit<T>(tag, "str" + std::to_string(c.len) + "_" + std::to_string(c.istride) + "_" +
             std::to_string(c.ostride) + (fwd ? "F" : "I"), out.data(), needo);
 }

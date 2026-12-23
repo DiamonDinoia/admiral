@@ -104,6 +104,7 @@ struct dif_arena {
     template<typename T>
     dif_buf<T> carve(std::size_t n) {
         off = (off + 63u) & ~std::size_t{63};
+        // cppcheck-suppress arithOperationsOnVoidPointer  // block.get() is char*
         T* const p = reinterpret_cast<T*>(block.get() + off);
         off += n * sizeof(T);
         assert(off <= bytes && "dif_arena::carve past the sized block");
@@ -143,6 +144,7 @@ struct soa_scratch {
 
 private:
     static std::size_t span_stride(std::size_t n) noexcept {
+        // L1 size over associativity: 4096 B on x86 cores (32 KiB 8-way, 48 KiB 12-way).
         constexpr std::size_t l1_set_period_bytes = 4096;
         constexpr std::size_t critical = l1_set_period_bytes / (2 * sizeof(T));
         constexpr std::size_t lane = span_align<T> / sizeof(T);
@@ -151,6 +153,7 @@ private:
     }
 
     struct M {
+        // cppcheck-suppress uninitMemberVar
         M() {}
         std::size_t stride;
         T* ptr;
@@ -162,6 +165,5 @@ private:
         aligned_buffer<T> heap;
     } m;
 };
-
 }
 }

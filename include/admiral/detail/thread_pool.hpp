@@ -59,8 +59,6 @@ inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
 
 #if ADM_THREADS
 
-inline constexpr std::size_t kAutoSerialElems = std::size_t{1} << 15;
-
 [[nodiscard]] inline std::size_t allowed_physical_cores() {
 #if defined(__linux__)
     cpu_set_t aff;
@@ -425,7 +423,8 @@ struct wake_family_row {
                                                   std::size_t dispatch_k, double work_cyc,
                                                   unsigned cls, std::size_t priced_bytes) {
     if (n != 0) return n;
-    if (total < kAutoSerialElems || dispatch_k == 0) return 1;
+    if (total < kThreadMinElems || dispatch_k == 0)
+        return 1;
     if (priced_bytes != 0 && !per_call_pool_pays(priced_bytes)) return 1;
     static const std::size_t P = resolve_nthreads(0);
     static const std::size_t C0 = cores_per_socket();

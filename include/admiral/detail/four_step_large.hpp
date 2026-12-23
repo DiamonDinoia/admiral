@@ -6,16 +6,8 @@
 // `execute()` holds no working buffer, so it is re-entrant. ND-shared sub-plans are built with
 // nthreads = 1, so a shared plan never nests a `parallel_for`.
 
-#include <algorithm>
-#include <cmath>
-#include <complex>
-#include <cstddef>
-#include <cstdint>
-
-#include <vector>
 #include "cache.hpp"
 #include "cxx_compat.hpp"
-
 #include "dif_driver.hpp"
 #include "four_step.hpp"
 #include "math.hpp"
@@ -25,6 +17,13 @@
 #include "thread_pool.hpp"
 #include "twiddles.hpp"
 #include "macros.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
 namespace admiral {
 namespace detail {
@@ -121,32 +120,29 @@ void four_step_tile_transpose(const std::complex<T>* src, std::size_t ld_s,
 }
 
 template<typename T>
-void four_step_square_transpose_inplace(std::complex<T>* m, std::size_t ld, std::size_t n,
-                                        thread_pool* pool) {
+void four_step_square_transpose_inplace(std::complex<T>* m, std::size_t ld, std::size_t n) {
     using batch = xsimd::batch<T>;
     constexpr std::size_t W = batch::size;
     const std::size_t nv = n & ~(W - 1);
-    parallel_for(pool, nv / W, n * n, [&](std::size_t a0, std::size_t a1, std::size_t) {
-        alignas(batch::arch_type::alignment()) std::complex<T> stage[W * W];
-        for (std::size_t a = a0; a < a1; ++a) {
-            const std::size_t i0 = a * W;
-            four_step_tile_transpose<T>(m + i0 * ld + i0, ld, m + i0 * ld + i0, ld);
-            for (std::size_t j0 = i0 + W; j0 < nv; j0 += W) {
-                std::complex<T>* const hi = m + i0 * ld + j0;
-                std::complex<T>* const lo = m + j0 * ld + i0;
-                for (std::size_t r = 0; r < W; ++r) std::copy_n(hi + r * ld, W, stage + r * W);
-                four_step_tile_transpose<T>(lo, ld, hi, ld);
-                four_step_tile_transpose<T>(stage, W, lo, ld);
-            }
+    alignas(batch::arch_type::alignment()) std::complex<T> stage[W * W];
+    for (std::size_t i0 = 0; i0 < nv; i0 += W) {
+        four_step_tile_transpose<T>(m + i0 * ld + i0, ld, m + i0 * ld + i0, ld);
+        for (std::size_t j0 = i0 + W; j0 < nv; j0 += W) {
+            std::complex<T>* const hi = m + i0 * ld + j0;
+            std::complex<T>* const lo = m + j0 * ld + i0;
+            for (std::size_t r = 0; r < W; ++r)
+                std::copy_n(hi + r * ld, W, stage + r * W);
+            four_step_tile_transpose<T>(lo, ld, hi, ld);
+            four_step_tile_transpose<T>(stage, W, lo, ld);
         }
-    });
+    }
     for (std::size_t j = nv; j < n; ++j)
         for (std::size_t i = 0; i < j; ++i) std::swap(m[i * ld + j], m[j * ld + i]);
 }
 
 template<typename T>
 void four_step_block_grid_transpose(std::complex<T>* m, std::size_t rows, std::size_t cols,
-                                    std::size_t blk, thread_pool* pool) {
+                                    std::size_t blk) {
     const std::size_t B = rows * cols;
     const auto fwd = [&](std::size_t b) { return (b % cols) * rows + b / cols; };
     const auto pred = [&](std::size_t b) { return (b % rows) * cols + b / rows; };
@@ -156,20 +152,17 @@ void four_step_block_grid_transpose(std::complex<T>* m, std::size_t rows, std::s
         while (q > b) q = fwd(q);
         if (q == b) leaders.push_back(b);
     }
-    parallel_for(pool, leaders.size(), B * blk, [&](std::size_t c0, std::size_t c1, std::size_t) {
-        const auto stash = make_aligned_buffer<std::complex<T>>(blk);
-        for (std::size_t c = c0; c < c1; ++c) {
-            const std::size_t start = leaders[c];
-            std::copy_n(m + start * blk, blk, stash.get());
-            std::size_t cur = start, nxt = pred(start);
-            while (nxt != start) {
-                std::copy_n(m + nxt * blk, blk, m + cur * blk);
-                cur = nxt;
-                nxt = pred(nxt);
-            }
-            std::copy_n(stash.get(), blk, m + cur * blk);
+    const auto stash = make_aligned_buffer<std::complex<T>>(blk);
+    for (const std::size_t start : leaders) {
+        std::copy_n(m + start * blk, blk, stash.get());
+        std::size_t cur = start, nxt = pred(start);
+        while (nxt != start) {
+            std::copy_n(m + nxt * blk, blk, m + cur * blk);
+            cur = nxt;
+            nxt = pred(nxt);
         }
-    });
+        std::copy_n(stash.get(), blk, m + cur * blk);
+    }
 }
 
 template<typename T>
@@ -194,21 +187,20 @@ void four_step_transpose_cycles(std::complex<T>* m, std::size_t R, std::size_t C
 }
 
 template<typename T>
-void four_step_transpose_inplace(std::complex<T>* m, std::size_t R, std::size_t C,
-                                 thread_pool* pool) {
+void four_step_transpose_inplace(std::complex<T>* m, std::size_t R, std::size_t C) {
     if (R < 2 || C < 2) return;
     if (C == R) {
-        four_step_square_transpose_inplace<T>(m, C, R, pool);
+        four_step_square_transpose_inplace<T>(m, C, R);
     } else if (C % R == 0) {
         const std::size_t mblk = C / R;
         for (std::size_t q = 0; q < mblk; ++q)
-            four_step_square_transpose_inplace<T>(m + q * R, C, R, pool);
-        four_step_block_grid_transpose<T>(m, R, mblk, R, pool);
+            four_step_square_transpose_inplace<T>(m + q * R, C, R);
+        four_step_block_grid_transpose<T>(m, R, mblk, R);
     } else if (R % C == 0) {
         const std::size_t mblk = R / C;
         for (std::size_t q = 0; q < mblk; ++q)
-            four_step_square_transpose_inplace<T>(m + q * C * C, C, C, pool);
-        four_step_block_grid_transpose<T>(m, mblk, C, C, pool);
+            four_step_square_transpose_inplace<T>(m + q * C * C, C, C);
+        four_step_block_grid_transpose<T>(m, mblk, C, C);
     } else {
         four_step_transpose_cycles<T>(m, R, C);
     }
@@ -236,7 +228,8 @@ inline void four_step_fused_sweep_range(std::complex<T>* out, std::size_t ld, st
     const auto swap_pair = [&](std::complex<T>* M, std::size_t i0, std::size_t j0) {
         std::complex<T>* const hi = M + i0 * ld + j0;
         std::complex<T>* const lo = M + j0 * ld + i0;
-        for (std::size_t r = 0; r < W; ++r) std::copy_n(hi + r * ld, W, stage + r * W);
+        for (std::size_t r = 0; r < W; ++r)
+            std::copy_n(hi + r * ld, W, stage + r * W);
         four_step_tile_transpose<T>(lo, ld, hi, ld);
         four_step_tile_transpose<T>(stage, W, lo, ld);
     };
@@ -260,35 +253,11 @@ inline void four_step_fused_sweep_range(std::complex<T>* out, std::size_t ld, st
     }
 }
 
-[[nodiscard]] inline std::size_t four_step_sweep_lo(std::size_t c, std::size_t nparts,
-                                                    std::size_t ntiles) {
-    return static_cast<std::size_t>(
-        std::llround(std::sqrt(static_cast<double>(c) / static_cast<double>(nparts))
-                     * static_cast<double>(ntiles)));
-}
-
-template<typename T>
-inline void four_step_fused_sweep_phase(std::complex<T>* out, std::size_t ld,
-                                        std::size_t n1, std::size_t m, std::size_t ntiles,
-                                        thread_pool* pool) {
-    using batch = xsimd::batch<T>;
-    constexpr std::size_t W = batch::size;
-    const std::size_t nt = pool->size();
-    const std::size_t chunk = (ntiles + nt - 1) / nt;
-    const std::size_t nparts = (ntiles + chunk - 1) / chunk;
-    pool->parallel_for(ntiles, [&](std::size_t u0, std::size_t, std::size_t) {
-        const std::size_t c = u0 / chunk;
-        const std::size_t r0 = four_step_sweep_lo(c, nparts, ntiles);
-        const std::size_t r1 = four_step_sweep_lo(c + 1, nparts, ntiles);
-        alignas(batch::arch_type::alignment()) std::complex<T> stage[W * W];
-        four_step_fused_sweep_range(out, ld, n1, m, r0, r1, stage);
-    });
-}
-
-// The fused twins below share their will_thread/panel skeleton: one always-inline helper,
+// The fused twins below share their panel skeleton: one always-inline helper,
 // NTTP Arm selecting the twin and each arm body the site's own text under if constexpr.
 // Arm 0 is the dft twin (tile row transform length n1, plus the bandw local), Arm 1 the
-// twist twin (row length n2); each arm splices into both scheduling arms.
+// twist twin (row length n2). They run serial: execute sends a pool of more than one thread
+// to execute_ws.
 // The forward declaration is for two-phase lookup: the Arm 1 body names the twist row
 // helper with explicit template arguments, which C++17 resolves at the point of
 // definition, before the helper's own definition.
@@ -301,74 +270,46 @@ inline void four_step_row_dft_twist(std::complex<T>* row, std::size_t n2, std::s
                                     std::size_t twist_logM);
 
 template<int Arm, typename T>
-ADM_ALWAYS_INLINE void fsl_fused_run(std::complex<T>* out, std::size_t n1, std::size_t n2,
-                                     std::size_t m, bool is_forward,
-                                     const dif_twiddle_set<T>& dtw, T scale,
-                                     const std::complex<T>* hitab,
-                                     const std::complex<T>* lotab, std::size_t twist_M,
-                                     std::size_t twist_logM, thread_pool* pool) {
+ADM_ALWAYS_INLINE void
+fsl_fused_run(std::complex<T>* out, std::size_t n1, std::size_t n2, std::size_t m, bool is_forward,
+              const dif_twiddle_set<T>& dtw, T scale, const std::complex<T>* hitab,
+              const std::complex<T>* lotab, std::size_t twist_M, std::size_t twist_logM) {
     using batch = xsimd::batch<T>;
     constexpr std::size_t W = batch::size;
     const std::size_t ld = n2;
     const std::size_t ntiles = n1 / W;
     const std::size_t row_n = Arm == 0 ? n1 : n2;
     const std::size_t bandw = Arm == 0 ? m * W : 0;
-    const std::size_t total = n1 * n2;
-    if (will_thread(pool, ntiles, total)) {
-        pool->parallel_for(ntiles, [&](std::size_t a0, std::size_t a1, std::size_t) {
-            soa_scratch<T, 4> rsc(row_n);
-            for (std::size_t a = a0; a < a1; ++a)
-                if constexpr (Arm == 0) {
-                    const std::size_t k0 = a * bandw;
-                    for (std::size_t k = k0; k < k0 + bandw; ++k)
-                        dif_dispatch<T>(is_forward, out + k * n1, out + k * n1, n1,
-                                        rsc.buf(0), rsc.buf(1), rsc.buf(2), rsc.buf(3), dtw,
-                                        scale, rsc.stride());
-                } else {
-                    for (std::size_t j = a * W; j < (a + 1) * W; ++j)
-                        four_step_row_dft_twist<T>(out + j * n2, n2, j, is_forward, dtw,
-                                                   scale, rsc, hitab, lotab, twist_M,
-                                                   twist_logM);
-                }
-        });
-        four_step_fused_sweep_phase<T>(out, ld, n1, m, ntiles, pool);
-        return;
+    soa_scratch<T, 4> rsc(row_n);
+    alignas(batch::arch_type::alignment()) std::complex<T> stage[W * W];
+    /* A panel's sweeps run after the panel's own DFTs, and a sweep of tile row `a`
+       reads rows at most a * W + W - 1, which band floor(a / m) <= a already
+       produced. So deferring the sweeps by one panel keeps the dependency and
+       buys the blocking. */
+    for (std::size_t pa = 0; pa < ntiles; pa += four_step_panel_tiles(W)) {
+        const std::size_t paE = std::min(pa + four_step_panel_tiles(W), ntiles);
+        for (std::size_t a = pa; a < paE; ++a)
+            if constexpr (Arm == 0) {
+                const std::size_t k0 = a * bandw;
+                for (std::size_t k = k0; k < k0 + bandw; ++k)
+                    dif_dispatch<T>(is_forward, out + k * n1, out + k * n1, n1, rsc.buf(0),
+                                    rsc.buf(1), rsc.buf(2), rsc.buf(3), dtw, scale, rsc.stride());
+            } else {
+                for (std::size_t j = a * W; j < (a + 1) * W; ++j)
+                    four_step_row_dft_twist<T>(out + j * n2, n2, j, is_forward, dtw, scale, rsc,
+                                               hitab, lotab, twist_M, twist_logM);
+            }
+        four_step_fused_sweep_range<T>(out, ld, n1, m, pa, paE, stage);
     }
-    parallel_for(pool, ntiles, total, [&](std::size_t a0, std::size_t a1, std::size_t) {
-        soa_scratch<T, 4> rsc(row_n);
-        alignas(batch::arch_type::alignment()) std::complex<T> stage[W * W];
-        /* A panel's sweeps run after the panel's own DFTs, and a sweep of tile row `a`
-           reads rows at most a * W + W - 1, which band floor(a / m) <= a already
-           produced. So deferring the sweeps by one panel keeps the dependency and
-           buys the blocking. */
-        for (std::size_t pa = a0; pa < a1; pa += four_step_panel_tiles(W)) {
-            const std::size_t paE = std::min(pa + four_step_panel_tiles(W), a1);
-            for (std::size_t a = pa; a < paE; ++a)
-                if constexpr (Arm == 0) {
-                    const std::size_t k0 = a * bandw;
-                    for (std::size_t k = k0; k < k0 + bandw; ++k)
-                        dif_dispatch<T>(is_forward, out + k * n1, out + k * n1, n1,
-                                        rsc.buf(0), rsc.buf(1), rsc.buf(2), rsc.buf(3), dtw,
-                                        scale, rsc.stride());
-                } else {
-                    for (std::size_t j = a * W; j < (a + 1) * W; ++j)
-                        four_step_row_dft_twist<T>(out + j * n2, n2, j, is_forward, dtw,
-                                                   scale, rsc, hitab, lotab, twist_M,
-                                                   twist_logM);
-                }
-            four_step_fused_sweep_range<T>(out, ld, n1, m, pa, paE, stage);
-        }
-    });
 }
 
 template<typename T>
 void four_step_dft_transpose_fused(std::complex<T>* out, std::size_t n1, std::size_t n2,
-                                   std::size_t m, bool is_forward,
-                                   const dif_twiddle_set<T>& dtw, T row_scale,
-                                   thread_pool* pool) {
+                                   std::size_t m, bool is_forward, const dif_twiddle_set<T>& dtw,
+                                   T row_scale) {
     fsl_fused_run<0>(out, n1, n2, m, is_forward, dtw, row_scale,
                      static_cast<const std::complex<T>*>(nullptr),
-                     static_cast<const std::complex<T>*>(nullptr), 1, 0, pool);
+                     static_cast<const std::complex<T>*>(nullptr), 1, 0);
 }
 
 template<typename T>
@@ -408,32 +349,26 @@ inline void four_step_row_dft_twist(std::complex<T>* row, std::size_t n2, std::s
     for (; k2 < n2; ++k2) row[k2] *= tw(j * k2);
 }
 
+// Not inlined: in execute, GCC 14 at x86-64-v3 keeps the sweep and the row helper out of line.
 template<typename T>
-void four_step_twist_dft_transpose_fused(std::complex<T>* out, std::size_t n1,
-                                         std::size_t n2, std::size_t m, bool is_forward,
-                                         const dif_twiddle_set<T>& dtw, T p2_scale,
-                                         const std::complex<T>* hitab,
-                                         const std::complex<T>* lotab, std::size_t twist_M,
-                                         std::size_t twist_logM, thread_pool* pool) {
-    fsl_fused_run<1>(out, n1, n2, m, is_forward, dtw, p2_scale, hitab, lotab, twist_M,
-                     twist_logM, pool);
+ADM_NOINLINE void four_step_twist_dft_transpose_fused(
+    std::complex<T>* out, std::size_t n1, std::size_t n2, std::size_t m, bool is_forward,
+    const dif_twiddle_set<T>& dtw, T p2_scale, const std::complex<T>* hitab,
+    const std::complex<T>* lotab, std::size_t twist_M, std::size_t twist_logM) {
+    fsl_fused_run<1>(out, n1, n2, m, is_forward, dtw, p2_scale, hitab, lotab, twist_M, twist_logM);
 }
 
 using large_split = four_step_split;
 
 [[nodiscard]] constexpr bool large_leaf_ok(std::size_t f) {
-    return f > 1 && (detail::has_single_bit(f) || is_codelet_supported(f));
+    return f > 1 && is_11_smooth(f);
 }
 
+// The balanced split of an 11-smooth N: every divisor above 1 of such an N passes
+// large_leaf_ok, and a larger prime factor lands in one leaf of every split.
 [[nodiscard]] constexpr large_split choose_large_split(std::size_t N) {
-    large_split best{};
-    for (std::size_t n1 = 2; n1 * n1 <= N; ++n1) {
-        if (N % n1 != 0) continue;
-        const std::size_t n2 = N / n1;
-        if (!large_leaf_ok(n1) || !large_leaf_ok(n2)) continue;
-        best = {n1, n2};
-    }
-    return best;
+    const auto [n1, n2] = balanced_split(N);
+    return n1 > 1 && is_11_smooth(N) ? large_split{n1, n2} : large_split{};
 }
 
 // --- threaded law (host-independent; threaded grid of the same sweep) ---
@@ -453,7 +388,7 @@ using large_split = four_step_split;
 // 1.105x (icelake f64 nt=64, 128K elems) while mis-rejection would cost 1.34-1.76x
 // (rome 0.744, genoa 0.568 at 2 MiB bytes). nt = 2 f32 sits above the plateau on every
 // class (brackets [64K, 512K] elems) and pins the cap value, the union geo-mid.
-// OFF rows the shape cannot hold, all race-recovered at effort::measure/automatic:
+// OFF rows the shape cannot hold, all race-recovered at effort::measure:
 // genoa's non-monotone nt=8 f32 notch (four_step 0.65 at 32K, dif 1.756 at 64K, 1.183 at
 // 128K, four_step 0.25 at 256K; no monotone law admits 32K without 64K), icelake's
 // nt=32 f32 interpolation point (line 92681 elems vs the [128K, 256K] bracket, one mis-
@@ -526,7 +461,7 @@ inline constexpr std::size_t kLargeRouteProbeLadderCount = 3;
 // window would lose them. The probe re-samples once any rung whose first-pass ratio
 // lands inside the wider kLargeRouteProbeAmbigTol band, min-accumulated: a single timed
 // sample on a wandering-clock host mis-reads a true 0.88 as 0.96 one time in four
-// (ccmlin075 under load, 2026-09-15), and the re-sample round pulls it back to the
+// (a loaded Xeon w5-3435X, 2026-09-15), and the re-sample round pulls it back to the
 // per-arm min.
 inline constexpr double kLargeRouteProbeTieTol = 0.05;
 inline constexpr double kLargeRouteProbeAmbigTol = 0.10;
@@ -609,11 +544,6 @@ private:
     bool f64_, f32_;
 };
 
-[[nodiscard]] constexpr bool four_step_large_supported(std::size_t N, std::size_t elem_bytes,
-                                                       std::size_t threshold_bytes) {
-    return N * elem_bytes > threshold_bytes && choose_large_split(N).valid();
-}
-
 template<typename T>
 [[nodiscard]] constexpr large_split choose_fused_large_split(std::size_t N) {
     constexpr std::size_t W = xsimd::batch<T>::size;
@@ -633,9 +563,11 @@ template<typename T>
     return best;
 }
 
+// The split four_step_large_plan runs: the fused shape where one exists, else the large split.
 template<typename T>
-[[nodiscard]] constexpr bool four_step_large_fused_shape(std::size_t N) {
-    return choose_fused_large_split<T>(N).valid();
+[[nodiscard]] constexpr large_split large_plan_split(std::size_t N) {
+    const large_split sp = choose_fused_large_split<T>(N);
+    return sp.valid() ? sp : choose_large_split(N);
 }
 
 [[nodiscard]] constexpr bool fsl_ws_engaged(const thread_pool* pool) {
@@ -750,8 +682,7 @@ struct four_step_large_plan {
     std::vector<std::complex<T>> hitab;
     std::size_t twist_M = 1, twist_logM = 0;
     four_step_large_plan(std::size_t N, bool fwd) : is_forward(fwd) {
-        large_split sp = choose_fused_large_split<T>(N);
-        if (!sp.valid()) sp = choose_large_split(N);
+        const large_split sp = large_plan_split<T>(N);
         n1 = sp.n1;
         n2 = sp.n2;
         dtw_n2 = build_dif_twiddle_set<T>(n2, nullptr);
@@ -777,12 +708,12 @@ struct four_step_large_plan {
     // n2 != n1, so n2 > n1) walks the square n1-side tiles, else one rectangular
     // transpose; the two call sites hand the rectangle's axes in opposite orders.
     void transpose_between_passes(std::complex<T>* out, std::size_t ta, std::size_t tb,
-                                  bool defer_rot, thread_pool* pool) const {
+                                  bool defer_rot) const {
         if (defer_rot) {
             for (std::size_t q = 0; q < n2 / n1; ++q)
-                four_step_square_transpose_inplace<T>(out + q * n1, n2, n1, pool);
+                four_step_square_transpose_inplace<T>(out + q * n1, n2, n1);
         } else {
-            four_step_transpose_inplace<T>(out, ta, tb, pool);
+            four_step_transpose_inplace<T>(out, ta, tb);
         }
     }
 
@@ -795,69 +726,47 @@ struct four_step_large_plan {
         const std::size_t N = n1 * n2;
         const bool default_scale = (fct == default_transform_fct<T>(is_forward, N));
         constexpr std::size_t Wv = xsimd::batch<T>::size;
-        constexpr std::size_t RB = four_step_tblock;
 
         if (in == out) {
-            four_step_transpose_inplace<T>(out, n2, n1, pool);
+            four_step_transpose_inplace<T>(out, n2, n1);
         } else {
             const std::size_t n2v = n2 & ~(Wv - 1);
-            const std::size_t nbands = (n2 + RB - 1) / RB;
             const bool stream = four_step_stream_ok<T>(out, n2, N * sizeof(std::complex<T>));
-            parallel_for(pool, nbands, N, [&](std::size_t b0, std::size_t b1, std::size_t) {
-                const std::size_t i0 = std::min(b0 * RB, n2v);
-                const std::size_t iE = std::min(b1 * RB, n2v);
-                if (iE <= i0) return;
-                if (stream) {
-                    four_step_transpose_band<T, true>(in, out, n1, n1, n2, i0, iE);
-                    stream_store_fence();  // the next pass reads what this band just wrote
-                } else {
-                    four_step_transpose_band<T>(in, out, n1, n1, n2, i0, iE);
-                }
-            });
+            // One band over all rows: each column block walks every row before the next one.
+            if (stream) {
+                four_step_transpose_band<T, true>(in, out, n1, n1, n2, 0, n2v);
+                stream_store_fence(); // the next pass reads what the band just wrote
+            } else {
+                four_step_transpose_band<T>(in, out, n1, n1, n2, 0, n2v);
+            }
             four_step_transpose_remainder<T>(in, out, n1, n1, n2);
         }
 
         const T p2_scale = (!is_forward && default_scale) ? inv_extent<T>(n2) : T(1);
         const bool defer_rot = (n2 % n1 == 0) && (n2 != n1);
         if (n2 % n1 == 0 && n1 % Wv == 0) {
-            four_step_twist_dft_transpose_fused<T>(out, n1, n2, n2 / n1, is_forward,
-                                                   dtw_n2, p2_scale, hitab.data(),
-                                                   lotab.data(), twist_M, twist_logM,
-                                                   pool);
+            four_step_twist_dft_transpose_fused<T>(out, n1, n2, n2 / n1, is_forward, dtw_n2,
+                                                   p2_scale, hitab.data(), lotab.data(), twist_M,
+                                                   twist_logM);
         } else {
-            const std::size_t nb1 = (n1 + RB - 1) / RB;
-            parallel_for(pool, nb1, N, [&](std::size_t b0, std::size_t b1, std::size_t) {
-                soa_scratch<T, 4> rsc(n2);
-                for (std::size_t b = b0; b < b1; ++b) {
-                    const std::size_t jE = std::min((b + 1) * RB, n1);
-                    for (std::size_t j = b * RB; j < jE; ++j)
-                        four_step_row_dft_twist<T>(out + j * n2, n2, j, is_forward, dtw_n2,
-                                                   p2_scale, rsc, hitab.data(), lotab.data(),
-                                                   twist_M, twist_logM);
-                }
-            });
+            soa_scratch<T, 4> rsc(n2);
+            for (std::size_t j = 0; j < n1; ++j)
+                four_step_row_dft_twist<T>(out + j * n2, n2, j, is_forward, dtw_n2, p2_scale, rsc,
+                                           hitab.data(), lotab.data(), twist_M, twist_logM);
 
-            transpose_between_passes(out, n1, n2, defer_rot, pool);
+            transpose_between_passes(out, n1, n2, defer_rot);
         }
 
         const T row_scale = default_scale ? (is_forward ? T(1) : inv_extent<T>(n1)) : fct;
         if (n2 % n1 == 0 && n1 % Wv == 0) {
-            four_step_dft_transpose_fused<T>(out, n1, n2, n2 / n1, is_forward, dtw_n1,
-                                             row_scale, pool);
+            four_step_dft_transpose_fused<T>(out, n1, n2, n2 / n1, is_forward, dtw_n1, row_scale);
         } else {
-            const std::size_t nb2 = (n2 + RB - 1) / RB;
-            parallel_for(pool, nb2, N, [&](std::size_t b0, std::size_t b1, std::size_t) {
-                soa_scratch<T, 4> rsc(n1);
-                for (std::size_t b = b0; b < b1; ++b) {
-                    const std::size_t kE = std::min((b + 1) * RB, n2);
-                    for (std::size_t k = b * RB; k < kE; ++k)
-                        dif_dispatch<T>(is_forward, out + k * n1, out + k * n1, n1, rsc.buf(0),
-                                        rsc.buf(1), rsc.buf(2), rsc.buf(3), dtw_n1, row_scale,
-                                        rsc.stride());
-                }
-            });
+            soa_scratch<T, 4> rsc(n1);
+            for (std::size_t k = 0; k < n2; ++k)
+                dif_dispatch<T>(is_forward, out + k * n1, out + k * n1, n1, rsc.buf(0), rsc.buf(1),
+                                rsc.buf(2), rsc.buf(3), dtw_n1, row_scale, rsc.stride());
 
-            transpose_between_passes(out, n2, n1, defer_rot, pool);
+            transpose_between_passes(out, n2, n1, defer_rot);
         }
     }
 

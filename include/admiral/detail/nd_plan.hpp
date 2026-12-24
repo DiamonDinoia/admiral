@@ -116,7 +116,7 @@ template<typename T>
 make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool innermost,
                    std::size_t nthreads = 1, admiral::effort eff = admiral::effort::estimate,
                    bool pin = false, portable_trig::turns_memo* memo = nullptr, bool col_ok = true,
-                   pool_price pp = pool_price::by_effort) {
+                   pool_price pp = pool_price::by_effort, std::size_t race_rows = 1) {
     nd_axis_state<T> st;
     st.length = length;
     st.pitch = transpose_pitch<T>(length);
@@ -154,7 +154,7 @@ make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool 
         }
         st.dtw = build_dif_twiddle_set<T>(length, ov, false, memo, is_forward, !is_forward);
     }
-    st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo, pp);
+    st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo, pp, race_rows);
     return st;
 }
 
@@ -813,8 +813,16 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
         const std::size_t units = m.total / m.shape[d];
         const bool threads_above = units >= 2 && m.total >= kThreadMinElems;
         const std::size_t axis_threads = threads_above ? 1 : nthreads;
+        // The innermost axis finds each row outside of L2, and the fastest chain there is not the
+        // one of a line that stays in L1. So it races on rows that take twice the L2, half for
+        // the input and half for the output. measured: Rome, 2026-12-24. For f32 128, 2x8x8 ties
+        // with 4x4x8 on one line and takes 9% longer in 128^3.
+        const std::size_t race_rows =
+            innermost ? std::clamp<std::size_t>(
+                            cpu_cache().l2 / (m.shape[d] * sizeof(std::complex<T>)), 1, units)
+                      : 1;
         m.axes[d] = make_nd_axis_state<T>(m.shape[d], inner, is_forward, innermost, axis_threads,
-                                          eff, pin, memo, true, pp);
+                                          eff, pin, memo, true, pp, race_rows);
         // Every non-innermost axis always dispatches through apply_lines_strided with this same
         // (len=m.shape[d], inner, nruns) triple on every future execute(): inner is this loop's
         // running product regardless of fuse_planes (fusing only ever changes which axes share

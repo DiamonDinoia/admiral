@@ -216,10 +216,12 @@ public:
     plan_impl(std::size_t size, bool is_forward, route_kind forced, std::size_t nthreads = 1,
               bool pin = false);
 
+    // race_rows: the lines, one after the other, that effort::measure times each candidate on.
     plan_impl(std::size_t size, bool is_forward, std::size_t nthreads = 1,
               const dif_factor_plan* dif_override = nullptr,
               admiral::effort eff = admiral::effort::estimate, bool pin = false,
-              portable_trig::turns_memo* memo = nullptr, pool_price pp = pool_price::by_effort);
+              portable_trig::turns_memo* memo = nullptr, pool_price pp = pool_price::by_effort,
+              std::size_t race_rows = 1);
 
     // True for a plan with a cold pool price whose warm form has another width or route. It
     // routes the plan again, so the caller asks it only once the plan runs a second time.
@@ -277,7 +279,7 @@ public:
 private:
     static routed_plan route_plan(std::size_t size, bool is_forward, std::size_t nthreads,
                                   const dif_factor_plan* dif_override, admiral::effort eff,
-                                  bool cold) {
+                                  bool cold, std::size_t race_rows = 1) {
         const bool measured_eff = eff == admiral::effort::measure;
         const bool price_build = eff == admiral::effort::fast;
         if (size == 0) ADM_UNLIKELY return {measured_choice{}, 1, dif_override};
@@ -290,7 +292,7 @@ private:
             return ch;
         };
         const auto elect = [&](std::size_t nt) {
-            return measured_eff ? measure_route(size, is_forward, nt) : estimate(nt);
+            return measured_eff ? measure_route(size, is_forward, nt, race_rows) : estimate(nt);
         };
         if (nthreads != 0) return {elect(nthreads), nthreads, dif_override};
         const std::size_t P = resolve_nthreads(0);
@@ -428,7 +430,8 @@ private:
 
     static race_list race_routes(std::size_t size, std::size_t nthreads, route_kind fallback);
 
-    static measured_choice measure_route(std::size_t size, bool is_forward, std::size_t nthreads);
+    static measured_choice measure_route(std::size_t size, bool is_forward, std::size_t nthreads,
+                                         std::size_t rows);
 
     template<typename TimePlan>
     static void race_dif_chains(std::size_t size, bool is_forward, std::size_t nthreads,
@@ -612,10 +615,11 @@ plan_impl<T>::plan_impl(std::size_t size, bool is_forward, route_kind forced,
 template<typename T>
 plan_impl<T>::plan_impl(std::size_t size, bool is_forward, std::size_t nthreads,
                         const dif_factor_plan* dif_override, admiral::effort eff, bool pin,
-                        portable_trig::turns_memo* memo, pool_price pp)
+                        portable_trig::turns_memo* memo, pool_price pp, std::size_t race_rows)
     : plan_impl(size, is_forward,
-                route_plan(size, is_forward, nthreads, dif_override, eff, is_cold(pp, eff)), pin,
-                memo, is_cold(pp, eff)) {
+                route_plan(size, is_forward, nthreads, dif_override, eff, is_cold(pp, eff),
+                           race_rows),
+                pin, memo, is_cold(pp, eff)) {
     // Less than kThreadMinElems is serial at each price. A forced chain has no warm form.
     m.staged_cold = pp == pool_price::cold && nthreads == 0 && size >= kThreadMinElems &&
                     dif_override == nullptr;
@@ -666,6 +670,9 @@ inline constexpr std::chrono::nanoseconds::rep kMeasureLongNs = 2'000'000;
 // Ratio. measured: Rome, Icelake, 2026-12-22. 1.1 to 2 tie in the pick. No early stop costs up to
 // 35% of the build.
 inline constexpr double kMeasureRejectRatio = 1.25;
+// A core that starts wide vector code runs it at about a third of its speed until its power control
+// allows more. measured: Icelake, 2026-12-24, the first 50 to 80 us.
+inline constexpr std::chrono::microseconds kMeasureWarm{200};
 inline constexpr double kMeasureInf = 1e300;
 
 template<typename T>
@@ -700,7 +707,8 @@ typename plan_impl<T>::race_list plan_impl<T>::race_routes(std::size_t size, std
 
 template<typename T>
 typename plan_impl<T>::measured_choice
-plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthreads) {
+plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthreads,
+                            std::size_t rows) {
     const route_kind fallback = select_route(size, nthreads);
     using clock = std::chrono::steady_clock;
 
@@ -720,9 +728,9 @@ plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthre
 
     // dif_execute_in_place takes two scratch buffers where out is span_align aligned, else four,
     // and the fastest chain differs between the two forms. The race times the first form.
-    std::vector<std::complex<T>, xsimd::aligned_allocator<std::complex<T>, span_align<T>>> in(size),
-        out(size);
-    for (std::size_t i = 0; i < size; ++i)
+    std::vector<std::complex<T>, xsimd::aligned_allocator<std::complex<T>, span_align<T>>> in(
+        size * rows), out(size * rows);
+    for (std::size_t i = 0; i < in.size(); ++i)
         in[i] = {T(0.5 * int(i % 7) - 1), T(0.25 * int(i % 5) - 0.5)};
 
     double unit = kMeasureInf;
@@ -732,11 +740,20 @@ plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthre
     double best_ns = kMeasureInf;
     // The trials run at the scale that numpy passes: 1 forward, 1 / size inverse.
     const T scale = default_transform_fct<T>(is_forward, size);
+    const auto run = [&](const plan_impl<T>& trial) {
+        for (std::size_t at = 0; at < in.size(); at += size)
+            trial.execute(in.data() + at, out.data() + at, scale);
+    };
+    clock::time_point warm{}; // the first trial runs until this time before its first probe
     const auto time_plan = [&](plan_impl<T>& trial) {
-        trial.execute(in.data(), out.data(), scale);
+        if (warm == clock::time_point{})
+            warm = clock::now() + kMeasureWarm;
+        do
+            run(trial);
+        while (clock::now() < warm);
         const auto probe = [&] {
             const auto a = clock::now();
-            trial.execute(in.data(), out.data(), scale);
+            run(trial);
             return std::chrono::nanoseconds(clock::now() - a).count();
         };
         // One execute of a large length costs milliseconds, so a warm-up plus five
@@ -754,7 +771,7 @@ plan_impl<T>::measure_route(std::size_t size, bool is_forward, std::size_t nthre
         for (std::size_t r = 0; cheap && r < kMeasureReps; ++r) {
             const auto a = clock::now();
             for (std::size_t k = 0; k < inner; ++k)
-                trial.execute(in.data(), out.data(), scale);
+                run(trial);
             const auto span = std::chrono::nanoseconds(clock::now() - a).count();
             best = (std::min)(best, double((std::max)(span, kMeasureMinNs)) / double(inner));
             unit = (std::min)(unit, best);

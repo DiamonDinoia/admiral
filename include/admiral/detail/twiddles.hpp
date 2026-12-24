@@ -817,33 +817,34 @@ template<typename T>
         r[k] = e;
     };
 
-    std::array<std::size_t, dif_candidate_radices.size()> radices;
-    const std::size_t nrad = dif_radices_dividing(
+    std::array<std::size_t, dif_candidate_radices.size() + dif_generic_radices.size()> radices;
+    std::size_t nrad = dif_radices_dividing(
         N, dif_radix_set{}, radices.data(), [N](std::size_t r) { return dif_radix_admissible(N, r); });
-    std::array<std::size_t, dif_generic_radices.size()> generics;
-    const std::size_t ngen = dif_radices_dividing(N, dif_generic_radix_seq{}, generics.data(),
-                                                  [](std::size_t) { return true; });
+    nrad += dif_radices_dividing(N, dif_generic_radix_seq{}, radices.data() + nrad,
+                                 [](std::size_t) { return true; });
+    // rest[k] is the place of n / radices[k] in divisors. n ascends, so nothing divides here.
+    decltype(radices) rest{};
 
     for (std::size_t i = 1; i < ndiv; ++i) {
         const std::size_t n = divisors[i];
-        const auto expand = [&](const std::size_t radix) {
+        for (std::size_t k = 0; k < nrad; ++k) {
+            const std::size_t radix = radices[k];
+            while (divisors[rest[k]] * radix < n)
+                ++rest[k];
+            if (divisors[rest[k]] * radix != n)
+                continue;
             const double stage = dif_stage_rank<T>(N, n, radix);
-            const std::size_t rest = n / radix;
-            if (rest == 1)
-                return offer(n, row(i), {stage, radix, 0, rmix(radix)});
-            const span<const dif_chain_entry> sub = row(state(rest));
+            if (rest[k] == 0) {
+                offer(n, row(i), {stage, radix, 0, rmix(radix)});
+                continue;
+            }
+            const span<const dif_chain_entry> sub = row(rest[k]);
             for (std::size_t j = 0; j < beam && sub[j].cost < kDifUnreachable; ++j) {
                 if (stage + sub[j].cost > row(i)[beam - 1].cost)
                     break;
                 offer(n, row(i), {stage + sub[j].cost, radix, j, sub[j].key + rmix(radix)});
             }
-        };
-        for (std::size_t k = 0; k < nrad; ++k)
-            if (n % radices[k] == 0)
-                expand(radices[k]);
-        for (std::size_t k = 0; k < ngen; ++k)
-            if (n % generics[k] == 0)
-                expand(generics[k]);
+        }
     }
 
     const auto rebuild = [&](std::size_t k) {

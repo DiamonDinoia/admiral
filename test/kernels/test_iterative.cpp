@@ -96,6 +96,43 @@ TEST_CASE("iterative DIF matches the reference DFT: pow2 sizes", "[iterative_dif
     check_sizes({2, 4, 8, 16, 32, 64, 128, 256, 512, 1024});
 }
 
+namespace {
+
+// The chain radix x (elected chain of ido), so the first pass has rows of ido columns.
+template<typename T, std::size_t... Radix>
+double check_first_rows(std::size_t ido, std::integer_sequence<std::size_t, Radix...>) {
+    double worst = 0;
+    const auto one = [&](std::size_t radix) {
+        dif_factor_plan plan;
+        plan.push(radix);
+        const auto rest = dif_elected_chain<T>(ido);
+        for (std::size_t p = 0; p < rest.count; ++p)
+            plan.push(rest.radices[p]);
+        CAPTURE(radix, ido);
+        worst = std::max({worst, check_iterative_vs_reference<T, true>(radix * ido, &plan),
+                          check_iterative_vs_reference<T, false>(radix * ido, &plan)});
+    };
+    (one(Radix), ...);
+    return worst;
+}
+
+template<typename T>
+void check_short_first_rows(const char* name) {
+    double worst = 0;
+    const std::size_t last = 2 * xsimd::batch<T>::size + 2;
+    for (std::size_t ido = 2; ido <= last; ++ido)
+        worst = std::max(worst, check_first_rows<T>(ido, dif_radix_set{}));
+    std::printf("first pass, %s: rows of 2 to %zu columns at each radix, worst %.2f ulp\n", name,
+                last, worst);
+}
+
+} // namespace
+
+TEST_CASE("the first pass matches the reference DFT at every short row", "[iterative_dif]") {
+    check_short_first_rows<double>("double");
+    check_short_first_rows<float>("float");
+}
+
 TEST_CASE("a forced radix outside dif_radix_set is rejected", "[iterative_dif]") {
     dif_factor_plan plan;
     plan.push(6);

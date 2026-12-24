@@ -88,8 +88,8 @@
   87 f32 45xI                         2c78cd8f2d70222d
   88 f32 46xF                         986e2eb1b2c1ef9e
   89 f32 46xI                         025d64e56e47e7f6
-  90 f32 47xF                         9f07b3e36a202648
-  91 f32 47xI                         4056367c15d16922
+  90 f32 47xF                         0d1ec9293ba2a4c7
+  91 f32 47xI                         2b23576b66877eba
   92 f32 48xF                         4fc5d8df3784ee6b
   93 f32 48xI                         ebc039222e3fcc6a
   94 f32 49xF                         2b609ab1c6ecfa65
@@ -126,516 +126,516 @@
  125 f32 64xI                         70e0921c5074a807
  126 f32 65xF                         db598fe304a6d6e3
  127 f32 65xI                         1f791325f3744efc
- 128 f32 66xF                         f2e30c1cfc4c8dd7
- 129 f32 66xI                         0350baa585f52aa5
- 130 f32 67xF                         12a4e6ae0cf0534d
- 131 f32 67xI                         def0104a6e0955d9
- 132 f32 68xF                         131667db8f02992f
- 133 f32 68xI                         d78aa74c01c31106
- 134 f32 69xF                         3c36fad20e04acf3
- 135 f32 69xI                         39675c86e71da56c
- 136 f32 70xF                         b3b8d6539e4660b6
- 137 f32 70xI                         2dab76424f48b5f3
- 138 f32 71xF                         5515952df139e816
- 139 f32 71xI                         46d9f9655cb7d9cd
- 140 f32 72xF                         466861d4a14b6566
- 141 f32 72xI                         7f4f4e4565c1fac0
- 142 f32 73xF                         9eb99b3c570615f1
- 143 f32 73xI                         bf2f95db1dd11c0f
- 144 f32 74xF                         a474892d9d6e9b35
- 145 f32 74xI                         9cd137dc4b1d0981
- 146 f32 75xF                         d674778f0bf3ab7e
- 147 f32 75xI                         2fac441970e1a342
- 148 f32 76xF                         66e1a1554eec665d
- 149 f32 76xI                         1e23531d88019270
- 150 f32 77xF                         b0cc250d5ce2d3a4
- 151 f32 77xI                         0cd712225395368a
- 152 f32 78xF                         937390baef3b33d7
- 153 f32 78xI                         eac5afa11517f9ef
- 154 f32 79xF                         d807ea70074ddabe
- 155 f32 79xI                         811a23d4a744d482
- 156 f32 80xF                         4737306a8edbdf6c
- 157 f32 80xI                         c1d047958900b740
- 158 f32 81xF                         5ee0d7b9cc04f0f6
- 159 f32 81xI                         f8bf1f5188cf62ad
- 160 f32 82xF                         9efd613ff083f6cd
- 161 f32 82xI                         f4afd64af4b1f6e8
- 162 f32 83xF                         6875043450891eaa
- 163 f32 83xI                         79597714f1247303
- 164 f32 84xF                         b4db811524a830b5
- 165 f32 84xI                         ddd3f54e3ef69c38
+ 128 f32 66xF                         a68feed9c331110d
+ 129 f32 66xI                         7062759af2009788
+ 130 f32 67xF                         02f8dac925721df2
+ 131 f32 67xI                         77638f63f491b38a
+ 132 f32 68xF                         3fff53a26d0086bd
+ 133 f32 68xI                         ea1ea294162aef6b
+ 134 f32 69xF                         e44315e0576f3fc3
+ 135 f32 69xI                         e03380aaff044d1f
+ 136 f32 70xF                         e6592a12a417fd7c
+ 137 f32 70xI                         a582b8b9a94a568f
+ 138 f32 71xF                         309e9bc04df7f669
+ 139 f32 71xI                         f92ea2c78277470e
+ 140 f32 72xF                         9877cd04f7ab963d
+ 141 f32 72xI                         079f57309ca14c27
+ 142 f32 73xF                         1c5cd4ee5bf5e6ec
+ 143 f32 73xI                         1739cd549c9b42a3
+ 144 f32 74xF                         8e7f2c12e9968d63
+ 145 f32 74xI                         c7ac6a3830c80783
+ 146 f32 75xF                         f82681e21e118387
+ 147 f32 75xI                         4545c39304275bd1
+ 148 f32 76xF                         9e566685ebeb8741
+ 149 f32 76xI                         c8d0ee492ef10315
+ 150 f32 77xF                         d3fa001a25afcf29
+ 151 f32 77xI                         a9ee8da53de6acaf
+ 152 f32 78xF                         45a7d158cde7276b
+ 153 f32 78xI                         d9fb989b67fc29c0
+ 154 f32 79xF                         69681ab01f7d2577
+ 155 f32 79xI                         e3845cb00c2277c6
+ 156 f32 80xF                         7a11649efd431130
+ 157 f32 80xI                         ab41dceb6efa24ee
+ 158 f32 81xF                         0dd95631920df836
+ 159 f32 81xI                         3d754b1a3c7802ff
+ 160 f32 82xF                         31b960457fc6bd00
+ 161 f32 82xI                         7d5a5fff554c8996
+ 162 f32 83xF                         cd16716bf727f31a
+ 163 f32 83xI                         27ca40f7dc667f8a
+ 164 f32 84xF                         355ee39217a2a69a
+ 165 f32 84xI                         223cea29bc2cf600
  166 f32 85xF                         fc1ed0e10730aa6f
  167 f32 85xI                         71c5aa5726ed07c0
- 168 f32 86xF                         5a8ea836a186d257
- 169 f32 86xI                         989212c1c0a86da2
- 170 f32 87xF                         20002b8eece8a2e0
- 171 f32 87xI                         0093acc789d4306e
- 172 f32 88xF                         05225f2ecabf49a2
- 173 f32 88xI                         752fe7eae647a8ff
- 174 f32 89xF                         d3f74169bd986f96
- 175 f32 89xI                         beaf9203cdffac60
- 176 f32 90xF                         7485b6a205622228
- 177 f32 90xI                         a6e90e1d56d7eb65
- 178 f32 91xF                         0a2ad8dd94f0c725
- 179 f32 91xI                         8b99736abb558464
- 180 f32 92xF                         ef1252614660be02
- 181 f32 92xI                         178ef9bdac8c2c10
- 182 f32 93xF                         40a003580b349a93
- 183 f32 93xI                         3e9c2c177f800a74
- 184 f32 94xF                         e5c330ab16978f90
- 185 f32 94xI                         27ddf414b3356123
- 186 f32 95xF                         0b3118987f5c5a9b
- 187 f32 95xI                         724769ccb4feb64f
- 188 f32 96xF                         1a59871e9f514807
- 189 f32 96xI                         057eb166bb653d8c
- 190 f32 97xF                         4c949260de35c3f9
- 191 f32 97xI                         8ab008c73a0cd930
- 192 f32 98xF                         0a767f080e2ea445
- 193 f32 98xI                         8062460d6beaacb5
- 194 f32 99xF                         eeb0dc88f5900e24
- 195 f32 99xI                         4a619eebf0672ea1
+ 168 f32 86xF                         22a548155a6de222
+ 169 f32 86xI                         bcce29d5b80761e8
+ 170 f32 87xF                         2ac6cbc8952b34ea
+ 171 f32 87xI                         8365254f30f178e1
+ 172 f32 88xF                         b8253e3fa7640b15
+ 173 f32 88xI                         012d1cb6b0babd23
+ 174 f32 89xF                         3edb85ee3972fdc8
+ 175 f32 89xI                         99489b7be5a4bbbc
+ 176 f32 90xF                         7b5e87658349fd54
+ 177 f32 90xI                         160ca2905aa34d59
+ 178 f32 91xF                         6ef5fe8ad6df0ab9
+ 179 f32 91xI                         33bd1bc10c61d5fe
+ 180 f32 92xF                         7284418dc40bdd0b
+ 181 f32 92xI                         f330415467aa9563
+ 182 f32 93xF                         f7447fdbd8fb604e
+ 183 f32 93xI                         bbc00b260876cdb3
+ 184 f32 94xF                         dbfac2b7fe2923d7
+ 185 f32 94xI                         e2c7fd95da12ca15
+ 186 f32 95xF                         2d815f3380789e42
+ 187 f32 95xI                         4ec98f0c259a362f
+ 188 f32 96xF                         45463e09038ace1b
+ 189 f32 96xI                         0a7c1f1b2cebbb0f
+ 190 f32 97xF                         a1f58493966977ef
+ 191 f32 97xI                         03939c51db65b659
+ 192 f32 98xF                         66f11c0e3f0fb87a
+ 193 f32 98xI                         b7fe3c04a20a8ab9
+ 194 f32 99xF                         faf6a37be37b06f1
+ 195 f32 99xI                         3766118abd451112
  196 f32 100xF                        7f8cad9538822011
  197 f32 100xI                        b29ae002eee6b112
  198 f32 101xF                        73b19025993dced1
  199 f32 101xI                        a79b40616ddf5980
- 200 f32 102xF                        2f2b9a1feb015297
- 201 f32 102xI                        cf9f8258711ad8d3
- 202 f32 103xF                        7fde3d94bdaca6f7
- 203 f32 103xI                        4fcde564deff5d21
+ 200 f32 102xF                        969a7533c1fe74c3
+ 201 f32 102xI                        780d34463467bf00
+ 202 f32 103xF                        eb5dbcddb0cd09c6
+ 203 f32 103xI                        f5d6f8b318ef4d4b
  204 f32 104xF                        a858fee2035c6b35
  205 f32 104xI                        ac7378038ba9ca8e
- 206 f32 105xF                        1351e3f388fc290d
- 207 f32 105xI                        b3f2c982e137e07e
- 208 f32 106xF                        7dc45e71be653ad2
- 209 f32 106xI                        552f5194fc0ca68e
- 210 f32 107xF                        a2842aa4078b4eb4
- 211 f32 107xI                        3f63da02b0bb6d15
- 212 f32 108xF                        513a6d4caad98fe5
- 213 f32 108xI                        9be66b63934d1d65
- 214 f32 109xF                        4c9f43e1e70b2f47
- 215 f32 109xI                        7e73428e772a9a56
- 216 f32 110xF                        049e8f0d9b0d38f9
- 217 f32 110xI                        bfd01cc2cbe06eb8
- 218 f32 111xF                        40da58b66be9b9ae
- 219 f32 111xI                        870ca3f1ef7bc797
- 220 f32 112xF                        43579c85b4048c74
- 221 f32 112xI                        5ccf6bbcad46e8c0
- 222 f32 113xF                        4e34d96217dffde8
- 223 f32 113xI                        568beb6724d70bec
- 224 f32 114xF                        6bd5a10f6d99ff94
- 225 f32 114xI                        cf14d9662c7c5f56
- 226 f32 115xF                        b1331b848a390c52
- 227 f32 115xI                        acc3df65ca57c748
- 228 f32 116xF                        2f85bc854d15628a
- 229 f32 116xI                        632dcd6d876a8b21
- 230 f32 117xF                        a88ac547a03b7e21
- 231 f32 117xI                        8b0b69e76ac96bae
- 232 f32 118xF                        9436d280349c57a4
- 233 f32 118xI                        34c8d8353fce4ae7
- 234 f32 119xF                        b2650b5c390d230a
- 235 f32 119xI                        0983a543ffd14a6a
+ 206 f32 105xF                        e4e9e89660da2224
+ 207 f32 105xI                        a59bc021c2185fe0
+ 208 f32 106xF                        45e667c6e28fca8a
+ 209 f32 106xI                        f2b28d572f529e8a
+ 210 f32 107xF                        977ca1d9cf491873
+ 211 f32 107xI                        54ca071b37cd2fd8
+ 212 f32 108xF                        83600740aea3da68
+ 213 f32 108xI                        54e9bb9e2e52a6a2
+ 214 f32 109xF                        78afb4451b0c4bcb
+ 215 f32 109xI                        40a2032f834ca4fe
+ 216 f32 110xF                        bc96e573c08995fe
+ 217 f32 110xI                        8ed13604acbff7ee
+ 218 f32 111xF                        678519229cc93d45
+ 219 f32 111xI                        208f413c29f1ced6
+ 220 f32 112xF                        7fc8c6b635c92430
+ 221 f32 112xI                        eb9368da7d4c262d
+ 222 f32 113xF                        86516afd83a86309
+ 223 f32 113xI                        98e90c12b3902fb8
+ 224 f32 114xF                        86aca301cc4d3c2f
+ 225 f32 114xI                        3434a4aab9c0fcec
+ 226 f32 115xF                        ba73be813b6d0946
+ 227 f32 115xI                        1cf8f26e8b442c66
+ 228 f32 116xF                        7604dc55713eec96
+ 229 f32 116xI                        ef8cdf4320979404
+ 230 f32 117xF                        c35affe8dda68c32
+ 231 f32 117xI                        26f930286a103b7f
+ 232 f32 118xF                        939a1cad174b90c7
+ 233 f32 118xI                        d41cc93f90ac864e
+ 234 f32 119xF                        8e67f030ea092ea2
+ 235 f32 119xI                        51d2be0ee0c9e764
  236 f32 120xF                        e8ad5a5f89d13cbb
  237 f32 120xI                        c7e9dddcc6288e82
- 238 f32 121xF                        564a13922df60e7b
- 239 f32 121xI                        5ef81e2495f743f0
- 240 f32 122xF                        bee64710afae5617
- 241 f32 122xI                        ae050c29c08cd8e4
- 242 f32 123xF                        0bc0027aae0fba81
- 243 f32 123xI                        7ebd4ac81d04c7c8
- 244 f32 124xF                        e9951074a4c8f33a
- 245 f32 124xI                        e81ea9b26fc97adc
- 246 f32 125xF                        6eec162690b51846
- 247 f32 125xI                        4fc5189a3e426de8
- 248 f32 126xF                        6f945d3cc5b742a9
- 249 f32 126xI                        6132b9f3f5dd7e48
- 250 f32 127xF                        6b74a8c85549cbe9
- 251 f32 127xI                        8480686336da5698
- 252 f32 128xF                        2576114e7719d566
- 253 f32 128xI                        3c94737ef98c767e
- 254 f32 129xF                        fa0b1f25ef73e86b
- 255 f32 129xI                        eae03706e1687162
- 256 f32 130xF                        e21f9b8212d5e84a
- 257 f32 130xI                        d8244da44f010bcb
- 258 f32 131xF                        1a0e747bd50aa6e6
- 259 f32 131xI                        a629fcabb93350ea
- 260 f32 132xF                        2947c9dd0a511cfe
- 261 f32 132xI                        6c50ca2b7995f41c
- 262 f32 133xF                        7e76a6f2e300b208
- 263 f32 133xI                        2cfe8b1c0aba7807
- 264 f32 134xF                        e61c4ef660ad3bb4
- 265 f32 134xI                        3fb4f15ddb26b499
- 266 f32 135xF                        0fd7eac554609982
- 267 f32 135xI                        daa84bcb1ec9b86b
+ 238 f32 121xF                        91cfb744f884c902
+ 239 f32 121xI                        5905636d3ba4f1bc
+ 240 f32 122xF                        7235923208412c0e
+ 241 f32 122xI                        54026915c48bc0a4
+ 242 f32 123xF                        42d157bed0efa48b
+ 243 f32 123xI                        7289e92017c1037c
+ 244 f32 124xF                        bdad28b8f8e72cb7
+ 245 f32 124xI                        8e489ff218b2e9fe
+ 246 f32 125xF                        40001e13e1fa81dc
+ 247 f32 125xI                        a89d6936cd37e8db
+ 248 f32 126xF                        78dcd7577c0cdd7e
+ 249 f32 126xI                        5297f617563f9f7a
+ 250 f32 127xF                        ad7daec04b3b92be
+ 251 f32 127xI                        5d9a541199815841
+ 252 f32 128xF                        ec1b27e1a334abe8
+ 253 f32 128xI                        af549ef0009039ec
+ 254 f32 129xF                        399e761ff53eb1d4
+ 255 f32 129xI                        e1d2a61aded85891
+ 256 f32 130xF                        102f9afdc24d3e19
+ 257 f32 130xI                        4182dba05c34891d
+ 258 f32 131xF                        2a269e34ebb1b41c
+ 259 f32 131xI                        c6640704b1d857ae
+ 260 f32 132xF                        515b75213db9b289
+ 261 f32 132xI                        f8833e6c9f2cc22c
+ 262 f32 133xF                        8d29286c4c01491d
+ 263 f32 133xI                        bbbbe46125e26e1a
+ 264 f32 134xF                        cb838b5b3ea8bc33
+ 265 f32 134xI                        5d6b0db468d87dff
+ 266 f32 135xF                        9f38e42cc586b1d8
+ 267 f32 135xI                        7d007d2debfedfe4
  268 f32 136xF                        441f334576a00efb
  269 f32 136xI                        f6c65ba9885973f7
- 270 f32 137xF                        d1260c7fed6abd6f
- 271 f32 137xI                        fbaf13fd37f8c3a0
- 272 f32 138xF                        a25fa7058b3b6290
- 273 f32 138xI                        79c6f3b909516e2d
- 274 f32 139xF                        99bfb537be8e90d5
- 275 f32 139xI                        4518158b215a3104
- 276 f32 140xF                        df3f0a21d185ea81
- 277 f32 140xI                        56db896c3c18d98e
- 278 f32 141xF                        4dd62a2266ece67e
- 279 f32 141xI                        f8745a7e36e2db22
- 280 f32 142xF                        8f73d07c889fa318
- 281 f32 142xI                        890662dc0df77acf
+ 270 f32 137xF                        e5b0927327e30833
+ 271 f32 137xI                        739bed0234c69253
+ 272 f32 138xF                        4a57c1e71246b9a2
+ 273 f32 138xI                        b825452fcc15f0c4
+ 274 f32 139xF                        a9c08edcc38c0b9d
+ 275 f32 139xI                        8e5235275d1b94b9
+ 276 f32 140xF                        3704d6029d900af5
+ 277 f32 140xI                        38728aa6e0db8d9f
+ 278 f32 141xF                        2d858d8cc05c1e8b
+ 279 f32 141xI                        5729eecc92631ae3
+ 280 f32 142xF                        114ab1bf6d5cd0f8
+ 281 f32 142xI                        0865f1ebb4ff034c
  282 f32 143xF                        ecf4bfe819396940
  283 f32 143xI                        76a39c84bcae787f
- 284 f32 144xF                        cf312a04fed45fd3
- 285 f32 144xI                        72ced2d7c8e473de
- 286 f32 145xF                        5605a2755da3fd80
- 287 f32 145xI                        8c34c356173a0098
- 288 f32 146xF                        7af68dfb25d74a34
- 289 f32 146xI                        1ec81ead0e2f5ba6
- 290 f32 147xF                        838abd10abb2072c
- 291 f32 147xI                        7b8f6bcb75e8aac4
- 292 f32 148xF                        c93229ab01e68b72
- 293 f32 148xI                        196dd69c43ef8800
- 294 f32 149xF                        9f0e1904a57bd5a7
- 295 f32 149xI                        706e85278ede14d1
- 296 f32 150xF                        3451bd71fc545057
- 297 f32 150xI                        c1c03e8a5e8b0e25
- 298 f32 151xF                        c1074dda627b4e9b
- 299 f32 151xI                        c54c968c3d0853c5
+ 284 f32 144xF                        26392a5734f105e7
+ 285 f32 144xI                        f57f37d6b685550c
+ 286 f32 145xF                        6e0776316e914816
+ 287 f32 145xI                        973296e3162ba75d
+ 288 f32 146xF                        e1ed8b401a1aa177
+ 289 f32 146xI                        2876e69e767e778a
+ 290 f32 147xF                        86e86c7c0da2c078
+ 291 f32 147xI                        f4e0058ce6e80201
+ 292 f32 148xF                        a595ec55d35b385b
+ 293 f32 148xI                        85ea81295f5bd9a0
+ 294 f32 149xF                        8849dfbd2612eab3
+ 295 f32 149xI                        0b64419d2325d659
+ 296 f32 150xF                        04f366067ef255fb
+ 297 f32 150xI                        981b9763b3b62a3b
+ 298 f32 151xF                        bb0cecfb39216d81
+ 299 f32 151xI                        9a558173ce2aa8d6
  300 f32 152xF                        57c4b7d6649ec9bc
  301 f32 152xI                        d8e88eed27318b43
- 302 f32 153xF                        392cf0ffd76587e0
- 303 f32 153xI                        e12da7b1364dee22
- 304 f32 154xF                        4e1791f90900e7d0
- 305 f32 154xI                        f7578abaf788209f
- 306 f32 155xF                        d866650786600453
- 307 f32 155xI                        196304d83e23b200
- 308 f32 156xF                        288d64fe555bd0cf
- 309 f32 156xI                        f7a70af673f10a9d
- 310 f32 157xF                        d9a755d9e3d7e40e
- 311 f32 157xI                        601813e1c683dbd5
- 312 f32 158xF                        f6d1422450d6b373
- 313 f32 158xI                        87a900c4faf62ae2
- 314 f32 159xF                        4015426d0127be04
- 315 f32 159xI                        d1bfa586c31a2370
- 316 f32 160xF                        c6adae1dd06cddb7
- 317 f32 160xI                        92ff7c01b5938c46
- 318 f32 161xF                        9e08e1efc852a252
- 319 f32 161xI                        16dad1ba73a86c9f
- 320 f32 162xF                        4f85fbae1a95832e
- 321 f32 162xI                        2ddff012d7ae7aec
- 322 f32 163xF                        b692d40ce70d4954
- 323 f32 163xI                        508a45f3261d83d2
- 324 f32 164xF                        420a8711a98f0f5b
- 325 f32 164xI                        1b6ddd029c3ed983
- 326 f32 165xF                        52098dcef0fabf51
- 327 f32 165xI                        895e1f47a6b5b889
- 328 f32 166xF                        85c108ea68db6a65
- 329 f32 166xI                        b6b87d889297a931
- 330 f32 167xF                        f274973e99df36ba
- 331 f32 167xI                        128c86c764d1ef46
- 332 f32 168xF                        e389471f07fd44f2
- 333 f32 168xI                        135c9e526a0d593c
+ 302 f32 153xF                        09b7ac39ba647f93
+ 303 f32 153xI                        3d352b913086e5c7
+ 304 f32 154xF                        9556d7bc008bf843
+ 305 f32 154xI                        d66050100838bee4
+ 306 f32 155xF                        91e00548d13a673f
+ 307 f32 155xI                        fbabcd42440af0c0
+ 308 f32 156xF                        bc29de782e4ed166
+ 309 f32 156xI                        a31d5aa52cbd1c53
+ 310 f32 157xF                        9b5ebb2dd0bc308e
+ 311 f32 157xI                        b2af00e48ed71c6c
+ 312 f32 158xF                        917350fc36edb403
+ 313 f32 158xI                        3fa7a28a7f1af8bc
+ 314 f32 159xF                        1d39aade55c7981b
+ 315 f32 159xI                        703202f83a7ad4a0
+ 316 f32 160xF                        3262375b7ca04c6c
+ 317 f32 160xI                        8d935b00d0f322bd
+ 318 f32 161xF                        af2b9ff1c441bd7a
+ 319 f32 161xI                        5ff804f3b59d0ecc
+ 320 f32 162xF                        95e6e9cb4d2c6fc2
+ 321 f32 162xI                        6691d506ca6d7c97
+ 322 f32 163xF                        6619e3aed2ca4eb9
+ 323 f32 163xI                        80df5898787de8b7
+ 324 f32 164xF                        7a29f391cff05455
+ 325 f32 164xI                        cb0618a6eb7ddaf3
+ 326 f32 165xF                        46a5825aa9d42d62
+ 327 f32 165xI                        1c94063bec54e2f3
+ 328 f32 166xF                        2703672a9e33b0de
+ 329 f32 166xI                        435446837f6d6d02
+ 330 f32 167xF                        0e27983694dcd8f2
+ 331 f32 167xI                        8454d65a9c052f69
+ 332 f32 168xF                        5ab56b7a35bd594f
+ 333 f32 168xI                        08bb39f0bb94323a
  334 f32 169xF                        f2ff265855418e2d
  335 f32 169xI                        5f66925b9d244a59
- 336 f32 170xF                        3a20e8c48f19717c
- 337 f32 170xI                        e0d2c4b90474ffa1
- 338 f32 171xF                        f17327e10ff4c6b7
- 339 f32 171xI                        4333b1b04c6c7773
- 340 f32 172xF                        7e2c07c0436b3105
- 341 f32 172xI                        c25813f8be578ff3
- 342 f32 173xF                        33098ec2a7c7c320
- 343 f32 173xI                        d238ff8ece71fdcb
- 344 f32 174xF                        d533e073130ae55a
- 345 f32 174xI                        ae9be03efcac0433
- 346 f32 175xF                        d815585e0be0cdea
- 347 f32 175xI                        d4fe9834ab544da0
- 348 f32 176xF                        a0ce89af71b7acf9
- 349 f32 176xI                        46542c8e9c4a47a5
- 350 f32 177xF                        44794380f9371127
- 351 f32 177xI                        b768ede5225c260e
- 352 f32 178xF                        eac9dc422ec398f9
- 353 f32 178xI                        f02fc8e8a10cb549
- 354 f32 179xF                        f8998ae04773d272
- 355 f32 179xI                        a655f78a7b7774d1
- 356 f32 180xF                        35af0eef75e9aaf4
- 357 f32 180xI                        cb2ac2ec25a63fe9
- 358 f32 181xF                        c6d67a1ad316efe5
- 359 f32 181xI                        dfac669e4f3bbf68
- 360 f32 182xF                        44002517141993bc
- 361 f32 182xI                        ca4eb161c632eba0
- 362 f32 183xF                        158a9c21bf8b3118
- 363 f32 183xI                        97f9d0ae75291de7
+ 336 f32 170xF                        f00293e5b5a5741b
+ 337 f32 170xI                        5936f5af99fb8cc3
+ 338 f32 171xF                        8af9cc58f2899cb6
+ 339 f32 171xI                        61b2a72b1dbdfbb2
+ 340 f32 172xF                        d36671cca4242f63
+ 341 f32 172xI                        54021373f3a5befc
+ 342 f32 173xF                        0020f3d2ceaf7000
+ 343 f32 173xI                        f5e550057f41c52f
+ 344 f32 174xF                        dbfc935d31a6e5cb
+ 345 f32 174xI                        9c1010813c492b56
+ 346 f32 175xF                        3386d9302e7d6690
+ 347 f32 175xI                        1e5d5e4c7d6478ac
+ 348 f32 176xF                        d0dee8dadeee1c60
+ 349 f32 176xI                        a865ea9f4f9ad8bd
+ 350 f32 177xF                        720bc78cfd7ad53d
+ 351 f32 177xI                        b76b0752da5de4ed
+ 352 f32 178xF                        26ac31eee74018b9
+ 353 f32 178xI                        1b73726090b48f97
+ 354 f32 179xF                        31a5180da9f4e479
+ 355 f32 179xI                        17858b868a7d34dc
+ 356 f32 180xF                        9e0d41dd5e0865aa
+ 357 f32 180xI                        89c66fb7f50b97e0
+ 358 f32 181xF                        5d8a59d746b95574
+ 359 f32 181xI                        3f6164c11daeb76c
+ 360 f32 182xF                        c531843daac91d47
+ 361 f32 182xI                        47d28deca36c9437
+ 362 f32 183xF                        4244eebce4dca2db
+ 363 f32 183xI                        80a4f996bdff5d21
  364 f32 184xF                        d35116da67147d25
  365 f32 184xI                        260cf7c6d68d6326
- 366 f32 185xF                        c824602fbf6ac7f1
- 367 f32 185xI                        074ad220766c5a6e
- 368 f32 186xF                        110217ee7163c6b5
- 369 f32 186xI                        f6c011b81094e157
+ 366 f32 185xF                        acba43edd81c3c9a
+ 367 f32 185xI                        330bf1e3ea1eb902
+ 368 f32 186xF                        e5ddd8466ddaae80
+ 369 f32 186xI                        1fe8f6e6026752ca
  370 f32 187xF                        d8f3a4965e7ba9bf
  371 f32 187xI                        1c8851bdaa9541eb
- 372 f32 188xF                        d91d6ab518485279
- 373 f32 188xI                        084ad96cfc0da734
- 374 f32 189xF                        a48de334fceca2df
- 375 f32 189xI                        3cfa52bff5244cae
- 376 f32 190xF                        0dbb0d5d92a93339
- 377 f32 190xI                        b13637ff8a22ddbf
- 378 f32 191xF                        d60bc37ec115907c
- 379 f32 191xI                        c1f7399d0b6b9581
- 380 f32 192xF                        95fc093f693e0674
- 381 f32 192xI                        63f962e2e63f7d5f
- 382 f32 193xF                        ebd44430b45bfa72
- 383 f32 193xI                        69f29f08a52e7c5c
- 384 f32 194xF                        276b4f7468fc251d
- 385 f32 194xI                        8770685f977dd98e
- 386 f32 195xF                        ad3f8e05deaaea93
- 387 f32 195xI                        64fcea336b195abb
- 388 f32 196xF                        dabe7cd9b9f8fab9
- 389 f32 196xI                        4c831c696b1af6ea
- 390 f32 197xF                        0b7ab6482ce41c01
- 391 f32 197xI                        523d0d20fde4e1ac
- 392 f32 198xF                        d425a6dd3ffc8b31
- 393 f32 198xI                        a16e4e2466b528de
- 394 f32 199xF                        7df2d29e1b0635c8
- 395 f32 199xI                        11067fc5177c5d6a
- 396 f32 200xF                        7fdafd3e4e1886d4
- 397 f32 200xI                        a9a08f4f86d000d7
- 398 f32 201xF                        cdbd43a996cba38d
- 399 f32 201xI                        0a91e5e2c3eeb95a
- 400 f32 202xF                        d60927ea370028c8
- 401 f32 202xI                        7f43421b4c6dfb19
- 402 f32 203xF                        21367e3d770806a8
- 403 f32 203xI                        a87a4cbe4b43750a
- 404 f32 204xF                        5d76454324b4fac2
- 405 f32 204xI                        27b2c3e34d5258e1
- 406 f32 205xF                        9e3fd5fe9d9ba650
- 407 f32 205xI                        6be43d3f6b2509ee
- 408 f32 206xF                        948dd24d10ae7580
- 409 f32 206xI                        2c3054da7d58d00a
- 410 f32 207xF                        04b73bbaecbccdc7
- 411 f32 207xI                        02e18fd7fc03611b
- 412 f32 208xF                        676a0ae12d12b6e0
- 413 f32 208xI                        4b488cea58bd841c
+ 372 f32 188xF                        37f040ed4e9af995
+ 373 f32 188xI                        37cfe7fa48ebe805
+ 374 f32 189xF                        95aec03427d6caf1
+ 375 f32 189xI                        dd5516bc09bd366a
+ 376 f32 190xF                        dd7229c169227260
+ 377 f32 190xI                        e2a05205626d6b4d
+ 378 f32 191xF                        708639870725a6b8
+ 379 f32 191xI                        665f1e2bcb0d2d9a
+ 380 f32 192xF                        4b782d232139ee58
+ 381 f32 192xI                        5f536cd4c5b1ab60
+ 382 f32 193xF                        bf3c84c28bc1ea4a
+ 383 f32 193xI                        8735cfc6fb9f499c
+ 384 f32 194xF                        75a612977265e5df
+ 385 f32 194xI                        8a2a7d85581319a2
+ 386 f32 195xF                        0714a1c35dc65371
+ 387 f32 195xI                        4c2a1a56ec306b3f
+ 388 f32 196xF                        04f5563b9f6b430f
+ 389 f32 196xI                        cc58674d37400b08
+ 390 f32 197xF                        e0302bee0159ca4f
+ 391 f32 197xI                        2d1bd3e0cf2c5543
+ 392 f32 198xF                        bfd407e547932168
+ 393 f32 198xI                        ed3ef25512ad5b8e
+ 394 f32 199xF                        d62a5f6b1589c54c
+ 395 f32 199xI                        55b9c4d94cae650a
+ 396 f32 200xF                        e9f3f08e7c47c949
+ 397 f32 200xI                        c366007a1bd0ee41
+ 398 f32 201xF                        9194b827bbc7d253
+ 399 f32 201xI                        429d9f8a93162d34
+ 400 f32 202xF                        f977be01225afb30
+ 401 f32 202xI                        b9f3a211cd0cb059
+ 402 f32 203xF                        03769b8ff23a1476
+ 403 f32 203xI                        136531e587fcf962
+ 404 f32 204xF                        8e55a12e70a225a1
+ 405 f32 204xI                        29414bd328f657a8
+ 406 f32 205xF                        4b4c8b24e96bebb9
+ 407 f32 205xI                        5e78eac5d2e24837
+ 408 f32 206xF                        03f2c4fe7f90fb2f
+ 409 f32 206xI                        711540a90ca75b3d
+ 410 f32 207xF                        c1ab886f70171af0
+ 411 f32 207xI                        293f5dda45ab7c36
+ 412 f32 208xF                        ac0edec13d0d6bc9
+ 413 f32 208xI                        7b81cf4db2543179
  414 f32 209xF                        1ae69ae13839000b
  415 f32 209xI                        43348fd059c7853e
- 416 f32 210xF                        d914c9019b9970c7
- 417 f32 210xI                        a7f9db72fb45e8b4
- 418 f32 211xF                        98a70ed79d9ad2e8
- 419 f32 211xI                        67642a5548da8894
- 420 f32 212xF                        e34def20e44f57b8
- 421 f32 212xI                        9512590bf441dfda
- 422 f32 213xF                        5f9d4ce4247c4934
- 423 f32 213xI                        a57f677b28202b57
- 424 f32 214xF                        2948f11d60f4350c
- 425 f32 214xI                        1d1bc313b6446139
- 426 f32 215xF                        cf7ec2b0e0ee6d01
- 427 f32 215xI                        d38656d2d5d0e4fc
- 428 f32 216xF                        c8b60671ab783566
- 429 f32 216xI                        616902493180247b
- 430 f32 217xF                        49ad3ada22275796
- 431 f32 217xI                        a251cd47441e7a71
- 432 f32 218xF                        fd08c386f46e893b
- 433 f32 218xI                        929294e3ea740c88
- 434 f32 219xF                        6064bebfeebbcbbb
- 435 f32 219xI                        0289461532cc0d23
- 436 f32 220xF                        5c56b881b85a31db
- 437 f32 220xI                        249d79c429d9d68e
+ 416 f32 210xF                        d68c6279d0f31518
+ 417 f32 210xI                        a95c902382be3f86
+ 418 f32 211xF                        af58c62b57c3978b
+ 419 f32 211xI                        7919721f6b7fa42d
+ 420 f32 212xF                        d708eac840e9b0ac
+ 421 f32 212xI                        449c23faba9384c7
+ 422 f32 213xF                        18bafac9c0e1c735
+ 423 f32 213xI                        9b93d806a7803b22
+ 424 f32 214xF                        fb95b4f24effb90b
+ 425 f32 214xI                        b24b5a9919f365ec
+ 426 f32 215xF                        27714db81c5ae1f5
+ 427 f32 215xI                        8604efbbf4913a42
+ 428 f32 216xF                        e0e591c92635eb4c
+ 429 f32 216xI                        c32a4e54432e8c4b
+ 430 f32 217xF                        4c3bd3eae1d87d36
+ 431 f32 217xI                        6a1a7f8d64a73e9e
+ 432 f32 218xF                        808625aef84eee1f
+ 433 f32 218xI                        2b305955f6fed0b6
+ 434 f32 219xF                        99bd2a76eaff6876
+ 435 f32 219xI                        2459795596c850c0
+ 436 f32 220xF                        bfbe653fcb5cf542
+ 437 f32 220xI                        6ea08bd491846e45
  438 f32 221xF                        d073985a7737bbec
  439 f32 221xI                        48776708366d4da7
- 440 f32 222xF                        f17cae25d0c53056
- 441 f32 222xI                        55ad6a49271ac99a
- 442 f32 223xF                        fc92bbb4be1f837f
- 443 f32 223xI                        7ca5e150f2f26e63
- 444 f32 224xF                        b0f087eef6466699
- 445 f32 224xI                        d46ea378240588c7
- 446 f32 225xF                        26a3b03b6315513d
- 447 f32 225xI                        41d7bb0b5dfb7b9d
- 448 f32 226xF                        a6aefbf117d7451a
- 449 f32 226xI                        807cc7ad839144e2
- 450 f32 227xF                        061b42d591ffd0cc
- 451 f32 227xI                        69d55401dda728fe
- 452 f32 228xF                        c1e9df0f5bf14b45
- 453 f32 228xI                        fbfd271a13438134
- 454 f32 229xF                        63a34118216bc06e
- 455 f32 229xI                        f490fc8255d6d28d
- 456 f32 230xF                        3a3360f827c04f84
- 457 f32 230xI                        88df6740d36037e1
- 458 f32 231xF                        5879670f0cf515b2
- 459 f32 231xI                        822a47140e047b18
+ 440 f32 222xF                        fefb45b968ab4d1c
+ 441 f32 222xI                        e1258d92e7fbcf67
+ 442 f32 223xF                        354bbca2e6607c9b
+ 443 f32 223xI                        e193d0e3ee0a9e5d
+ 444 f32 224xF                        bdf33b496aa7b62e
+ 445 f32 224xI                        935c549a426cc705
+ 446 f32 225xF                        412e8c2dd4c5eb58
+ 447 f32 225xI                        0bbefd36f8b2c298
+ 448 f32 226xF                        4c5d8a29d3349253
+ 449 f32 226xI                        a963ea6fb181bc0b
+ 450 f32 227xF                        8fc4ba60e77ae7fd
+ 451 f32 227xI                        503945cb9c71c2e4
+ 452 f32 228xF                        dbfe611d5bb9c6ff
+ 453 f32 228xI                        9654250adad36966
+ 454 f32 229xF                        c3f8357b8432b7e0
+ 455 f32 229xI                        30cfd49a7ce3c4e3
+ 456 f32 230xF                        217aaeaaa357d809
+ 457 f32 230xI                        aa04108b296ed290
+ 458 f32 231xF                        2540eca540f3a18b
+ 459 f32 231xI                        6256b0889f93b214
  460 f32 232xF                        6d577e5ae1392f70
  461 f32 232xI                        a6673cc54665f875
- 462 f32 233xF                        4c345bad08a405fd
- 463 f32 233xI                        5bc6449c1ee6adb6
- 464 f32 234xF                        d4ee1123984c2cac
- 465 f32 234xI                        9382a22c0b3f83ec
- 466 f32 235xF                        111f33595c9d4830
- 467 f32 235xI                        4605f105f2932840
- 468 f32 236xF                        9f354e06386d5b7c
- 469 f32 236xI                        054c94cbf8d5a4f5
- 470 f32 237xF                        7bbc68fb26c551f6
- 471 f32 237xI                        2ab4f68a9fd68ce2
- 472 f32 238xF                        3fabfe9abaeffaf6
- 473 f32 238xI                        2c46b0082bc4bc1b
- 474 f32 239xF                        94aff89751ffbadc
- 475 f32 239xI                        391df4cea6a7fb1e
- 476 f32 240xF                        5029b03d7cfd8171
- 477 f32 240xI                        e4eb887090b54009
- 478 f32 241xF                        d3e15114f860668f
- 479 f32 241xI                        1deaeb9bd890533f
- 480 f32 242xF                        29de42e2de5372f8
- 481 f32 242xI                        001c9b7272dea62e
- 482 f32 243xF                        412bb28174fe4268
- 483 f32 243xI                        ac02e5587df06a93
- 484 f32 244xF                        a399258936eb160f
- 485 f32 244xI                        13d52140fe2ee32e
- 486 f32 245xF                        8843bbdb186ad986
- 487 f32 245xI                        6c73b95e630ce8b9
- 488 f32 246xF                        0a5195c1b472422c
- 489 f32 246xI                        237ca97884d6bdc3
+ 462 f32 233xF                        b4c5f2b97bd94afa
+ 463 f32 233xI                        92381cb6b9383822
+ 464 f32 234xF                        2777c08b32fb71e0
+ 465 f32 234xI                        ab6a7e13ce2f22ba
+ 466 f32 235xF                        529d71a535c00864
+ 467 f32 235xI                        079511a0df18a0a5
+ 468 f32 236xF                        01c3243f1ef7c9e5
+ 469 f32 236xI                        ba182a5b87ed5784
+ 470 f32 237xF                        f5233e667c6efb38
+ 471 f32 237xI                        118e5634f274a0cd
+ 472 f32 238xF                        b7b32d275efe5804
+ 473 f32 238xI                        9099634c04e1e614
+ 474 f32 239xF                        9e5f6a4a2bf07b5c
+ 475 f32 239xI                        8e4ea936df6026c0
+ 476 f32 240xF                        2c03130c56a25efc
+ 477 f32 240xI                        aa6f591d58987636
+ 478 f32 241xF                        75639b3f3aae8eaa
+ 479 f32 241xI                        bb0da52bef5c0ade
+ 480 f32 242xF                        02ecd75934666718
+ 481 f32 242xI                        2b5e65489d1124d8
+ 482 f32 243xF                        d4c19c11604b460a
+ 483 f32 243xI                        facdfbdf5ec5246c
+ 484 f32 244xF                        dac8b4b14f75b961
+ 485 f32 244xI                        f93ea22ba411ac22
+ 486 f32 245xF                        fa7b2f56aa20a17c
+ 487 f32 245xI                        e8cb9d061b9d220a
+ 488 f32 246xF                        2b0bec64c77fa951
+ 489 f32 246xI                        517372453c6e546a
  490 f32 247xF                        9f76574d10bc04c9
  491 f32 247xI                        46b5a9fc4ab61a19
  492 f32 248xF                        664b9a286cc8502e
  493 f32 248xI                        8ae1267102c21264
- 494 f32 249xF                        54a7a8f36e63f1e0
- 495 f32 249xI                        184630457403df89
- 496 f32 250xF                        2f5594d517a41835
- 497 f32 250xI                        074db975ad2144bb
- 498 f32 251xF                        95cac2a02af56f3a
- 499 f32 251xI                        c9ad7a8c13df9e07
- 500 f32 252xF                        a70b66b779eae033
- 501 f32 252xI                        7d4e1392be53b4c1
+ 494 f32 249xF                        de2cd5f42448d6e4
+ 495 f32 249xI                        0a47548b3d55f7e1
+ 496 f32 250xF                        fecd6444a37a9b30
+ 497 f32 250xI                        fb7895b121546334
+ 498 f32 251xF                        5a64230acc92ef4c
+ 499 f32 251xI                        a2261742024572f3
+ 500 f32 252xF                        c2b0a2394a806583
+ 501 f32 252xI                        a552580e48e1dcf4
  502 f32 253xF                        4145701ba7e4544b
  503 f32 253xI                        3e88c3409fe0289a
- 504 f32 254xF                        d7d521e6096fc052
- 505 f32 254xI                        0220852b1f9570b0
- 506 f32 255xF                        11d9b34c10ce4bd8
- 507 f32 255xI                        24e938ec8bb50ea7
- 508 f32 256xF                        de7947e7e7fd7b6f
- 509 f32 256xI                        30f9f47702543ba0
- 510 f32 257xF                        581381cf1df9da2b
- 511 f32 257xI                        e8b70357dd76de88
- 512 f32 258xF                        2fe8131c31d1be7f
- 513 f32 258xI                        cc54d26523a3c6a6
- 514 f32 259xF                        d164b7006315c13a
- 515 f32 259xI                        3f7494139a05931c
- 516 f32 260xF                        157f343ac914c5f1
- 517 f32 260xI                        925e981bf233f51e
- 518 f32 261xF                        e3014a74988a78e9
- 519 f32 261xI                        949cf14616287053
- 520 f32 262xF                        83396c7a48352a01
- 521 f32 262xI                        631ca6bbb97c5328
- 522 f32 263xF                        cb70cb76eff07eb6
- 523 f32 263xI                        d8fbca8a5d6e6ab3
- 524 f32 264xF                        5cd7a4002b5fca9d
- 525 f32 264xI                        656944076978977d
- 526 f32 265xF                        59ee46a7fe166439
- 527 f32 265xI                        5f050bdc77145299
- 528 f32 266xF                        85dbf875bd7103a1
- 529 f32 266xI                        b809b1defd10b49d
- 530 f32 267xF                        22ab47ceb71aafb1
- 531 f32 267xI                        d93bbe1db8fecc5b
- 532 f32 268xF                        a3ab5e0fbf73f889
- 533 f32 268xI                        0a0799198f0d9300
- 534 f32 269xF                        bc2c65a19d822476
- 535 f32 269xI                        c27ca3a801dbe941
- 536 f32 270xF                        146ff28b8450785d
- 537 f32 270xI                        f42b04c4bab95780
- 538 f32 271xF                        72d79b6196464c9f
- 539 f32 271xI                        6f3fae46a9d3f7fb
- 540 f32 272xF                        6aad430c22446995
- 541 f32 272xI                        85c7b8550c7923de
- 542 f32 273xF                        b6121513bc9ee4fc
- 543 f32 273xI                        0b890b4c8a9c46af
- 544 f32 274xF                        3cd341345d14e9d4
- 545 f32 274xI                        b32038927f1d3321
- 546 f32 275xF                        dad9b6e5c2079179
- 547 f32 275xI                        bfe694b44f6f5e59
- 548 f32 276xF                        3d171a6098dd977c
- 549 f32 276xI                        ff3fccce5bccf5c2
- 550 f32 277xF                        16aeb2b6eba40d96
- 551 f32 277xI                        2c888a61ffedf708
- 552 f32 278xF                        51fd905f32fc0627
- 553 f32 278xI                        b65d79c2473b9c53
- 554 f32 279xF                        591819fc6f974b3e
- 555 f32 279xI                        d88cce514b5eb190
- 556 f32 280xF                        84b4ba0ed1420785
- 557 f32 280xI                        9a3e4d422f061401
- 558 f32 281xF                        e25cb828b9b34f07
- 559 f32 281xI                        6fd072c5a6f35873
- 560 f32 282xF                        985f1306edd1d51e
- 561 f32 282xI                        a43237091ea7f4b6
- 562 f32 283xF                        62f77dbf0294dd89
- 563 f32 283xI                        b872676f4be99ac6
- 564 f32 284xF                        d0b44ff52ce2f9e5
- 565 f32 284xI                        081635ba8546fefc
- 566 f32 285xF                        d5afac8baecc8e20
- 567 f32 285xI                        580047a842aa24ac
- 568 f32 286xF                        55ee809556ff29fe
- 569 f32 286xI                        d1735352115a3eb6
- 570 f32 287xF                        c64c30abd9aba97a
- 571 f32 287xI                        c5b68f894bad9065
- 572 f32 288xF                        935e887fd153896b
- 573 f32 288xI                        74fa198709ba0c57
+ 504 f32 254xF                        116a2b5d4eafa77d
+ 505 f32 254xI                        ed14f37056e1ff4e
+ 506 f32 255xF                        a4a94a7b785f9bba
+ 507 f32 255xI                        45bcb99aa8868d4c
+ 508 f32 256xF                        31729d48424e9666
+ 509 f32 256xI                        4085859d8fede0e8
+ 510 f32 257xF                        1b63df435c2269d8
+ 511 f32 257xI                        758f85af7d6aa2e1
+ 512 f32 258xF                        f8ee8f3cc7d267a0
+ 513 f32 258xI                        8803cd7683da92d9
+ 514 f32 259xF                        4cb099b4c117c1a9
+ 515 f32 259xI                        1e3434f34a9411f7
+ 516 f32 260xF                        a56da4901a637e98
+ 517 f32 260xI                        3d1e74171103a91c
+ 518 f32 261xF                        c882afa4befeec1b
+ 519 f32 261xI                        e974b874841a51c1
+ 520 f32 262xF                        9c76b63713a6dd5f
+ 521 f32 262xI                        5652eea5b0d54a5d
+ 522 f32 263xF                        45883e04e90d9f1d
+ 523 f32 263xI                        c87b4cb54bee79c2
+ 524 f32 264xF                        2bf9ea7043a17e73
+ 525 f32 264xI                        c675592f0851dc47
+ 526 f32 265xF                        675c60ad3c7afc3c
+ 527 f32 265xI                        18b56f596f3072d1
+ 528 f32 266xF                        a60bfec431887db7
+ 529 f32 266xI                        383c7225827218c5
+ 530 f32 267xF                        6d5bdee0201ab132
+ 531 f32 267xI                        58cc8e96ee40eb54
+ 532 f32 268xF                        c7e6d26d8fcad07d
+ 533 f32 268xI                        54dcbdc82c8336d2
+ 534 f32 269xF                        0dd1132fe5b59151
+ 535 f32 269xI                        6094ab76d0b0b886
+ 536 f32 270xF                        8dc3123c5611dd1c
+ 537 f32 270xI                        ef7d7cdb768e9ae4
+ 538 f32 271xF                        3212689982e738ca
+ 539 f32 271xI                        f466d8f2da270f27
+ 540 f32 272xF                        ee07737009734a4c
+ 541 f32 272xI                        8fc871242ccafa31
+ 542 f32 273xF                        8644d47b81de3f7f
+ 543 f32 273xI                        92da77d977ea0462
+ 544 f32 274xF                        601533e9cdcf94ac
+ 545 f32 274xI                        0e0cf67d103ed187
+ 546 f32 275xF                        d0302aca22879f04
+ 547 f32 275xI                        b0d54dbadddc1e36
+ 548 f32 276xF                        c2f2d273abf080c8
+ 549 f32 276xI                        cd7b5a5c89fe0769
+ 550 f32 277xF                        80219da50963ff35
+ 551 f32 277xI                        3671d3ac3f6fa8bc
+ 552 f32 278xF                        2478ae34002d4aa6
+ 553 f32 278xI                        64773ee76ae64edc
+ 554 f32 279xF                        1231c60d700b933f
+ 555 f32 279xI                        b71690e18944a2d3
+ 556 f32 280xF                        a09cd9c8bcfd505c
+ 557 f32 280xI                        63a54c8d71f15ceb
+ 558 f32 281xF                        7389e460a28d1c4a
+ 559 f32 281xI                        1f9b7d5f1a960179
+ 560 f32 282xF                        75d5a13d08d99c2c
+ 561 f32 282xI                        07e83de518cc24b1
+ 562 f32 283xF                        fcd245b37882869e
+ 563 f32 283xI                        bd83927edd81df32
+ 564 f32 284xF                        45ed86d96ee499b6
+ 565 f32 284xI                        2896166993a73ab1
+ 566 f32 285xF                        99286715ce232258
+ 567 f32 285xI                        7879a6ba0d4eab4e
+ 568 f32 286xF                        f820e1ab694cbc1a
+ 569 f32 286xI                        2dc2fc8114645eda
+ 570 f32 287xF                        407abdf3f20ba3f3
+ 571 f32 287xI                        2cc8aeefde080ec4
+ 572 f32 288xF                        1db9380f5d6ad39e
+ 573 f32 288xI                        301f6069a0516e02
  574 f32 289xF                        981f81756abf2d15
  575 f32 289xI                        ae7171f01bfe8028
- 576 f32 290xF                        ff55ade94ef3cdaf
- 577 f32 290xI                        13c1be4f9deecb70
- 578 f32 291xF                        2317bea236293657
- 579 f32 291xI                        71643140b647800e
- 580 f32 292xF                        2117ef27a3167465
- 581 f32 292xI                        55d393da1d35aa43
- 582 f32 293xF                        423e588d01e283c6
- 583 f32 293xI                        d774d727a4d95a61
- 584 f32 294xF                        2fae277058cd7911
- 585 f32 294xI                        eb49e2c75827d5fa
- 586 f32 295xF                        981f49f994c35038
- 587 f32 295xI                        e77a116c87ef2a73
+ 576 f32 290xF                        e4f7463e900323f9
+ 577 f32 290xI                        e1199314b5884302
+ 578 f32 291xF                        147f6240fc81d755
+ 579 f32 291xI                        0f25c08a05c163ac
+ 580 f32 292xF                        7a42af40e84ecee2
+ 581 f32 292xI                        078d76f8dd407359
+ 582 f32 293xF                        cf80e169944a165e
+ 583 f32 293xI                        78fc868baf19f6d6
+ 584 f32 294xF                        4d7f6d8a7df756b7
+ 585 f32 294xI                        3a88516cdc70b1d1
+ 586 f32 295xF                        a19c53b754fac8ac
+ 587 f32 295xI                        e460942b2108a8b9
  588 f32 296xF                        79920f80d63bf191
  589 f32 296xI                        4b38afd60866f088
- 590 f32 297xF                        9118274b5c3c186f
- 591 f32 297xI                        4640ec7362ab5ab1
- 592 f32 298xF                        d66e5958d3334125
- 593 f32 298xI                        f2b3122e2926c6f7
+ 590 f32 297xF                        b8a3408a974727c4
+ 591 f32 297xI                        7974058e9d3d5219
+ 592 f32 298xF                        8380d6dc8c86178e
+ 593 f32 298xI                        d2ac047b6ab59ebf
  594 f32 299xF                        ab203b86b6a49810
  595 f32 299xI                        e588f05228f8263b
- 596 f32 300xF                        0a8a12eaa234906e
- 597 f32 300xI                        2e09157f1a218cd4
- 598 f32 301xF                        2f0ff939d330dd3a
- 599 f32 301xI                        c13e28aab5d73713
- 600 f32 302xF                        c0058494e0a9bb26
- 601 f32 302xI                        5333f2e6eb5529bd
- 602 f32 303xF                        368c5330cd89b5a6
- 603 f32 303xI                        4f85783bfc8c22af
- 604 f32 304xF                        975384a980daae4d
- 605 f32 304xI                        30ebfa1ce37a360a
- 606 f32 305xF                        1d673b1a9167f671
- 607 f32 305xI                        e0a6fbdbef024fd9
- 608 f32 306xF                        9867300fb713acb1
- 609 f32 306xI                        46cb9e3a637866cb
- 610 f32 307xF                        376b056acbf174e0
- 611 f32 307xI                        08ebc203ec3e02e3
- 612 f32 308xF                        30910b8d1351e84a
- 613 f32 308xI                        5c87d471aab04d3f
- 614 f32 309xF                        442fb230441523b0
- 615 f32 309xI                        23a9c75518ffde5c
- 616 f32 310xF                        2dfd67a5a6e2ce72
- 617 f32 310xI                        d41b6b5935582f51
- 618 f32 311xF                        2b6ec34cdef14ccd
- 619 f32 311xI                        374a63ff0794cad9
- 620 f32 312xF                        863c7fac40f150c5
- 621 f32 312xI                        725833661605bc46
- 622 f32 313xF                        703d1d3fe79ad7b7
- 623 f32 313xI                        27e8bd8f59eb86b2
- 624 f32 314xF                        1a480328dcc19942
- 625 f32 314xI                        37b5de9cfdeaec28
- 626 f32 315xF                        2ed61f37de3c8d8b
- 627 f32 315xI                        b56d7f4bc2a9649b
- 628 f32 316xF                        55bef2bcf3768cdd
- 629 f32 316xI                        44b38097aa1d69ea
- 630 f32 317xF                        af6532110e258727
- 631 f32 317xI                        f30f44505b0b1b78
- 632 f32 318xF                        7c7b83028b135d57
- 633 f32 318xI                        ed8b6cf80d012866
+ 596 f32 300xF                        2bc9a764ee9f87c5
+ 597 f32 300xI                        87175ff026808174
+ 598 f32 301xF                        1fb37a2a2d243f85
+ 599 f32 301xI                        8b962445adb0aa17
+ 600 f32 302xF                        f4b81b353178584b
+ 601 f32 302xI                        d88ab9a68ae75625
+ 602 f32 303xF                        f6a051ccb41637bd
+ 603 f32 303xI                        8ea88cc7b5b78e3a
+ 604 f32 304xF                        c0e123f1ac3025cd
+ 605 f32 304xI                        155e3a9776d298cc
+ 606 f32 305xF                        9f88407458e5f0a9
+ 607 f32 305xI                        c64c1450d01ec732
+ 608 f32 306xF                        fcb9f1f96bbea430
+ 609 f32 306xI                        e720e3d92c3632b9
+ 610 f32 307xF                        144c16d18f280188
+ 611 f32 307xI                        1553dec702b9a099
+ 612 f32 308xF                        b92ba3306a96819b
+ 613 f32 308xI                        20673ca7fa69675e
+ 614 f32 309xF                        85eb3f2146929cf7
+ 615 f32 309xI                        d700c01f70bdffea
+ 616 f32 310xF                        e5ab97402f1fd5c6
+ 617 f32 310xI                        7ed322870b5ad697
+ 618 f32 311xF                        540a0bb198bc0dc4
+ 619 f32 311xI                        ff82e3a2059face8
+ 620 f32 312xF                        d623342a656e77b6
+ 621 f32 312xI                        0752a773abf60824
+ 622 f32 313xF                        9a76fef23257c204
+ 623 f32 313xI                        559ad525ddda8f68
+ 624 f32 314xF                        3b86036fefa00050
+ 625 f32 314xI                        d282b615f11db2d6
+ 626 f32 315xF                        4f71c9cb0681a65a
+ 627 f32 315xI                        c30fd20d71c1a63f
+ 628 f32 316xF                        e4b4fc25e7f291a5
+ 629 f32 316xI                        206e9ca8feec2947
+ 630 f32 317xF                        716dc1dc4864e1a8
+ 631 f32 317xI                        9c4b51cca90dcf63
+ 632 f32 318xF                        a5cf76c9f080d2ef
+ 633 f32 318xI                        1a7bf1889dfe2db9
  634 f32 319xF                        f4a7aef0f7ee49f3
  635 f32 319xI                        4bc3ec715767d7b3
- 636 f32 320xF                        f8037fca2e8c796a
- 637 f32 320xI                        9609b9cddf25f9b7
+ 636 f32 320xF                        c375ceb3f10643be
+ 637 f32 320xI                        6ea35dc9244aa5b3
  638 f32 16x16xF                      a6a2e54d4bca9b42
  639 f32 16x16xI                      c58f32192dda173d
  640 f32 32x32xF                      39cfd52511bed91b
@@ -644,10 +644,10 @@
  643 f32 20x20xI                      622839ca6eca0bde
  644 f32 60x60xF                      d214801be730815a
  645 f32 60x60xI                      e7fc16170be32eb0
- 646 f32 81x81xF                      b8c814596cf41f21
- 647 f32 81x81xI                      9498c8fa5d92e42e
- 648 f32 96x96xF                      7955e9b89b181d35
- 649 f32 96x96xI                      c5aed69605f13b27
+ 646 f32 81x81xF                      6cb08d0ded3f2932
+ 647 f32 81x81xI                      c19cb821049410e0
+ 648 f32 96x96xF                      e3b497c0738d82ea
+ 649 f32 96x96xI                      6902d19e7f51399a
  650 f32 64x64xF                      819abf8f7dca32f4
  651 f32 64x64xI                      b59eaf169a5cb5f2
  652 f32 12x20xF                      0537d5167e3b77ef
@@ -668,8 +668,8 @@
  667 f32 str64_1_8192I                428bf9c133f73fa8
  668 f32 str60_4_4F                   250580b0db07643f
  669 f32 str60_4_4I                   80377354f49ffc3c
- 670 f32 str81_1_2F                   d09874708ce9d4ce
- 671 f32 str81_1_2I                   d3eac3991688ea40
+ 670 f32 str81_1_2F                   518761fd0cc31941
+ 671 f32 str81_1_2I                   2d1ff20efebcdabd
  672 f64 2xF                          1657703e5b78b9da
  673 f64 2xI                          a5a687c40d2e491a
  674 f64 3xF                          7c0c1f0e3297aa37
@@ -798,516 +798,516 @@
  797 f64 64xI                         0a53c4d84d2f1d02
  798 f64 65xF                         616243974922991a
  799 f64 65xI                         2758b131aceb6ed6
- 800 f64 66xF                         563d4d13a7a2788f
- 801 f64 66xI                         1bd5508d7ca2f916
- 802 f64 67xF                         cb5f8f09a54aadea
- 803 f64 67xI                         f1b638eb49c6503c
+ 800 f64 66xF                         228789c80b24169a
+ 801 f64 66xI                         aca7fc30990a4f28
+ 802 f64 67xF                         d4b90066847be26f
+ 803 f64 67xI                         f8c65934c467509c
  804 f64 68xF                         fc43681f28f92f1b
  805 f64 68xI                         c6f78250b3a74053
- 806 f64 69xF                         b81ec95d7d2ea32e
- 807 f64 69xI                         7e954f20fe8daaac
- 808 f64 70xF                         64547a923c07f4ac
- 809 f64 70xI                         41a69eb47ab26949
- 810 f64 71xF                         e5548ee2c2f758b9
- 811 f64 71xI                         be531e1c1937260c
- 812 f64 72xF                         273a54d7c9149899
- 813 f64 72xI                         632324bc73cd7a7d
- 814 f64 73xF                         9937d987e0144918
- 815 f64 73xI                         e873fe882757c818
- 816 f64 74xF                         dcf6a0b689c80ff3
- 817 f64 74xI                         d8c3d753ad8adbf2
- 818 f64 75xF                         fc34ecb8520012d8
- 819 f64 75xI                         1c50790f32906c8d
+ 806 f64 69xF                         43d28acb05ef4e8c
+ 807 f64 69xI                         df8fa6d3197c4dbe
+ 808 f64 70xF                         5be628aedd179c6c
+ 809 f64 70xI                         a34a9a7e5b5af1d8
+ 810 f64 71xF                         a325bec23f6254d7
+ 811 f64 71xI                         d0ff30b31d4f3f49
+ 812 f64 72xF                         b26e95be0d41f703
+ 813 f64 72xI                         fde61e34818aee02
+ 814 f64 73xF                         d5d07dcf9c204853
+ 815 f64 73xI                         bd3ffb2c47b354cd
+ 816 f64 74xF                         ba659800981c4146
+ 817 f64 74xI                         07820fe29cbf4fa3
+ 818 f64 75xF                         88821534104c16c2
+ 819 f64 75xI                         7d96a527905a19c7
  820 f64 76xF                         a1ad9632dc6f875b
  821 f64 76xI                         a46224567625d6b0
- 822 f64 77xF                         e939e6a7702bffe7
- 823 f64 77xI                         56b4661c0a656bd7
- 824 f64 78xF                         fa97d4dc4478a418
- 825 f64 78xI                         3507f1514dbfec38
- 826 f64 79xF                         1ce2b67309a11c3d
- 827 f64 79xI                         c88d5f79eb797f3d
- 828 f64 80xF                         40e61d4bd48a41a5
- 829 f64 80xI                         cac9e09a30bef5bc
- 830 f64 81xF                         8b1f3500e040cf2a
- 831 f64 81xI                         f3ebc7a9ac5c7a20
- 832 f64 82xF                         ee1e8c324cfd1ded
- 833 f64 82xI                         944e577c965205e9
- 834 f64 83xF                         cfb76184421fc04f
- 835 f64 83xI                         919acf4f52122bd6
- 836 f64 84xF                         ae5d1664f3e0a3d0
- 837 f64 84xI                         29837b6f768bc98a
+ 822 f64 77xF                         0ea9992eccfd6e25
+ 823 f64 77xI                         415de7b00038841a
+ 824 f64 78xF                         251e92374969ee68
+ 825 f64 78xI                         95c4fb462fcb0c78
+ 826 f64 79xF                         5edd510a62578a70
+ 827 f64 79xI                         e9f92133e42bdafb
+ 828 f64 80xF                         31f2b0e84ab4bbe1
+ 829 f64 80xI                         a8cf220c06f5bffc
+ 830 f64 81xF                         853b283d6909a7f4
+ 831 f64 81xI                         ba9c72129ea10482
+ 832 f64 82xF                         2cd6023966984ec1
+ 833 f64 82xI                         05377c282087ad02
+ 834 f64 83xF                         e7002f4a587dae2b
+ 835 f64 83xI                         21eea8b824fb1ee5
+ 836 f64 84xF                         bde44a86668c717d
+ 837 f64 84xI                         073581247d215251
  838 f64 85xF                         901d447051a5f661
  839 f64 85xI                         190b90c1d2f099f3
- 840 f64 86xF                         57ecb5c2c40606b5
- 841 f64 86xI                         4ba749bb9c375baf
- 842 f64 87xF                         e1199d672830cfff
- 843 f64 87xI                         d7221ed540940489
- 844 f64 88xF                         d92f0ef05e2f9258
- 845 f64 88xI                         26b804735ab79413
- 846 f64 89xF                         43e955205e06788c
- 847 f64 89xI                         6432a16100775561
- 848 f64 90xF                         e0515ac3c816e45f
- 849 f64 90xI                         f4faacab194fac3d
+ 840 f64 86xF                         39cd19b5fb1fb381
+ 841 f64 86xI                         23fb160da25be41b
+ 842 f64 87xF                         5b6b0e4cf9b04461
+ 843 f64 87xI                         5fff17e8cdc83585
+ 844 f64 88xF                         9ad7079305ff9d2f
+ 845 f64 88xI                         4d610bf788b792c6
+ 846 f64 89xF                         e51636543966abab
+ 847 f64 89xI                         dfb03909c0fcb62a
+ 848 f64 90xF                         d31828c8e36c9317
+ 849 f64 90xI                         9d4d49cba04a46d6
  850 f64 91xF                         1424102b39c2745d
  851 f64 91xI                         2c44b86eafe11101
  852 f64 92xF                         e23314782ba6c9ab
  853 f64 92xI                         8fe467304265bc1f
- 854 f64 93xF                         75d7d8987f60759d
- 855 f64 93xI                         9bec08cffb23d754
- 856 f64 94xF                         5736f4d7a11ffce0
- 857 f64 94xI                         b3aa9d46f117e503
+ 854 f64 93xF                         5e41ce9392944b18
+ 855 f64 93xI                         cfd54ba2d8973ffa
+ 856 f64 94xF                         f93d441c8af6965a
+ 857 f64 94xI                         7bc0f3c1bf8edb3a
  858 f64 95xF                         b51949b77dcdddc8
  859 f64 95xI                         5fd97a5e0cd3c6ae
- 860 f64 96xF                         6334666b14d98985
- 861 f64 96xI                         256dad46f3dc6cc4
- 862 f64 97xF                         65fea3a99b90af1e
- 863 f64 97xI                         333ee7784796155a
- 864 f64 98xF                         4809ad4a45ead8d3
- 865 f64 98xI                         50c05d40ee9fd67d
- 866 f64 99xF                         a86e588768c177e9
- 867 f64 99xI                         797c5cfdad82564c
+ 860 f64 96xF                         0896cf45ccc377d2
+ 861 f64 96xI                         4fb9d956f9c4291f
+ 862 f64 97xF                         1c514220ff685c8a
+ 863 f64 97xI                         67f3ef30a502944f
+ 864 f64 98xF                         e4cd114e3eaecd85
+ 865 f64 98xI                         fdaa06cae82863cf
+ 866 f64 99xF                         cca8e546b0eb466a
+ 867 f64 99xI                         7b3fe558a94b468e
  868 f64 100xF                        ae9451646a68eb78
  869 f64 100xI                        c5f40f5f27c188f7
  870 f64 101xF                        08dc7e50be8fd4ec
  871 f64 101xI                        5e9e608c02fd8b89
- 872 f64 102xF                        f9dd8cc75fe5ad24
- 873 f64 102xI                        effef719f25c6bca
- 874 f64 103xF                        c6c9d05032a29031
- 875 f64 103xI                        e016dd3527eb9211
+ 872 f64 102xF                        496e189134a3b78c
+ 873 f64 102xI                        a0684a1af7bf62bc
+ 874 f64 103xF                        06a0512227864905
+ 875 f64 103xI                        5c1a7dc6ad92deb5
  876 f64 104xF                        f0bd694cc3d2cbbe
  877 f64 104xI                        54e56fdefc5d4100
- 878 f64 105xF                        e6e7dd398e34fcab
- 879 f64 105xI                        3a8c9174c703c710
- 880 f64 106xF                        881b67d30709e3d6
- 881 f64 106xI                        034367bd1fcbe789
- 882 f64 107xF                        a688af6ceefe65c9
- 883 f64 107xI                        5b35cf074bd104a1
- 884 f64 108xF                        89f133d091e3af40
- 885 f64 108xI                        b22c78d42c5d96cb
- 886 f64 109xF                        828061182c379955
- 887 f64 109xI                        519e3c5efa630ee5
- 888 f64 110xF                        006b9d840d631d57
- 889 f64 110xI                        660ceb596ab02964
- 890 f64 111xF                        c2c505ac3b8b49b9
- 891 f64 111xI                        40b10d623e67efc2
- 892 f64 112xF                        0d6f70f8e893b93d
- 893 f64 112xI                        81825778281d6858
- 894 f64 113xF                        6e8945cb6d946edf
- 895 f64 113xI                        96a7efcc24cf68a4
- 896 f64 114xF                        4a8ecb9f7c7c1dee
- 897 f64 114xI                        9852455a017a88fd
+ 878 f64 105xF                        a2f2de43a06347ed
+ 879 f64 105xI                        9b2b4cf5a9fe577e
+ 880 f64 106xF                        4aab53ed350bbb16
+ 881 f64 106xI                        e19fbf5f300fd13d
+ 882 f64 107xF                        deab9a835901b115
+ 883 f64 107xI                        07ad5b509b9dc587
+ 884 f64 108xF                        053213ff556e5dc9
+ 885 f64 108xI                        56de66f2cbb808ef
+ 886 f64 109xF                        a5a7c1083441868c
+ 887 f64 109xI                        a3dbf3c60eb253e5
+ 888 f64 110xF                        95d451d50eed0a0b
+ 889 f64 110xI                        fe501cffd5dc4d93
+ 890 f64 111xF                        5ab23fda986f638e
+ 891 f64 111xI                        f7238810cfa117e7
+ 892 f64 112xF                        9c22ff385402cbfb
+ 893 f64 112xI                        b560760f60124b59
+ 894 f64 113xF                        0b7fff2854931874
+ 895 f64 113xI                        7dbb6edc1b8f7e1c
+ 896 f64 114xF                        3ec3b61b2a710a2e
+ 897 f64 114xI                        074cc8db139a3a48
  898 f64 115xF                        517b42e8e036cd09
  899 f64 115xI                        5b02055f7dfbbc1c
  900 f64 116xF                        7525d4deb4b12156
  901 f64 116xI                        1db67e8bb9815512
- 902 f64 117xF                        ca67d352a2742ae7
- 903 f64 117xI                        d9d7f515c7aff0dc
- 904 f64 118xF                        182a1bb2dbecd777
- 905 f64 118xI                        f2650de81f21e1f4
+ 902 f64 117xF                        7070100a161fc34b
+ 903 f64 117xI                        1609833d425a75eb
+ 904 f64 118xF                        5d9c7f2a708f1c2a
+ 905 f64 118xI                        ad527b2814bbc25e
  906 f64 119xF                        5c96e0c1c0da3958
  907 f64 119xI                        8f53cc4b72408091
  908 f64 120xF                        9ac695188429b081
  909 f64 120xI                        9796dc42fc15deae
- 910 f64 121xF                        c28761401847f133
- 911 f64 121xI                        3cf8788610122e26
- 912 f64 122xF                        46dd86f2d3136cf1
- 913 f64 122xI                        99eda7cc72944e00
- 914 f64 123xF                        234cc0127d08e2ab
- 915 f64 123xI                        9098fff56ebf447d
+ 910 f64 121xF                        a597908a26fbe84a
+ 911 f64 121xI                        da9c2c5a1b6480e8
+ 912 f64 122xF                        90a023453e58eff7
+ 913 f64 122xI                        acca4e5534d9da9a
+ 914 f64 123xF                        6d384fabe55a5f2e
+ 915 f64 123xI                        1c0b678350c33eff
  916 f64 124xF                        abe9e8be7f0942ae
  917 f64 124xI                        560b08f4273d415b
- 918 f64 125xF                        17928cf5c8d4d469
- 919 f64 125xI                        07b7a3c991cd5028
- 920 f64 126xF                        fc622225087602cb
- 921 f64 126xI                        592082ef31b7bf86
- 922 f64 127xF                        c2d2cdf274c7e6a2
- 923 f64 127xI                        4a6e4aa7097a97d1
- 924 f64 128xF                        873ddfe12c8d48d3
- 925 f64 128xI                        78b506f3450a3d41
- 926 f64 129xF                        2c1bf57858d081ea
- 927 f64 129xI                        c7257015636e04cd
- 928 f64 130xF                        db0433edcc9bbbdc
- 929 f64 130xI                        b7e6d97d61f3e855
- 930 f64 131xF                        348585d1415bfd89
- 931 f64 131xI                        6192b739f0fb6eec
- 932 f64 132xF                        4f81a808da9ae448
- 933 f64 132xI                        81ca80cb79628493
+ 918 f64 125xF                        8a196bd1f549a33d
+ 919 f64 125xI                        316685d53ee1d94e
+ 920 f64 126xF                        862fd26643cfce22
+ 921 f64 126xI                        6e55993ed9df47de
+ 922 f64 127xF                        cf91d8170c914845
+ 923 f64 127xI                        f9746e24d8756673
+ 924 f64 128xF                        76c617422c2217e1
+ 925 f64 128xI                        ed73c86d2d872c35
+ 926 f64 129xF                        5772aef5e94ce05e
+ 927 f64 129xI                        f7b7479434071e6a
+ 928 f64 130xF                        6e9605906964c632
+ 929 f64 130xI                        114759cf02ebb1c6
+ 930 f64 131xF                        2bc46b9d94976e92
+ 931 f64 131xI                        c2f6e83ffd7aadf2
+ 932 f64 132xF                        e99701f51ef9750f
+ 933 f64 132xI                        17a745e7e9730535
  934 f64 133xF                        c2f2cc4966bee5b0
  935 f64 133xI                        2c2cac07535948f4
- 936 f64 134xF                        301fd378f294fe3a
- 937 f64 134xI                        f2c6f5e35e3d6878
- 938 f64 135xF                        b2be48c91ba4f7e6
- 939 f64 135xI                        dcf6c87e0c4ef637
+ 936 f64 134xF                        cd908a23d65dae74
+ 937 f64 134xI                        ed34a7f1e4e7baeb
+ 938 f64 135xF                        d726086929c78c5d
+ 939 f64 135xI                        75cc4bb908c3f0e1
  940 f64 136xF                        aaac552ffcca2699
  941 f64 136xI                        8620c48cac0077f6
- 942 f64 137xF                        e69c69c91cb37818
- 943 f64 137xI                        01ab1956f8ead8c3
- 944 f64 138xF                        435ee66177bb13c0
- 945 f64 138xI                        b525575766804065
- 946 f64 139xF                        9a6e1ce67096c346
- 947 f64 139xI                        79d3249398ee8507
- 948 f64 140xF                        697bbf3a37c325a3
- 949 f64 140xI                        ae041a7f4b6280a4
- 950 f64 141xF                        abea182ab4271ac3
- 951 f64 141xI                        28a3737ddd650548
- 952 f64 142xF                        530edff3643c5320
- 953 f64 142xI                        0630672033c32b1f
+ 942 f64 137xF                        60b5879127c2213f
+ 943 f64 137xI                        36d76b4b58ad0fd7
+ 944 f64 138xF                        f81b7433880e8ff3
+ 945 f64 138xI                        fd544e3ba61b1a3a
+ 946 f64 139xF                        ea43477ded32b378
+ 947 f64 139xI                        a4a9cd9d9d5c5481
+ 948 f64 140xF                        4b8dfc18b3d781e8
+ 949 f64 140xI                        ba7400abbb324c2f
+ 950 f64 141xF                        9ae5cf249c4519a2
+ 951 f64 141xI                        6e6542c2e7dfafae
+ 952 f64 142xF                        d5fa985b3ff396a4
+ 953 f64 142xI                        f3f9ca4cdcc65557
  954 f64 143xF                        d689d208677d36d5
  955 f64 143xI                        a6336a507a0101cd
- 956 f64 144xF                        0a1d4c06eaca97ad
- 957 f64 144xI                        2e2f0c394417c045
+ 956 f64 144xF                        ad76a1f0be051e9a
+ 957 f64 144xI                        b46331fd257d0b7f
  958 f64 145xF                        b5e2b9ebb7feff3b
  959 f64 145xI                        e1fdd34703d5615c
- 960 f64 146xF                        8c24b51d73eaf582
- 961 f64 146xI                        19e8590fe3aae114
- 962 f64 147xF                        a1175435f34c4df1
- 963 f64 147xI                        cbf9047e1f8a20f3
+ 960 f64 146xF                        db556a63c8854daa
+ 961 f64 146xI                        e52ab80d08a84624
+ 962 f64 147xF                        3daefc1a3887ae5d
+ 963 f64 147xI                        686d017b488cdd11
  964 f64 148xF                        e694d19c18815b60
  965 f64 148xI                        a1d882d486013913
- 966 f64 149xF                        b5648f7eb53275d6
- 967 f64 149xI                        ba91c38661d420a9
- 968 f64 150xF                        83e7272bc5a3ba2c
- 969 f64 150xI                        6733bcfed0d0d21c
- 970 f64 151xF                        cb188c796ad84033
- 971 f64 151xI                        ec210c7cb43e2359
+ 966 f64 149xF                        c40413f047266cf7
+ 967 f64 149xI                        93ca8c3e3cacb249
+ 968 f64 150xF                        9f286f464ee0bca4
+ 969 f64 150xI                        b8f3bb2af4da30bc
+ 970 f64 151xF                        382ad7233bc0af4a
+ 971 f64 151xI                        a39d62cedcd87413
  972 f64 152xF                        e07806cfe0742ec8
  973 f64 152xI                        7ac09a6c11761225
- 974 f64 153xF                        901b35d1f1f5e6d6
- 975 f64 153xI                        48eca722b9a991f8
- 976 f64 154xF                        80b63889b01a6459
- 977 f64 154xI                        ed0452e9b6d13d3a
+ 974 f64 153xF                        f87ab3f9adc45c81
+ 975 f64 153xI                        4fb3506e97b739ee
+ 976 f64 154xF                        4f51672b47332323
+ 977 f64 154xI                        812235d94d7258fd
  978 f64 155xF                        7737427475da6fd9
  979 f64 155xI                        2685eb46455132e9
- 980 f64 156xF                        faf9c40d0988636b
- 981 f64 156xI                        182b7725b4af8859
- 982 f64 157xF                        55ab7022a4cc37e0
- 983 f64 157xI                        d34c07dd1e1fb11b
- 984 f64 158xF                        f40e8d5b87772100
- 985 f64 158xI                        541ed2f1ba928867
- 986 f64 159xF                        290c1e580746f059
- 987 f64 159xI                        cd81088640f9cbff
- 988 f64 160xF                        d60fa4bc6d2b0f65
- 989 f64 160xI                        04945505a12d5b6a
+ 980 f64 156xF                        bc4d486b8788b874
+ 981 f64 156xI                        f5788bfb639c724f
+ 982 f64 157xF                        80c269b85fb61d16
+ 983 f64 157xI                        2d7d526b2882a08e
+ 984 f64 158xF                        6ec0749ae0d4721e
+ 985 f64 158xI                        52d6e8145f4d3ab8
+ 986 f64 159xF                        e0d0e3a7d3044b2c
+ 987 f64 159xI                        691bc1bb884819df
+ 988 f64 160xF                        c74ee89cf7381350
+ 989 f64 160xI                        4139b3be68439d6e
  990 f64 161xF                        c07deafeade33432
  991 f64 161xI                        dcf90890a250d1dc
- 992 f64 162xF                        062320145bc81ac7
- 993 f64 162xI                        8c649a562f91dc11
- 994 f64 163xF                        d88306dcd0ee479e
- 995 f64 163xI                        50bea16c94b7a7eb
+ 992 f64 162xF                        5edbc2baed657c43
+ 993 f64 162xI                        3a87de5c872e9532
+ 994 f64 163xF                        23196a0549ee1eba
+ 995 f64 163xI                        9f769a0c075f7571
  996 f64 164xF                        4bff163ea0f09b84
  997 f64 164xI                        5d80ed5b4fcfa438
- 998 f64 165xF                        f6c698a089e046bd
- 999 f64 165xI                        9625ec9bc0159f3c
-1000 f64 166xF                        268f708ff1a391b0
-1001 f64 166xI                        360e7157e6d693b8
-1002 f64 167xF                        9efe702afdf92b33
-1003 f64 167xI                        c0fbed2409f09b55
-1004 f64 168xF                        66fa046eb2b0ad1d
-1005 f64 168xI                        f1418b2db90bbd25
+ 998 f64 165xF                        bef94345f2f8ab6c
+ 999 f64 165xI                        0bd4d5cf3465f322
+1000 f64 166xF                        0532341ccbd465de
+1001 f64 166xI                        ec7b7f191cc55543
+1002 f64 167xF                        dc4512701d9d87a2
+1003 f64 167xI                        1a5030b54ce6fffd
+1004 f64 168xF                        60efc349613a4159
+1005 f64 168xI                        7b4c9681ba2534a1
 1006 f64 169xF                        aab4949c38caa35c
 1007 f64 169xI                        93f3a4a2589c62ea
-1008 f64 170xF                        9d5072919d7e227d
-1009 f64 170xI                        8eba485aceac3eae
-1010 f64 171xF                        cf2485e371cd77cd
-1011 f64 171xI                        1d60065ef9f97bb5
+1008 f64 170xF                        38837ca248f0b89e
+1009 f64 170xI                        8266d0bed7d7dc1f
+1010 f64 171xF                        46eeece2ec96d30f
+1011 f64 171xI                        142d1be0f8fde513
 1012 f64 172xF                        eb0f9d80af2da7c2
 1013 f64 172xI                        b75b267727df8ae0
-1014 f64 173xF                        ac7c88cef91b488d
-1015 f64 173xI                        20e20ce3ba2af2ad
-1016 f64 174xF                        6fecc5723745ff7e
-1017 f64 174xI                        2dc948421b5a4ca3
-1018 f64 175xF                        a3a089750088c683
-1019 f64 175xI                        dedd4d698a8d1fd9
-1020 f64 176xF                        0e2e85273c5a1d4e
-1021 f64 176xI                        0078f1029e649fb4
-1022 f64 177xF                        d285ccfe092ab599
-1023 f64 177xI                        914207b39136dcf3
-1024 f64 178xF                        007c814649d36d82
-1025 f64 178xI                        da9eb04612e0eaf4
-1026 f64 179xF                        598acf8638235cbf
-1027 f64 179xI                        8139de88ac30a94e
-1028 f64 180xF                        84e4423b7d036191
-1029 f64 180xI                        28c5ac63946363c8
-1030 f64 181xF                        429e685f4fa58632
-1031 f64 181xI                        f25d30c1a98a923c
-1032 f64 182xF                        8b4d59d49a70994f
-1033 f64 182xI                        d97b2133a0b1096b
-1034 f64 183xF                        ac8e40f41bc15ac5
-1035 f64 183xI                        3833ad61a86bd17f
+1014 f64 173xF                        8d08d32351440a14
+1015 f64 173xI                        496383db05521eed
+1016 f64 174xF                        22c33356470f5598
+1017 f64 174xI                        1b50ee73b370cf17
+1018 f64 175xF                        ee60471fe6103a64
+1019 f64 175xI                        efcc3ec130f625ba
+1020 f64 176xF                        7690e7fea1b03897
+1021 f64 176xI                        8c62497d2b153d18
+1022 f64 177xF                        0ca6ea18ccfd27c7
+1023 f64 177xI                        0591db828acc14eb
+1024 f64 178xF                        ad6706cb35eae4e1
+1025 f64 178xI                        3f4d239f1d70ef39
+1026 f64 179xF                        ff5d79f2e935e3c5
+1027 f64 179xI                        2fa05ef8dd392042
+1028 f64 180xF                        6b0b85c7908cced0
+1029 f64 180xI                        42057f9c1eafa79d
+1030 f64 181xF                        e72f24794c599f91
+1031 f64 181xI                        58c20a67136e12c4
+1032 f64 182xF                        0300bf4d3273e2d4
+1033 f64 182xI                        e4dac2c65a52fab8
+1034 f64 183xF                        e11a253e1a3be696
+1035 f64 183xI                        1571b05403def351
 1036 f64 184xF                        c3e9d0d2048ec2ea
 1037 f64 184xI                        6cda7e2ca62309ff
 1038 f64 185xF                        f30ead3412deac03
 1039 f64 185xI                        28e902403e8de92b
-1040 f64 186xF                        2e0e130c884e6966
-1041 f64 186xI                        d50516ce46ad1d42
-1042 f64 187xF                        5239aa128958c714
-1043 f64 187xI                        c8cfde1622e1313c
+1040 f64 186xF                        4ffbb6d21ccf44eb
+1041 f64 186xI                        5edb1ee3d4ca500f
+1042 f64 187xF                        2d8c97a82816d9a0
+1043 f64 187xI                        c94a44d0094c015d
 1044 f64 188xF                        40b7d8a0881e999f
 1045 f64 188xI                        09cc4adbbe293d9d
-1046 f64 189xF                        82e71db7907e05b1
-1047 f64 189xI                        d9716a82cbbf723f
-1048 f64 190xF                        1cd2a809a3d255b9
-1049 f64 190xI                        0600d1ce3671d095
-1050 f64 191xF                        bfb333196d366f53
-1051 f64 191xI                        846c235cf1c05809
-1052 f64 192xF                        d6715ff6ede0ff7c
-1053 f64 192xI                        5b8e93ce626d5409
-1054 f64 193xF                        d23d30278eeccac3
-1055 f64 193xI                        d1715276ccd11ae3
-1056 f64 194xF                        5ea7d480a4f061c3
-1057 f64 194xI                        77e0394aad1526d2
-1058 f64 195xF                        2c215dddc48d7713
-1059 f64 195xI                        5db8a2f37affa5ce
-1060 f64 196xF                        c41b5b02cae30c13
-1061 f64 196xI                        c705bbacc5b77769
-1062 f64 197xF                        e3db84d39154aef9
-1063 f64 197xI                        10e73fed12775ffa
-1064 f64 198xF                        fa4c81178a42cfe6
-1065 f64 198xI                        31b19fcb156c7ccd
-1066 f64 199xF                        2492d6503f5df88c
-1067 f64 199xI                        f7c0aecde6b5a544
-1068 f64 200xF                        26bd842403fffbb3
-1069 f64 200xI                        5474e9c098db7d4e
-1070 f64 201xF                        ebc362242afb8227
-1071 f64 201xI                        534d5afe4d61ee13
-1072 f64 202xF                        5f92b05995b170c9
-1073 f64 202xI                        372cdd64446ad36c
+1046 f64 189xF                        f5cba0f1c0cb085f
+1047 f64 189xI                        7d989f8b00850d5c
+1048 f64 190xF                        339765abfa8ae306
+1049 f64 190xI                        ac23c8075d01f6b8
+1050 f64 191xF                        1105c9577c0da17b
+1051 f64 191xI                        915e2fd4211a4fe9
+1052 f64 192xF                        3f725b0b788ac581
+1053 f64 192xI                        d4acf5db81c4273d
+1054 f64 193xF                        28ee43caa53a4967
+1055 f64 193xI                        af095f23af6f905b
+1056 f64 194xF                        abe968bcf22ad4e6
+1057 f64 194xI                        c324667b25b337be
+1058 f64 195xF                        151c42b1c4ac3072
+1059 f64 195xI                        c33740707af7af11
+1060 f64 196xF                        06e6cf9d35d71145
+1061 f64 196xI                        10aead2d84f82fb6
+1062 f64 197xF                        4dd4591c5a07225d
+1063 f64 197xI                        073624f171b9052e
+1064 f64 198xF                        779bbebd4af632f1
+1065 f64 198xI                        fbf072fa986a91af
+1066 f64 199xF                        4201145d4cc6b39f
+1067 f64 199xI                        7617bdd2a4e39967
+1068 f64 200xF                        069587a0031cff02
+1069 f64 200xI                        a3f90ab6a74b2411
+1070 f64 201xF                        093d52cf18e5bf39
+1071 f64 201xI                        396ab859815395f6
+1072 f64 202xF                        2a5ec47a16419f16
+1073 f64 202xI                        782734a69a1db678
 1074 f64 203xF                        89c7690955df3a01
 1075 f64 203xI                        7fc6d8f1d68d05e5
-1076 f64 204xF                        d5a6b0312d596a4e
-1077 f64 204xI                        a61b1f5beeb1eec7
+1076 f64 204xF                        b25f2eead8ec8e2a
+1077 f64 204xI                        8aff5b9cb39a2c1e
 1078 f64 205xF                        35288fb2abe0cf14
 1079 f64 205xI                        2ea169aa2ecba196
-1080 f64 206xF                        74815db5f4153937
-1081 f64 206xI                        0796f64317e45a6f
-1082 f64 207xF                        0b2a865451603c12
-1083 f64 207xI                        5d1ed2e9ee4836b8
-1084 f64 208xF                        c266702f8774847a
-1085 f64 208xI                        51a3ee9e1f3dbb55
-1086 f64 209xF                        e164ff2286de9d67
-1087 f64 209xI                        ba050c5836c3cbec
-1088 f64 210xF                        0f8423671b37ba69
-1089 f64 210xI                        12731dd658a94e3e
-1090 f64 211xF                        08d05e8173de6f2d
-1091 f64 211xI                        3ac3f01403e09e5c
+1080 f64 206xF                        1ad317bb994e75aa
+1081 f64 206xI                        608607b03b4027ec
+1082 f64 207xF                        f73a1d5510aff885
+1083 f64 207xI                        7ed0475f0344c444
+1084 f64 208xF                        b6c33dc00a7e1995
+1085 f64 208xI                        b6f385004377f51e
+1086 f64 209xF                        fcd2e5eb74dde952
+1087 f64 209xI                        c5b4558183e0dcfe
+1088 f64 210xF                        f29f8796430ba4d7
+1089 f64 210xI                        3aeed0cddcb3c997
+1090 f64 211xF                        50c42654d9f06d70
+1091 f64 211xI                        1f1350336097fed9
 1092 f64 212xF                        5eaa133b2e12d4b3
 1093 f64 212xI                        0e75edd7a6449e4e
-1094 f64 213xF                        11ef8460d526f36c
-1095 f64 213xI                        7d3db854894522a3
-1096 f64 214xF                        57cf5e60a8ba7cb8
-1097 f64 214xI                        dcb36c6b40205b03
+1094 f64 213xF                        40d6ca540d023927
+1095 f64 213xI                        2b6e2e268cbbbf54
+1096 f64 214xF                        574d50b7a746fdea
+1097 f64 214xI                        6526b86b77927d76
 1098 f64 215xF                        2c61945751fb8408
 1099 f64 215xI                        4a2de6849dbbef2d
-1100 f64 216xF                        f21f10a92df6c048
-1101 f64 216xI                        35fb6c7785dced85
+1100 f64 216xF                        1580838640213fd5
+1101 f64 216xI                        f73249a676cc658f
 1102 f64 217xF                        a413c192214317aa
 1103 f64 217xI                        c098cd395891bc33
-1104 f64 218xF                        c5eec8c057cd0818
-1105 f64 218xI                        cf5a47d4a0f59cd5
-1106 f64 219xF                        2c067164df459728
-1107 f64 219xI                        5129e61ce51bef57
-1108 f64 220xF                        3d8d43e680095d69
-1109 f64 220xI                        c57f743df48087ab
+1104 f64 218xF                        5ecdbe5be66e7447
+1105 f64 218xI                        8241b48e0cf5ab29
+1106 f64 219xF                        8f91d701abbf96b6
+1107 f64 219xI                        1e5f863b01fd5e22
+1108 f64 220xF                        9a02f2accd041f91
+1109 f64 220xI                        ffb53e55d7aecfb4
 1110 f64 221xF                        6d37719d63300b99
 1111 f64 221xI                        573c7e26385984cb
-1112 f64 222xF                        f6eea2b2a72406f5
-1113 f64 222xI                        ed39ecc59cb1071b
-1114 f64 223xF                        36ccceebdcd76ed7
-1115 f64 223xI                        cc7cde4c8bb5a170
-1116 f64 224xF                        b201a7248cc6f4e3
-1117 f64 224xI                        d6851fe98f1007bf
-1118 f64 225xF                        abd758601486f83c
-1119 f64 225xI                        e6cf79409f219e79
-1120 f64 226xF                        331a348bf3e97f3c
-1121 f64 226xI                        36f02210b95cc54b
-1122 f64 227xF                        36970924d24534fa
-1123 f64 227xI                        d65f9647d58deaad
-1124 f64 228xF                        e18c5f4e481d1d81
-1125 f64 228xI                        9b8a40168aaca8de
-1126 f64 229xF                        0f4cd15b18ba2e78
-1127 f64 229xI                        dc3b48a031c725cd
-1128 f64 230xF                        d28e0c4c9011514f
-1129 f64 230xI                        e0fb08c6f8ad7021
-1130 f64 231xF                        72db0d20e4da6b91
-1131 f64 231xI                        44c05cae57678175
+1112 f64 222xF                        5d5e6456fe39bf4a
+1113 f64 222xI                        a17456c597f1379e
+1114 f64 223xF                        77b99100854cc283
+1115 f64 223xI                        639b034fbc8ee99c
+1116 f64 224xF                        b318212e1fe22f02
+1117 f64 224xI                        68d4c06acab1d1b6
+1118 f64 225xF                        73a1983c6a4f382c
+1119 f64 225xI                        ec00b6ba6914d810
+1120 f64 226xF                        adbbd42573b8fdeb
+1121 f64 226xI                        793ef002f6546586
+1122 f64 227xF                        f29e4219cefdecfb
+1123 f64 227xI                        66accd3a39f41905
+1124 f64 228xF                        d3413b32324d2020
+1125 f64 228xI                        bc07d4a8eb4b6371
+1126 f64 229xF                        b5f899f7025068d7
+1127 f64 229xI                        331f7f24578bc674
+1128 f64 230xF                        bea54f153ca3b647
+1129 f64 230xI                        cabbbb8bb14a1802
+1130 f64 231xF                        85f91fbf6bd4f209
+1131 f64 231xI                        6505471098e2aae8
 1132 f64 232xF                        eeef203e72d0e0dd
 1133 f64 232xI                        8478b5c4875e6ae2
-1134 f64 233xF                        ecfb2fb1e34d52f2
-1135 f64 233xI                        944e37bdd6d71d76
-1136 f64 234xF                        ee373e8eb37f2dee
-1137 f64 234xI                        d0d5e3d15a72b3fe
+1134 f64 233xF                        c10b3e4c3f65a2e7
+1135 f64 233xI                        9fb0a660c17ab2e6
+1136 f64 234xF                        867526c14805de52
+1137 f64 234xI                        3c903c39d38132af
 1138 f64 235xF                        49a65e6f28f05986
 1139 f64 235xI                        ab39474447bc6e94
 1140 f64 236xF                        c408c1ffa2f0adb3
 1141 f64 236xI                        e9aaad1698b5628b
-1142 f64 237xF                        16fef22c9ac04f71
-1143 f64 237xI                        5915ca051ff59368
-1144 f64 238xF                        9f73364356996e2e
-1145 f64 238xI                        73d03d8d4df10057
-1146 f64 239xF                        863ba76f5ebb1d3e
-1147 f64 239xI                        9d463c274b2e24cb
-1148 f64 240xF                        2226b9a31d4f4c88
-1149 f64 240xI                        b678d1f5435e28c3
-1150 f64 241xF                        8b65cdc42fbd0804
-1151 f64 241xI                        ca1d056804550e1c
-1152 f64 242xF                        7e0b6380d67c8ce4
-1153 f64 242xI                        3a9745afec23bac6
-1154 f64 243xF                        180332a8c569134e
-1155 f64 243xI                        868b373d14369388
+1142 f64 237xF                        40ee96bd95fe199a
+1143 f64 237xI                        6bb897174fcaad9c
+1144 f64 238xF                        6fba3472a26cc438
+1145 f64 238xI                        23f5924cbc0e8f52
+1146 f64 239xF                        8943aa14a907cda6
+1147 f64 239xI                        4b6a6ae9cfdd8fb1
+1148 f64 240xF                        8916f1bd529b229f
+1149 f64 240xI                        20c5b91dd19b70b5
+1150 f64 241xF                        47350b594f71c88b
+1151 f64 241xI                        2aeffbcb38580503
+1152 f64 242xF                        9aa17c3136921c7d
+1153 f64 242xI                        3c4332c0fccbd707
+1154 f64 243xF                        aa63df45c0f41b03
+1155 f64 243xI                        6713efab2184e6c3
 1156 f64 244xF                        81edff386e6a317e
 1157 f64 244xI                        f1786e8c6ea9c3d3
-1158 f64 245xF                        5a33ce8062ffa969
-1159 f64 245xI                        1b49c0b622aac7c2
-1160 f64 246xF                        ceeb9c6c12da880f
-1161 f64 246xI                        c256d21dc7ff28e6
+1158 f64 245xF                        ff67a258a54f2135
+1159 f64 245xI                        6a0f63456ab7ed62
+1160 f64 246xF                        3a912b5079be6ea0
+1161 f64 246xI                        631b0d06560e6e48
 1162 f64 247xF                        35266545fd366d6a
 1163 f64 247xI                        fec8144367ede1e8
 1164 f64 248xF                        31a336e618d8e9b1
 1165 f64 248xI                        ea74825e32974028
-1166 f64 249xF                        017d8c91d3d74462
-1167 f64 249xI                        29e2757e6edf7e8a
-1168 f64 250xF                        a75abd5072bd8193
-1169 f64 250xI                        639d3b3a29b3a5e2
-1170 f64 251xF                        4c241a8d05e530f6
-1171 f64 251xI                        822e4ea3b5eb11a8
-1172 f64 252xF                        56b0a64bb94f447a
-1173 f64 252xI                        bcbc1fc889ac8e62
-1174 f64 253xF                        aefe99960af9c10f
-1175 f64 253xI                        9ae12c475a3673da
-1176 f64 254xF                        8d96ccee851b5c67
-1177 f64 254xI                        4355ca82532293cf
-1178 f64 255xF                        cebb282b95aa5156
-1179 f64 255xI                        a8684afaa9c683ad
-1180 f64 256xF                        c68d5ed08b4c3d81
-1181 f64 256xI                        99e80e9956808f05
-1182 f64 257xF                        01b0dde34e2a0d79
-1183 f64 257xI                        12bf0440b62068d8
-1184 f64 258xF                        50b29230a71dc048
-1185 f64 258xI                        b3cd13d83f6babc8
+1166 f64 249xF                        342159b2823a4a31
+1167 f64 249xI                        01d5077d32140807
+1168 f64 250xF                        bbcf455d8727b4d3
+1169 f64 250xI                        642d0a32de983e8e
+1170 f64 251xF                        e92091a1cf3d1282
+1171 f64 251xI                        732a09f0715961d0
+1172 f64 252xF                        64883b4c3b4fb85a
+1173 f64 252xI                        da1a590c8b27ebe7
+1174 f64 253xF                        87b8e72f082ac91e
+1175 f64 253xI                        d14b2531565b04dd
+1176 f64 254xF                        5d129c77be15b426
+1177 f64 254xI                        26b1e94689b95949
+1178 f64 255xF                        9d777f3c2589aa17
+1179 f64 255xI                        f482a28f4526a286
+1180 f64 256xF                        f49986518e7a438f
+1181 f64 256xI                        3261c1b6f7b80a1a
+1182 f64 257xF                        7c46f3dc1ca007f6
+1183 f64 257xI                        8b01f0027eca079b
+1184 f64 258xF                        5fc7b5c94de11024
+1185 f64 258xI                        c82977800ebd8043
 1186 f64 259xF                        bfa2af5ca9c63dde
 1187 f64 259xI                        a25431c756be4510
-1188 f64 260xF                        2d541f8634079609
-1189 f64 260xI                        a34a763d8b3d79f1
-1190 f64 261xF                        915cbb851dfa371f
-1191 f64 261xI                        7d8bf6c96d16981f
-1192 f64 262xF                        9e91f2b52ba0cd3e
-1193 f64 262xI                        32812be78a87f6e9
-1194 f64 263xF                        859d983a5ec042e8
-1195 f64 263xI                        9fb58e9ad86f4346
-1196 f64 264xF                        bff3f71b225c69fb
-1197 f64 264xI                        e4da893fa984ff11
+1188 f64 260xF                        8e842041c92c9c2d
+1189 f64 260xI                        7a249b249aed0965
+1190 f64 261xF                        65c03e5439cd7d1e
+1191 f64 261xI                        a73a60d50c255700
+1192 f64 262xF                        9bd3572fade2e50c
+1193 f64 262xI                        0c0344328bf30536
+1194 f64 263xF                        b27e3a9462491180
+1195 f64 263xI                        7d6b57fc70cc8a21
+1196 f64 264xF                        7a812445b5a7f60b
+1197 f64 264xI                        708a65b0e8e122fe
 1198 f64 265xF                        871c829883a93119
 1199 f64 265xI                        de2b9b335a7d32cb
-1200 f64 266xF                        49a40ff5752c18ed
-1201 f64 266xI                        bc38223745ce5db0
-1202 f64 267xF                        05e4727133ac6d04
-1203 f64 267xI                        89f1cbeeed7f223c
+1200 f64 266xF                        1274560557939c11
+1201 f64 266xI                        df5c0fe93fdee14a
+1202 f64 267xF                        552d71247c9ab6d2
+1203 f64 267xI                        dee347325c6d0b55
 1204 f64 268xF                        32de2e5bfae12c1d
 1205 f64 268xI                        6ff1e3c5b41db156
-1206 f64 269xF                        f66ed7c460efe561
-1207 f64 269xI                        fd7868c1cb7c4e95
-1208 f64 270xF                        bac41f7c9e37ecdf
-1209 f64 270xI                        94f2466818de2cc2
-1210 f64 271xF                        48ab6c1ec6b05fba
-1211 f64 271xI                        90e111f4e0f5211c
-1212 f64 272xF                        d0a36afe07659a4e
-1213 f64 272xI                        dddc149c849648f6
-1214 f64 273xF                        4658701e52704fd4
-1215 f64 273xI                        a890bdfe7f98cc03
-1216 f64 274xF                        f8a35170c19dc497
-1217 f64 274xI                        ad79c40c6b720294
-1218 f64 275xF                        1b313f2eac671698
-1219 f64 275xI                        8dfc5514d01a36af
-1220 f64 276xF                        d807424ecb0f87de
-1221 f64 276xI                        bd1d2ce038618aa7
-1222 f64 277xF                        9267619a3e8f4192
-1223 f64 277xI                        405c587797f4155e
-1224 f64 278xF                        0054700fd08e5e19
-1225 f64 278xI                        b924840d85cfc39e
-1226 f64 279xF                        32e12746113203e1
-1227 f64 279xI                        dd066e61b7f2db4b
-1228 f64 280xF                        7f10ffc724d63426
-1229 f64 280xI                        687e056783790e9c
-1230 f64 281xF                        cb2d07236d537afe
-1231 f64 281xI                        578ed90a19b79a24
-1232 f64 282xF                        5c416a36c89cb7e1
-1233 f64 282xI                        cf6645ca8e5da99c
-1234 f64 283xF                        10aa1da90f40566e
-1235 f64 283xI                        3a05a92c0d6aa9d6
+1206 f64 269xF                        dcc7969927b67638
+1207 f64 269xI                        8fe3ae34b32470b8
+1208 f64 270xF                        ac82a3320c3a76e4
+1209 f64 270xI                        92117d3a27ba92d9
+1210 f64 271xF                        01ace1d869a9bf49
+1211 f64 271xI                        5b147d14cc705d81
+1212 f64 272xF                        b2a9353fc5024a6f
+1213 f64 272xI                        a5ae417eb5f0a6c2
+1214 f64 273xF                        a23aa822426b9817
+1215 f64 273xI                        063c066613b2d926
+1216 f64 274xF                        26e0f3b8e2366395
+1217 f64 274xI                        0fa9850881ecf6ee
+1218 f64 275xF                        401a090a4dd94065
+1219 f64 275xI                        8e510c0e8f875d06
+1220 f64 276xF                        c0a80371e359dba3
+1221 f64 276xI                        d071df351e00abef
+1222 f64 277xF                        cd4ca2a000cab0d2
+1223 f64 277xI                        97fc7b6992b239b2
+1224 f64 278xF                        4879dbbaf248537e
+1225 f64 278xI                        0267fb17677a59c8
+1226 f64 279xF                        b646cef5c60b6b17
+1227 f64 279xI                        b1ee1af2ca9b4309
+1228 f64 280xF                        338342099de13eb5
+1229 f64 280xI                        8aae29b32c797464
+1230 f64 281xF                        7828b00b28f7bac6
+1231 f64 281xI                        d5ac6592446a87e5
+1232 f64 282xF                        40ef19b8d2215827
+1233 f64 282xI                        3ade970c2bc839ad
+1234 f64 283xF                        d32156201c8310d7
+1235 f64 283xI                        c4770dbedd001181
 1236 f64 284xF                        e65e60f622626a01
 1237 f64 284xI                        ef1e109590a3e939
-1238 f64 285xF                        429b50e7b6021291
-1239 f64 285xI                        5ed303eb63a3d890
-1240 f64 286xF                        8d8a81b7375c454a
-1241 f64 286xI                        7228b053411b11b1
+1238 f64 285xF                        a7f78e5fb305e7a9
+1239 f64 285xI                        c2294cdfc5c4968e
+1240 f64 286xF                        1c61e1941904678d
+1241 f64 286xI                        0f6182b7af584bda
 1242 f64 287xF                        1432d3851f5da5ed
 1243 f64 287xI                        0b28561d9f610b3e
-1244 f64 288xF                        2cdf4a2f1d77041b
-1245 f64 288xI                        eb4b55246023d3b3
+1244 f64 288xF                        daa7d31fb8b36225
+1245 f64 288xI                        ba9ca96aa93e3115
 1246 f64 289xF                        4a320274fb232583
 1247 f64 289xI                        044a69c8eb620ddc
-1248 f64 290xF                        876f253273fc6367
-1249 f64 290xI                        957b6b3552e943e2
-1250 f64 291xF                        89fc34913284aa62
-1251 f64 291xI                        4d018d08a2f9fee2
+1248 f64 290xF                        5b0e4083780b3eb6
+1249 f64 290xI                        6117ccbb75619fba
+1250 f64 291xF                        c6e5a56c270551d3
+1251 f64 291xI                        8cfe3a279059224b
 1252 f64 292xF                        39846f204ba24d46
 1253 f64 292xI                        df846ba606a4e1eb
-1254 f64 293xF                        81dc78392e177b2a
-1255 f64 293xI                        dc1415e8bdee433a
-1256 f64 294xF                        e5755196139faf73
-1257 f64 294xI                        630bb5a725f28afa
+1254 f64 293xF                        4bfd7f751feb1672
+1255 f64 293xI                        c7d0e92f8be431d0
+1256 f64 294xF                        4e78649bf90ba523
+1257 f64 294xI                        63ea808f71502bf6
 1258 f64 295xF                        718724bd5f30d32e
 1259 f64 295xI                        6dc04c513df6f5e7
 1260 f64 296xF                        70f7526ffbd254aa
 1261 f64 296xI                        d5d16960940accde
-1262 f64 297xF                        6d2a646724713aed
-1263 f64 297xI                        89e02ea089cfe076
-1264 f64 298xF                        bdd904002d31b885
-1265 f64 298xI                        79d68a9d9794c31d
+1262 f64 297xF                        542137ffb5903e56
+1263 f64 297xI                        265c8b49ad466a5b
+1264 f64 298xF                        679199e76d2e391b
+1265 f64 298xI                        4072413859adc104
 1266 f64 299xF                        b99e1b3848bbb901
 1267 f64 299xI                        c423c8928fc1b09e
-1268 f64 300xF                        4ab29e76301cb838
-1269 f64 300xI                        117b6d35c73f84b6
+1268 f64 300xF                        bf7753cd1a47feee
+1269 f64 300xI                        4c2205ae6da0a32e
 1270 f64 301xF                        792d132823bbc286
 1271 f64 301xI                        b020d6237ddb5dc2
-1272 f64 302xF                        8e9d5de1128fd11e
-1273 f64 302xI                        bd60f9abbccdd733
-1274 f64 303xF                        3a3e66e950b19348
-1275 f64 303xI                        72e5479a61514ed9
-1276 f64 304xF                        8c446565b83c64ad
-1277 f64 304xI                        d94735066ef2968d
+1272 f64 302xF                        0a738b0b74e45c24
+1273 f64 302xI                        cfefb05ff7f2de52
+1274 f64 303xF                        308cef802d1e9eab
+1275 f64 303xI                        b2319a891b5c1c5f
+1276 f64 304xF                        997d12ef89876256
+1277 f64 304xI                        8a86812bb28f17e2
 1278 f64 305xF                        00c2e8afb86ae255
 1279 f64 305xI                        741297b5c6a43038
-1280 f64 306xF                        a1f54f4b3cb453d1
-1281 f64 306xI                        11151683162e824c
-1282 f64 307xF                        d1352ed2170e548f
-1283 f64 307xI                        554febe9c0e1d77e
-1284 f64 308xF                        c952c404af1ddab7
-1285 f64 308xI                        8d8c64ccd016a25b
-1286 f64 309xF                        3774ed0c06757776
-1287 f64 309xI                        c147dfb0ba6e4113
-1288 f64 310xF                        1ad6c776c1ee7b2c
-1289 f64 310xI                        3625f21ff3e7e3d5
-1290 f64 311xF                        4ed1289bb4b44d78
-1291 f64 311xI                        d39bdcad930432f3
-1292 f64 312xF                        8de290682c529dab
-1293 f64 312xI                        5a1a14d8fd7e508d
-1294 f64 313xF                        685c955f3f56d310
-1295 f64 313xI                        180102b3b10f6851
-1296 f64 314xF                        50ddfa9d92caa3ad
-1297 f64 314xI                        27127e2b40829834
-1298 f64 315xF                        8a80d4bd4123bf69
-1299 f64 315xI                        7a68884f2b423bda
+1280 f64 306xF                        e7b2612474bb900f
+1281 f64 306xI                        29d1d52176a95350
+1282 f64 307xF                        97eacfc45c9ddaf4
+1283 f64 307xI                        631d4a44b242de49
+1284 f64 308xF                        78b1566901a0015c
+1285 f64 308xI                        eebc6316ba080e9b
+1286 f64 309xF                        51f3b65b6592e48d
+1287 f64 309xI                        4810714ccc0d6926
+1288 f64 310xF                        430f67fc7440b44d
+1289 f64 310xI                        fc265ad3162eb40f
+1290 f64 311xF                        b995e6198b406fe8
+1291 f64 311xI                        36518b07c1bd1cff
+1292 f64 312xF                        58f3829aed7acd96
+1293 f64 312xI                        e8d5984da4701a08
+1294 f64 313xF                        15fd90a2b0eddada
+1295 f64 313xI                        466da8a773301d4d
+1296 f64 314xF                        6ccecb348608094e
+1297 f64 314xI                        d91f004f83a2e531
+1298 f64 315xF                        46a563d2914e91c1
+1299 f64 315xI                        08a8d51036482511
 1300 f64 316xF                        3230f8df5ad46222
 1301 f64 316xI                        c7693cd09bd232ff
-1302 f64 317xF                        8de3fa233b2bee7a
-1303 f64 317xI                        4239228b7cef9c0a
-1304 f64 318xF                        dff1f132e03da4d3
-1305 f64 318xI                        b731d6b38df3cdb2
-1306 f64 319xF                        33ef13c4a1faf900
-1307 f64 319xI                        49d829123d991229
-1308 f64 320xF                        ab78887b95671feb
-1309 f64 320xI                        474b3a138264b17a
+1302 f64 317xF                        293b47efc6c45919
+1303 f64 317xI                        e8397cf19427d73c
+1304 f64 318xF                        8c08faa90d63ca2a
+1305 f64 318xI                        4d2fec01887d6b58
+1306 f64 319xF                        461d93d423ca38d4
+1307 f64 319xI                        6f46cca02c39b1eb
+1308 f64 320xF                        b633d54b21a1fc49
+1309 f64 320xI                        088e4f9ed4bb1d4e
 1310 f64 16x16xF                      d4b45c42b6bb6991
 1311 f64 16x16xI                      4ccd5ddd799f43a5
 1312 f64 32x32xF                      29f379d6d4b54c27
@@ -1316,10 +1316,10 @@
 1315 f64 20x20xI                      ee90e76306e99542
 1316 f64 60x60xF                      ff819f7ec088e252
 1317 f64 60x60xI                      4e0c79be6bfdd842
-1318 f64 81x81xF                      46f00ee56c53bc7c
-1319 f64 81x81xI                      307597b30f04815d
-1320 f64 96x96xF                      b99fff81a004b619
-1321 f64 96x96xI                      aa5eadebeadfcc40
+1318 f64 81x81xF                      522049dbafd3536b
+1319 f64 81x81xI                      ed476b968193dfa5
+1320 f64 96x96xF                      a1e1d9b02eb2dce0
+1321 f64 96x96xI                      5f1b0aea0640c7a8
 1322 f64 64x64xF                      66a13bb3f7125bb5
 1323 f64 64x64xI                      bc3da0af821a7fed
 1324 f64 12x20xF                      7eda0af41693d052
@@ -1340,8 +1340,8 @@
 1339 f64 str64_1_8192I                c259e3dc3c299ce7
 1340 f64 str60_4_4F                   2ea122032fad87c6
 1341 f64 str60_4_4I                   a723add7391f44b4
-1342 f64 str81_1_2F                   ade7d7328b6afab7
-1343 f64 str81_1_2I                   44eaf7a15cd8cf59
+1342 f64 str81_1_2F                   a45ba719a4bf85de
+1343 f64 str81_1_2I                   c263dc9a6c80e5ed
 1344 f32 4x4x4xF                      087643c8d543f5cf
 1345 f32 4x4x4xI                      01be153dec13f251
 1346 f64 4x4x4xF                      6c76344fe09c3424

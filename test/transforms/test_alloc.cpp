@@ -250,6 +250,8 @@ TEST_CASE("a scratch block between the snmalloc bands keeps its pages, and they 
                 p = static_cast<unsigned char*>(scratch_alloc(kib << 10, 64));
                 const auto a = reinterpret_cast<std::uintptr_t>(p);
                 REQUIRE(a % 64 == 0);
+                // The arrays of a caller start in the first lines of a page.
+                CHECK(a % 4096 >= 512);
                 CHECK(small_pages(a) == visible);
                 if (call > 0)
                     CHECK(std::count(p, p + (kib << 10), 0xa5) ==

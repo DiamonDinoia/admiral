@@ -95,6 +95,11 @@ bool use_system_alloc() noexcept {
 std::atomic<bool> g_snmalloc_live{false};
 
 #if defined(__linux__)
+// Bytes from the start of a page to a mapped block, less its alignment. The arrays of a caller
+// usually start in the first lines of a page. If the scratch starts at the same place, a transform
+// takes up to 1.2 times as long (measured: EPYC 9474F, f64 2^16, 2026-12-24).
+inline constexpr std::size_t kPageOffset = 512;
+
 // The blocks between the snmalloc bands are mappings of 4 KiB pages. A dif pass reads streams at
 // power-of-two strides. On a 2 MiB page the streams of one pass fall into few sets of L2, and a
 // transform takes up to 2.1 times as long (measured: EPYC 7742, f32 2^18, 2026-12-23). The
@@ -174,8 +179,9 @@ void* scratch_alloc(std::size_t bytes, std::size_t align) {
         }
 #if defined(__linux__)
         // The word below the block keeps the start of the mapping.
-        std::size_t* const raw = map_block(bytes + align);
-        void* const p = reinterpret_cast<char*>(raw) + align;
+        const std::size_t start = kPageOffset + align;
+        std::size_t* const raw = map_block(bytes + start);
+        void* const p = reinterpret_cast<char*>(raw) + start;
         static_cast<void**>(p)[-1] = raw;
         return p;
 #endif

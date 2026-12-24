@@ -37,6 +37,7 @@
 // through `_aligned_free`.
 #if defined(__linux__)
 #include <sys/mman.h>
+#include <sys/resource.h>
 #endif
 #if defined(_MSC_VER)
 #include <malloc.h>
@@ -260,6 +261,35 @@ TEST_CASE("a scratch block between the snmalloc bands keeps its pages, and they 
         }
     }
 }
+
+#if defined(__GLIBC__)
+// numpy frees its arrays after each transform. If glibc trims its heap there, each transform faults
+// all their pages again. The trim limit is state of the process, so no other case can run before.
+TEST_CASE("a mapped scratch block keeps the freed arrays of the caller in the heap",
+          "[alloc][scratch]") {
+    const auto faults = [] {
+        rusage use{};
+        ::getrusage(RUSAGE_SELF, &use);
+        return use.ru_minflt;
+    };
+    constexpr std::size_t len = std::size_t{10} << 20;
+    admiral::detail::scratch_free(admiral::detail::scratch_alloc(std::size_t{24} << 20, 64), 64);
+    long last = 0;
+    for (int call = 0; call < 4; ++call) {
+        const long before = faults();
+        void* arrays[3];
+        for (void*& a : arrays) {
+            a = std::malloc(len);
+            REQUIRE(a != nullptr);
+            std::memset(a, 1, len);
+        }
+        for (void* const a : arrays)
+            std::free(a);
+        last = faults() - before;
+    }
+    CHECK(last < 64);
+}
+#endif
 
 #if ADM_THREADS
 // The pool of a plan ends with the plan, so blocks that outlive their thread would pile up.

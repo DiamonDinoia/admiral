@@ -666,8 +666,8 @@
  665 f32 str64_1_1I                   d373f4eb1fe5eb5c
  666 f32 str64_1_8192F                fb3e41647d00a701
  667 f32 str64_1_8192I                428bf9c133f73fa8
- 668 f32 str60_4_4F                   620eaf89a64867d2
- 669 f32 str60_4_4I                   41af69d968ec6599
+ 668 f32 str60_4_4F                   250580b0db07643f
+ 669 f32 str60_4_4I                   80377354f49ffc3c
  670 f32 str81_1_2F                   d09874708ce9d4ce
  671 f32 str81_1_2I                   d3eac3991688ea40
  672 f64 2xF                          1657703e5b78b9da
@@ -1338,8 +1338,8 @@
 1337 f64 str64_1_1I                   e0f6aa35a8aff7e7
 1338 f64 str64_1_8192F                a6125f90b7c1e2d3
 1339 f64 str64_1_8192I                c259e3dc3c299ce7
-1340 f64 str60_4_4F                   de99f4650c005094
-1341 f64 str60_4_4I                   d1ffab22a6ec19bc
+1340 f64 str60_4_4F                   2ea122032fad87c6
+1341 f64 str60_4_4I                   a723add7391f44b4
 1342 f64 str81_1_2F                   ade7d7328b6afab7
 1343 f64 str81_1_2I                   44eaf7a15cd8cf59
 1344 f32 4x4x4xF                      087643c8d543f5cf

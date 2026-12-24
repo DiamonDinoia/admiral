@@ -47,12 +47,15 @@ inline constexpr std::size_t kPeel8Length = 64;
 // Column route: lengths 2 to kColCodeletBlockMax take a column codelet only when the column
 // body can vectorise the block. Lengths 5, 6 and 7 were counted on retired instructions at
 // three vector widths and none of them pays. Length 6 wins at AVX-512 and loses at every
-// narrower width, so no fixed predicate admits it. From kColCodeletAlways the codelet is
-// always taken, up to the cap of the caller. Used by nd_plan.hpp.
+// narrower width, so no fixed predicate admits it. From kColCodeletFrom to kColCodeletRestMax the
+// codelet takes each run, and above that a run without scalar columns, up to the cap of the
+// caller. Used by nd_plan.hpp.
 // Elements. measured: SPR, Rome, Icelake, 2026-12-22. A cap of 1 loses up to 1.8x.
 inline constexpr std::size_t kColCodeletBlockMax = 4;
 // Elements. measured: Rome, Icelake, 2026-12-22. 12 and above lose up to 2x (f64).
-inline constexpr std::size_t kColCodeletAlways = 8;
+inline constexpr std::size_t kColCodeletFrom = 8;
+// Elements. measured: SPR, Neoverse N2, 2026-12-24.
+inline constexpr std::size_t kColCodeletRestMax = 11;
 
 // Granule admission lists (granule_codelet.hpp). An entry is true only where the dialect was
 // timed for that precision.

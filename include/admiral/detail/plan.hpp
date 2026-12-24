@@ -76,8 +76,8 @@
 // N-D (nd_plan.hpp):
 //   N1  axis_dif_wanted             -> column dif candidate, else transposed
 //       Why: a column pass avoids a transpose.
-//   N2  col_codelet                 -> len_ok, catalog, len <= e2 cap, inner <= 64
-//       Why: lengths 5, 6 and 7 do not pay as a column codelet.
+//   N2  col_codelet                 -> col_codelet_pays, catalog, len <= e2 cap, inner <= 64
+//       Why: lengths 5, 6 and 7 do not pay, and the chain is faster on scalar columns.
 //   N3  choose_line_route           -> col_dif if a tile fills half a vector and the run
 //       has no scalar columns that a row codelet or the transpose beats, else transposed
 //       Why: a narrower tile leaves most of each register empty.

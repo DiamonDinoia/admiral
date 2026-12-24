@@ -910,13 +910,13 @@ template<typename T, bool Baked = true>
 
 // The chain of a column pass over an 11-smooth length: the factorization of least price. One radix
 // 15 runs last, where it is cheap. With 16 registers a double chain ends in one radix 4, else in
-// one radix 3. The other radices ascend. A power of two keeps the chain of a line.
+// one radix 3. The other radices ascend. A power of two and 6 keep the chain of a line.
 // measured: SPR, Icelake, Genoa, Rome, 2026-12-24. At 16 registers and double the ascending order
 // alone loses up to 4% on the mean and 27% at 100. SPR: at a power of two the column price wins 17%
-// at 512 and loses 13% at 128.
+// at 512 and loses 13% at 128. At 6 and AVX-512 the ascending order loses up to 15%.
 template<typename T>
 [[nodiscard]] inline dif_factor_plan dif_column_chain(std::size_t N) {
-    if (has_single_bit(N))
+    if (has_single_bit(N) || N == 6)
         return dif_elected_chain<T>(N);
     std::array<std::size_t, dif_candidate_radices.size()> radices{};
     const std::size_t nrad = dif_radices_dividing(

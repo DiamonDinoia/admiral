@@ -111,6 +111,20 @@ inline constexpr std::size_t kE2Len64MinL3PerCoreBytes = std::size_t{2} << 20;
     return !innermost && col_ok && is_11_smooth(length);
 }
 
+// True if a column codelet beats the column chain on a run of `cols` columns. A codelet copies the
+// columns after its last vector value by value, and the chain loads them with a mask. So the chain
+// takes a run with such columns, except at the short lengths and at a granule length from 24
+// columns on. A granule codelet leaves a rest modulo 2.
+// Columns. measured: SPR, Neoverse N2, 2026-12-24, 2 to 64 columns.
+template<typename T>
+[[nodiscard]] constexpr bool col_codelet_pays(std::size_t length, std::size_t cols) {
+    const bool granule = kGranuleFmaddsub && granule_listed<T>(kGranuleCols, length);
+    const bool whole = cols % (granule ? 2 : min_sized_tail_width<T>()) == 0;
+    if (length < kColCodeletFrom)
+        return whole && length <= kColCodeletBlockMax;
+    return whole || length <= kColCodeletRestMax || (granule && cols >= 24);
+}
+
 template<typename T>
 [[nodiscard]] inline nd_axis_state<T>
 make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool innermost,
@@ -134,13 +148,7 @@ make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool 
     if (axis_dif_wanted(length, innermost, col_ok)) {
         st.dif = true;
         const std::size_t e2_cap = std::min(e2_len_cap(), kColCodeletMax);
-        // A col length below kColCodeletAlways pays only when the col body can vectorise the block:
-        // with the narrow arm that needs a sized batch dividing it, the narrowest being
-        // min_sized_tail_width<T>(). The lengths 5, 6 and 7 never pay, see route_data.hpp.
-        const bool len_ok =
-            length >= kColCodeletAlways ||
-            (inner % min_sized_tail_width<T>() == 0 && length <= kColCodeletBlockMax);
-        st.col_codelet = len_ok && length <= e2_cap &&
+        st.col_codelet = col_codelet_pays<T>(length, inner) && length <= e2_cap &&
                          is_codelet_catalog(length) && inner <= 64;
         // NEON keeps the chain of a line. measured: Neoverse N2, 2026-12-24: the column chain loses
         // 0.3% to 1% on the mean of 352 lengths and 24% at 480.
@@ -204,16 +212,19 @@ template<typename T>
 [[nodiscard]] inline line_route choose_line_route(const nd_axis_state<T>& st, std::size_t len,
                                                   std::size_t run_len) {
     // A run below 8 columns that leaves a rest modulo the narrowest vector tail has scalar columns.
-    // The row codelets beat them. A granule codelet has a tail of 2 columns. Without a codelet
-    // the scalar columns pay from 4 on, and 2 or 3 pay to a length that falls with the vector
-    // width. On NEON they never pay for float and always for double.
+    // The row codelets beat a column codelet there. A granule codelet has a tail of 2 columns.
+    // Without a codelet the scalar columns pay from 4 on, and 2 or 3 pay to a length that falls
+    // with the vector width. On NEON 2 or 3 pay at each length for double, and for float only a
+    // run of 5 columns pays.
     // Columns. measured: Rome, Icelake, Genoa, SPR, Neoverse N2, 2026-12-24, lengths to 200000.
     constexpr std::size_t W = xsimd::batch<T>::size;
     constexpr std::size_t kTail = min_sized_tail_width<T>();
     const bool granule = kGranuleFmaddsub && st.col_codelet && granule_listed<T>(kGranuleCols, len);
     const bool scalar_rest = run_len < 8 && run_len % (granule ? 2 : kTail) != 0;
-    constexpr std::size_t kScalarLen = !XSIMD_WITH_NEON ? 3072 / W : sizeof(T) == 4 ? 0 : SIZE_MAX;
-    const bool rest_pays = !st.col_codelet && run_len >= (len <= kScalarLen ? 2u : 4u);
+    constexpr std::size_t kScalarLen = XSIMD_WITH_NEON ? SIZE_MAX : 3072 / W;
+    const bool rest_pays = !st.col_codelet && (XSIMD_WITH_NEON && sizeof(T) == 4
+                                                   ? run_len == 5
+                                                   : run_len >= (len <= kScalarLen ? 2u : 4u));
     // The columns that fill L2 must fill half a vector. Below 8 columns two classes need two
     // vectors: 5 columns, the least gain of a run that pays, and the powers of two, whose column
     // pass is slow for the length.

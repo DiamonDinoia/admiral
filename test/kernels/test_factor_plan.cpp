@@ -282,7 +282,7 @@ TEMPLATE_TEST_CASE("the chain of a column pass has the least column price", "[fa
                         std::min(least[with25][n], least[with25][n / r] + dif_column_price(r));
     }
     for (std::size_t n = 2; n <= 4096; ++n) {
-        if (!is_11_smooth(n) || has_single_bit(n))
+        if (!is_11_smooth(n) || has_single_bit(n) || n == 6)
             continue;
         CAPTURE(n);
         double best = least[is_pentanomial(n)][n];
@@ -313,6 +313,8 @@ TEMPLATE_TEST_CASE("the chain of a column pass has the least column price", "[fa
         REQUIRE(*last == (runs(end) ? end : *std::max_element(first, last + 1)));
     }
     REQUIRE(sizes > 0);
+    for (const std::size_t n : {std::size_t{6}, std::size_t{512}})
+        REQUIRE(dif_column_chain<TestType>(n).radices == dif_elected_chain<TestType>(n).radices);
     if constexpr (poet::vector_register_count() == 32) {
         const dif_factor_plan chain = dif_column_chain<TestType>(100);
         REQUIRE(chain.count == 2);

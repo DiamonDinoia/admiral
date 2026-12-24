@@ -140,7 +140,17 @@ TEMPLATE_TEST_CASE("column codelet route admission and narrow width",
     constexpr std::size_t W = xsimd::batch<T>::size;
     constexpr std::size_t Wmin = admiral::detail::min_sized_tail_width<T>();
 
-    CHECK(admiral::detail::make_nd_axis_state<T>(16, 17, true, false).col_codelet);
+    // Above length 11 a codelet takes no scalar columns, except 12, a granule length, from 24
+    // columns on. A granule holds 2 columns.
+    constexpr bool granule = admiral::detail::kGranuleFmaddsub;
+    CHECK(admiral::detail::make_nd_axis_state<T>(20, 16, true, false).col_codelet);
+    CHECK(!admiral::detail::make_nd_axis_state<T>(20, 17, true, false).col_codelet);
+    CHECK(!admiral::detail::make_nd_axis_state<T>(12, 17, true, false).col_codelet);
+    CHECK(!admiral::detail::make_nd_axis_state<T>(12, 23, true, false).col_codelet);
+    CHECK(admiral::detail::make_nd_axis_state<T>(12, 25, true, false).col_codelet == granule);
+    CHECK(admiral::detail::make_nd_axis_state<T>(12, 18, true, false).col_codelet ==
+          (granule || sizeof(T) == 8));
+    CHECK(admiral::detail::make_nd_axis_state<T>(11, 17, true, false).col_codelet);
     CHECK(admiral::detail::make_nd_axis_state<T>(8, 17, true, false).col_codelet);
     CHECK(!admiral::detail::make_nd_axis_state<T>(96, 17, true, false).col_codelet);
     // Below 8 the col body must be able to vectorise the block: admitted at a whole number of the
@@ -212,7 +222,7 @@ TEMPLATE_TEST_CASE("column codelet route admission and narrow width",
     if (cc.l3_phys_cores != 0 && cc.l3 != 0)
         CHECK(e2_len_cap() == e2_len_cap_by_l3(cc.l3 / cc.l3_phys_cores));
 
-    CHECK(admiral::detail::make_nd_axis_state<T>(64, 17, true, false).col_codelet ==
+    CHECK(admiral::detail::make_nd_axis_state<T>(64, 16, true, false).col_codelet ==
           (e2_len_cap() == 64 && admiral::detail::is_codelet_catalog(64)));
 }
 

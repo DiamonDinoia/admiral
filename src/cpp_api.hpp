@@ -241,9 +241,9 @@ struct strides_body final : strides_state<T> {
         const lazy_slot<nd_axis_state<T>>& sl = is_forward ? fwd : inv;
         if (const nd_axis_state<T>* p = sl.try_get()) return *p;
         return sl.get([&] {
-            nd_axis_state<T> st = make_nd_axis_state<T>(len, in_stride, is_forward, false,
-                                                        axis_threads, eff, pin_threads, nullptr,
-                                                        in_stride != 1);
+            nd_axis_state<T> st =
+                make_nd_axis_state<T>(len, nbatch, is_forward, false, axis_threads, eff,
+                                      pin_threads, nullptr, in_stride != 1);
             // The lane route's chain table. st.dif stays false: no column route.
             if (lanes) {
                 const dif_factor_plan r4 = build_radix4_plan(len);

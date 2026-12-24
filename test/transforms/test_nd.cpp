@@ -496,10 +496,12 @@ TEMPLATE_TEST_CASE("choose_line_route needs vector columns and half a vector of 
     admiral::detail::nd_axis_state<T> st{};
     st.dif = true;
 
-    // One scalar column never pays, 2 or 3 pay to length 3072 / W, and 4 pay at each length. On
-    // NEON 2 or 3 pay at each length for double, and only 5 pay for float.
+    // One scalar column never pays, 2 or 3 pay to length 3072 / W, and 4 pay at each length. At 16
+    // lanes 2 do not pay. On NEON 2 or 3 pay at each length for double, and only 5 pay for float.
     constexpr bool neon = XSIMD_WITH_NEON, narrow = sizeof(T) == 4;
     CHECK(choose_line_route<T>(st, 60, 1) == line_route::transposed);
+    CHECK((choose_line_route<T>(st, 60, 2) == line_route::col_dif) ==
+          (!narrow || (!neon && W < 16)));
     CHECK((choose_line_route<T>(st, 3072 / W, 3) == line_route::col_dif) == !(neon && narrow));
     CHECK((choose_line_route<T>(st, 3072 / W + 1, 3) == line_route::col_dif) == (neon && !narrow));
     CHECK(choose_line_route<T>(st, 196, tail) == line_route::col_dif);

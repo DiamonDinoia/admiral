@@ -426,23 +426,15 @@ inline constexpr std::size_t kLargeRouteProbeLadderF32[] = {std::size_t{8} << 20
 // Rungs. derived: the length of the two ladders.
 inline constexpr std::size_t kLargeRouteProbeLadderCount = 3;
 
-// Side rule. A rung keeps the dif side unless four_step CLEARLY wins: a ratio within
-// 1 +- kLargeRouteProbeTieTol is a tie, and a tie goes dif-side.
-// Ratio. measured: Rome, Icelake, Genoa, 2026-09.
-inline constexpr double kLargeRouteProbeTieTol = 0.05;
 // Runs per arm of a rung. In a fresh process the first run of the dif arm faults the pages of its
 // scratch, and with a malloc that moves the block the second run does too.
 // Runs. measured: Rome, Icelake, Genoa, 2026-12-23, 20 fresh processes for each count.
 inline constexpr int kLargeRouteProbeRuns = 3;
 
-[[nodiscard]] constexpr bool large_route_rung_dif_side(double fs_over_dif) {
-    return fs_over_dif > 1.0 - kLargeRouteProbeTieTol;
-}
-
 // The lowest rung of the crossover, kLargeRouteProbeLadderCount when dif holds the ladder.
 // dif_side(rung) times one rung. The middle rung comes first, so at most two rungs run and a win of
 // four_step at the bottom rung alone does not admit the middle one. measured: SPR, 2026-12-24, f64:
-// four_step over dif is 0.91 to 1.09 at 4 MiB, 1.09 to 1.22 at 8 MiB and 0.69 to 0.79 at 16 MiB.
+// four_step over dif is 1.07 at 4 MiB, 1.09 at 8 MiB and 0.76 at 16 MiB.
 template<typename DifSide>
 [[nodiscard]] constexpr std::size_t large_route_first_fs(DifSide&& dif_side) {
     static_assert(kLargeRouteProbeLadderCount == 3);

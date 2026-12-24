@@ -143,8 +143,9 @@ TEMPLATE_TEST_CASE("column codelet route admission and narrow width",
     // Above length 11 a codelet takes no scalar columns, except 12, a granule length, from 24
     // columns on. A granule holds 2 columns.
     constexpr bool granule = admiral::detail::kGranuleFmaddsub;
-    CHECK(admiral::detail::make_nd_axis_state<T>(20, 16, true, false).col_codelet);
-    CHECK(!admiral::detail::make_nd_axis_state<T>(20, 17, true, false).col_codelet);
+    // The sanitizer builds have no codelet of length 20, so the rule itself is asked there.
+    CHECK(admiral::detail::col_codelet_pays<T>(20, 16));
+    CHECK(!admiral::detail::col_codelet_pays<T>(20, 17));
     CHECK(!admiral::detail::make_nd_axis_state<T>(12, 17, true, false).col_codelet);
     CHECK(!admiral::detail::make_nd_axis_state<T>(12, 23, true, false).col_codelet);
     CHECK(admiral::detail::make_nd_axis_state<T>(12, 25, true, false).col_codelet == granule);

@@ -525,19 +525,10 @@ TEST_CASE("serial four_step_large admission follows the injected line",
     REQUIRE(large_route_serial_override(8) == 0);
 }
 
-TEST_CASE("large-route serial probe: side rule, ladder and line",
-          "[route][four_step_large][gate]") {
+TEST_CASE("large-route serial probe: ladder and line", "[route][four_step_large][gate]") {
     using namespace admiral::detail;
     constexpr std::size_t mib = std::size_t{1} << 20;
     // Absolute values on purpose, same discipline as the admission pins.
-
-    // The side rule: a tie (|ratio - 1| <= 5%) keeps the rung dif-side; only a decisive
-    // four_step win moves it. icelake's 0.996/1.034 serial readings keep their rungs.
-    REQUIRE(large_route_rung_dif_side(0.996));
-    REQUIRE(large_route_rung_dif_side(1.034));
-    REQUIRE(large_route_rung_dif_side(1.070));
-    REQUIRE_FALSE(large_route_rung_dif_side(0.95));
-    REQUIRE_FALSE(large_route_rung_dif_side(0.686));
 
     REQUIRE(kLargeRouteProbeLadderCount == 3);
     REQUIRE(kLargeRouteProbeLadderF64[0] == 4 * mib);

@@ -858,20 +858,21 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
         elem == 16 ? detail::kLargeRouteProbeLadderF64 : detail::kLargeRouteProbeLadderF32;
     const auto dif_side = [&](std::size_t rung) {
         const std::size_t n = ladder[rung] / elem;
-        // The arms run unnormalized in place on buf, and two forward passes scale the data by n,
-        // so nonzero data overflows float after about a dozen passes: the flags reach the caller
-        // (numpy warns). Zeros stay zero, and the kernels run the same instructions.
-        // buf sits 16 bytes after an aligned address, as glibc returns a large array. The offset picks
-        // the winner near the line, and the malloc of the process must not. measured: SPR, 2026-12-24,
-        // four_step over dif at 8 MiB: f32 0.86 aligned and 1.22 here, f64 1.06 and 1.22.
-        std::vector<std::complex<T>, xsimd::aligned_allocator<std::complex<T>, span_align<T>>> store(
-            n + 16 / elem);
-        std::complex<T>* const buf = store.data() + 16 / elem;
+        // The arms run out of place, because the input is one more array in the cache and can turn
+        // the winner. measured: Genoa, 2026-12-24, four_step over dif at 8 MiB f64: 1.02 in place,
+        // 0.93 here. Zeros stay zero in repeated passes, so no FP flag reaches the caller. Both
+        // arrays sit 16 bytes after an aligned address, as glibc returns a large array. The offset
+        // picks the winner near the line too. measured: SPR, 2026-12-24, four_step over dif at 8
+        // MiB: f32 0.86 aligned and 1.24 here, f64 0.98 and 1.16.
+        std::vector<std::complex<T>, xsimd::aligned_allocator<std::complex<T>, span_align<T>>>
+            store(2 * n + 16 / elem);
+        const std::complex<T>* const in = store.data() + 16 / elem;
+        std::complex<T>* const out = store.data() + 16 / elem + n;
         plan_impl<T> dif(n, true, route_kind::iterative_dif, 1);
         plan_impl<T> fs(n, true, route_kind::four_step_large, 1);
         const auto time = [&](const plan_impl<T>& p) {
             const auto t0 = std::chrono::steady_clock::now();
-            p.execute(buf, buf);
+            p.execute(in, out);
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         };
         double bd = time(dif), bf = time(fs);
@@ -879,7 +880,9 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
             bd = (std::min)(bd, time(dif));
             bf = (std::min)(bf, time(fs));
         }
-        return detail::large_route_rung_dif_side(bf / bd);
+        // No tie band: a wrong pick at a true tie costs nothing, and a band keeps the slower route.
+        // measured: Rome, 2026-12-24, f32 at 8 MiB: the probe reads 0.94 to 0.96, the plans 0.83.
+        return bf >= bd;
     };
     std::size_t first_fs = detail::kLargeRouteProbeLadderCount;
     try {

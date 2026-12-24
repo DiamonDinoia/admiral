@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -468,6 +469,24 @@ template<typename T>
            dif_valley_penalty<T>(n / radix, radix) * static_cast<double>(N);
 }
 
+// The price of one stage of a column pass, in flops per point: the load and store of a pass, the
+// butterfly with its twiddles, and the spill of 2 * radix values past the register file. The
+// columns fill each lane of each stage, so no term counts empty lanes or short rows. Radix 15 runs
+// as 3 x 5 in the last stage only, and as one 15-point transform in the others. Radix 25 has its
+// measured price, 6 more than its flops.
+// measured: SPR, Icelake, Genoa at 32 and 16 registers, Rome at 16, 2026-12-24. The chain of a line
+// loses 1% to 4% on the mean of 225 lengths and up to 70% at one length. NEON does not use it.
+[[nodiscard]] constexpr double dif_column_price(std::size_t radix, bool last = true) {
+    const double flops = radix == 2 ? 5 : radix == 3 ? 8 : radix == 4 ? 8.5
+                       : radix == 5 ? 12 : radix == 7 ? 16 : radix == 8 ? 12.5
+                       : radix == 9 ? 15 : radix == 10 ? 14 : radix == 11 ? 22
+                       : radix == 15 ? (last ? 18 : 34) : radix == 16 ? 17 : radix == 25 ? 30 : 21.5;
+    const std::size_t regs = poet::vector_register_count(), live = 2 * radix;
+    const double spill = live > regs ? static_cast<double>(live - regs) / static_cast<double>(radix)
+                                     : 0.0;
+    return 8.0 + flops + 4.0 * spill;
+}
+
 enum class dif_fuse : std::uint8_t { plain = 0, f2head, f2tail };
 
 using dif_fused_pair_set = std::integer_sequence<std::size_t, 4, 5, 8>;
@@ -887,6 +906,55 @@ template<typename T, bool Baked = true>
         }
     }
     return dif_chain_candidates<T>(N, 1)[0];
+}
+
+// The chain of a column pass over an 11-smooth length: the factorization of least price. One radix
+// 15 runs last, where it is cheap. With 16 registers a double chain ends in one radix 4, else in
+// one radix 3. The other radices ascend. A power of two keeps the chain of a line.
+// measured: SPR, Icelake, Genoa, Rome, 2026-12-24. At 16 registers and double the ascending order
+// alone loses up to 4% on the mean and 27% at 100. SPR: at a power of two the column price wins 17%
+// at 512 and loses 13% at 128.
+template<typename T>
+[[nodiscard]] inline dif_factor_plan dif_column_chain(std::size_t N) {
+    if (has_single_bit(N))
+        return dif_elected_chain<T>(N);
+    std::array<std::size_t, dif_candidate_radices.size()> radices{};
+    const std::size_t nrad = dif_radices_dividing(
+        N, dif_radix_set{}, radices.data(), [N](std::size_t r) { return dif_radix_admissible(N, r); });
+    // Large radices first: the first chains are short, so their price bounds the search.
+    std::sort(radices.begin(), radices.end(), std::greater<>{});
+    dif_factor_plan chain, best;
+    double least = (std::numeric_limits<double>::max)();
+    const auto search = [&](auto&& self, std::size_t n, std::size_t first, double price) -> void {
+        // Radix 2 has the least price, and a rest above the largest radix needs two stages.
+        const int stages = n == 1 ? 0 : n <= radices[first] ? 1 : 2;
+        if (price + stages * dif_column_price(2) >= least)
+            return;
+        if (n == 1) {
+            least = price;
+            best = chain;
+            return;
+        }
+        for (std::size_t k = first; k < nrad; ++k) {
+            if (n % radices[k] != 0)
+                continue;
+            const bool last = chain.count == 0 || chain[chain.count - 1] != 15;
+            chain.push(radices[k]);
+            self(self, n / radices[k], k, price + dif_column_price(radices[k], last));
+            --chain.count;
+        }
+    };
+    search(search, N, 0, 0.0);
+    const auto begin = best.radices.begin();
+    const auto end = begin + static_cast<std::ptrdiff_t>(best.count);
+    std::reverse(begin, end);
+    const bool small_last = sizeof(T) == 8 && poet::vector_register_count() < 32;
+    auto last = std::find(begin, end, std::size_t{small_last ? 4u : 15u});
+    if (small_last && last == end)
+        last = std::find(begin, end, std::size_t{3});
+    if (last != end)
+        std::rotate(last, last + 1, end);
+    return best;
 }
 
 template<typename T>

@@ -142,17 +142,19 @@ make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool 
             (inner % min_sized_tail_width<T>() == 0 && length <= kColCodeletBlockMax);
         st.col_codelet = len_ok && length <= e2_cap &&
                          is_codelet_catalog(length) && inner <= 64;
-        dif_factor_plan r4;
-        const dif_factor_plan* ov = nullptr;
+        // NEON keeps the chain of a line. measured: Neoverse N2, 2026-12-24: the column chain loses
+        // 0.3% to 1% on the mean of 352 lengths and 24% at 480.
+        dif_factor_plan chain =
+            XSIMD_WITH_NEON ? dif_elected_chain<T>(length) : dif_column_chain<T>(length);
         if constexpr (sizeof(T) == 4) {
             constexpr std::size_t W = xsimd::batch<T>::size;
             const bool small_inner =
                 (nd_col_block<T>(length, inner, nthreads, 1, !st.col_codelet, true) / W) < 4
                 || (inner % W) != 0;
             const bool pow2 = detail::has_single_bit(length);
-            if (small_inner && pow2) { r4 = build_radix4_plan(length); ov = &r4; }
+            if (small_inner && pow2) chain = build_radix4_plan(length);
         }
-        st.dtw = build_dif_twiddle_set<T>(length, ov, false, memo, is_forward, !is_forward);
+        st.dtw = build_dif_twiddle_set<T>(length, &chain, false, memo, is_forward, !is_forward);
     }
     st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo, pp, race_rows);
     return st;
@@ -201,11 +203,24 @@ template<typename T>
 template<typename T>
 [[nodiscard]] inline line_route choose_line_route(const nd_axis_state<T>& st, std::size_t len,
                                                   std::size_t run_len) {
-    // A tile must fill half a vector, and at least the 128 bits of the narrowest batch. A narrower
-    // tile leaves most of each register empty.
-    // Columns. measured: Rome, Icelake, Genoa, SPR, Neoverse N2, 2026-12-23.
-    constexpr std::size_t kMinCols = std::max(xsimd::batch<T>::size / 2, 16 / sizeof(T));
-    if (!st.dif || std::min(run_len, col_budget_block<T>(len)) < kMinCols)
+    // A run below 8 columns that leaves a rest modulo the narrowest vector tail has scalar columns.
+    // The row codelets beat them. A granule codelet has a tail of 2 columns. Without a codelet
+    // the scalar columns pay from 4 on, and 2 or 3 pay to a length that falls with the vector
+    // width. On NEON they never pay for float and always for double.
+    // Columns. measured: Rome, Icelake, Genoa, SPR, Neoverse N2, 2026-12-24, lengths to 200000.
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr std::size_t kTail = min_sized_tail_width<T>();
+    const bool granule = kGranuleFmaddsub && st.col_codelet && granule_listed<T>(kGranuleCols, len);
+    const bool scalar_rest = run_len < 8 && run_len % (granule ? 2 : kTail) != 0;
+    constexpr std::size_t kScalarLen = !XSIMD_WITH_NEON ? 3072 / W : sizeof(T) == 4 ? 0 : SIZE_MAX;
+    const bool rest_pays = !st.col_codelet && run_len >= (len <= kScalarLen ? 2u : 4u);
+    // The columns that fill L2 must fill half a vector. Below 8 columns two classes need two
+    // vectors: 5 columns, the least gain of a run that pays, and the powers of two, whose column
+    // pass is slow for the length.
+    // Columns. measured: Rome, Icelake, Genoa, SPR, Neoverse N2, 2026-12-24.
+    const bool weak = run_len == 5 || (run_len < 8 && has_single_bit(len));
+    const std::size_t min_block = weak ? 2 * W : std::max(W / 2, kTail);
+    if (!st.dif || (scalar_rest && !rest_pays) || col_budget_block<T>(len) < min_block)
         return line_route::transposed;
     return line_route::col_dif;
 }

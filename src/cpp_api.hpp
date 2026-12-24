@@ -271,8 +271,8 @@ struct strides_body final : strides_state<T> {
         lanes = istride == 1 && ostride != 1 && odist == 1 && lane_route_wanted<T>(len_, n);
         // The pool is immutable after this constructor (run() reads it unsynchronised), so
         // the slab width is decided here. Route election is direction-independent
-        // (choose_line_route reads dif alone), so the check probes the dif flag the lazy
-        // build would set instead of a built state.
+        // (choose_line_route reads dif, and col_codelet only below 8 lines, where no pool is),
+        // so the check probes the dif flag the lazy build would set instead of a built state.
         nd_axis_state<T> probe;
         probe.dif = axis_dif_wanted(len_, false, istride != 1);
         const bool need_slab = (len_ > 1 && istride != 1 && idist == 1 && odist != 1 &&

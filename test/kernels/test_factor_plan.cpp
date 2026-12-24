@@ -259,3 +259,63 @@ TEMPLATE_TEST_CASE("DIF factor planner elects over more than 128 divisors", "[fa
 
     check_optimal<TestType>(N);
 }
+
+TEMPLATE_TEST_CASE("the chain of a column pass has the least column price", "[factor_plan]", float,
+                   double) {
+    using namespace admiral::detail;
+    // The reference: the least price of every length, without radix 25 in [0] and with it in [1].
+    // The first radix 15 of a chain has the price of the last stage, each other one the inner price.
+    std::vector<double> least[2];
+    for (auto& row : least) {
+        row.assign(4097, std::numeric_limits<double>::max());
+        row[1] = 0.0;
+    }
+    std::size_t sizes = 0;
+    for (std::size_t n = 2; n <= 4096; ++n) {
+        if (!is_11_smooth(n))
+            continue;
+        CAPTURE(n);
+        for (const std::size_t with25 : {0u, 1u})
+            for (const std::size_t r : dif_candidate_radices)
+                if (n % r == 0 && r != 15 && (r != 25 || with25 == 1))
+                    least[with25][n] =
+                        std::min(least[with25][n], least[with25][n / r] + dif_column_price(r));
+    }
+    for (std::size_t n = 2; n <= 4096; ++n) {
+        if (!is_11_smooth(n) || has_single_bit(n))
+            continue;
+        CAPTURE(n);
+        double best = least[is_pentanomial(n)][n];
+        double fifteens = 0.0;
+        for (std::size_t m = n; m % 15 == 0 && in_seq(dif_radix_set{}, 15); m /= 15) {
+            fifteens += dif_column_price(15, m == n);
+            best = std::min(best, fifteens + least[is_pentanomial(n)][m / 15]);
+        }
+        ++sizes;
+        const dif_factor_plan chain = dif_column_chain<TestType>(n);
+        std::size_t product = 1;
+        double price = 0.0;
+        for (std::size_t k = 0; k < chain.count; ++k) {
+            REQUIRE(in_seq(dif_radix_set{}, chain[k]));
+            product *= chain[k];
+            price += dif_column_price(chain[k], k + 1 == chain.count);
+        }
+        REQUIRE(product == n);
+        REQUIRE(price <= best * (1.0 + 1e-12));
+        // The radices ascend up to the last stage. A chain that does not end in its largest radix
+        // ends in the radix that has to run last.
+        const auto first = chain.radices.begin();
+        const auto last = first + static_cast<std::ptrdiff_t>(chain.count) - 1;
+        REQUIRE(std::is_sorted(first, last));
+        const auto runs = [&](std::size_t r) { return std::find(first, last + 1, r) != last + 1; };
+        const bool small_last = sizeof(TestType) == 8 && poet::vector_register_count() < 32;
+        const std::size_t end = !small_last ? 15 : runs(4) ? 4 : 3;
+        REQUIRE(*last == (runs(end) ? end : *std::max_element(first, last + 1)));
+    }
+    REQUIRE(sizes > 0);
+    if constexpr (poet::vector_register_count() == 32) {
+        const dif_factor_plan chain = dif_column_chain<TestType>(100);
+        REQUIRE(chain.count == 2);
+        REQUIRE(chain[0] == 10);
+    }
+}

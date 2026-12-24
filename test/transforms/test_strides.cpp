@@ -154,6 +154,23 @@ TEMPLATE_TEST_CASE("column codelet route admission and narrow width",
     CHECK(!admiral::detail::make_nd_axis_state<T>(7, 4 * Wmin, true, false).col_codelet);
     CHECK(!admiral::detail::make_nd_axis_state<T>(4, 4 * Wmin + 1, true, false).col_codelet);
 
+    // A column axis takes the chain of a column pass, and on NEON the chain of a line.
+    bool differs = false;
+    for (const std::size_t n : {88u, 210u, 440u}) {
+        CAPTURE(n);
+        const auto axis = admiral::detail::make_nd_axis_state<T>(n, 64, true, false);
+        const auto column = admiral::detail::dif_column_chain<T>(n);
+        const auto line = admiral::detail::dif_elected_chain<T>(n);
+        const auto& chain = XSIMD_WITH_NEON ? line : column;
+        REQUIRE(axis.dtw.radices.size() == chain.count);
+        differs |= line.count != column.count;
+        for (std::size_t k = 0; k < chain.count; ++k) {
+            CHECK(axis.dtw.radices[k] == chain[k]);
+            differs |= line[k] != column[k];
+        }
+    }
+    CHECK(differs);
+
     // A block the native batch fills keeps the native batch; an odd block has no sized divisor.
     CHECK(narrow_col_width<T>(W) == 0);
     CHECK(narrow_col_width<T>(4 * W) == 0);

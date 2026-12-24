@@ -410,7 +410,10 @@ template<typename T, typename F>
     return hit;
 }
 
+// Without ADM_FLATTEN gcc 14 calls the butterflies of radix 10, 15 and 25 out of line here, and
+// 1000 rows of 8 columns (f32) take 1.5 times as long. measured: SPR, 2026-12-24.
 template<typename T, std::size_t IP, std::size_t PW>
+ADM_FLATTEN
 ADM_NOINLINE void dif_col_tail_one_piece(const T* ccre, const T* ccim,
                                          T* chre, T* chim,
                                          std::size_t l1, std::size_t ido, std::size_t B,
@@ -423,6 +426,7 @@ ADM_NOINLINE void dif_col_tail_one_piece(const T* ccre, const T* ccim,
 }
 
 template<typename T, bool Forward, std::size_t IP, std::size_t PW>
+ADM_FLATTEN
 ADM_NOINLINE void dif_col_tail_first_one_piece(const std::complex<T>* data,
                                                std::size_t axis_stride, T* chre,
                                                T* chim, std::size_t l1,
@@ -436,6 +440,7 @@ ADM_NOINLINE void dif_col_tail_first_one_piece(const std::complex<T>* data,
 }
 
 template<typename T, bool Forward, std::size_t IP, std::size_t PW>
+ADM_FLATTEN
 ADM_NOINLINE void dif_col_tail_last_one_piece(const T* ccre,
                                               const T* ccim,
                                               std::complex<T>* data,

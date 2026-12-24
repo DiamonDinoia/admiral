@@ -483,29 +483,50 @@ TEMPLATE_TEST_CASE("Unified plan<T> handles N-D via runtime shape", "[nd][plan]"
     check_2d({8, 8}, 73);
 }
 
-TEMPLATE_TEST_CASE("choose_line_route needs half a vector of columns", "[nd][route]", float,
-                   double) {
+TEMPLATE_TEST_CASE("choose_line_route needs vector columns and half a vector of L2 block",
+                   "[nd][route]", float, double) {
     using T = TestType;
     using admiral::detail::choose_line_route;
     using admiral::detail::col_budget_block;
     using admiral::detail::line_route;
 
     constexpr std::size_t W = xsimd::batch<T>::size;
-    constexpr std::size_t least = std::max(W / 2, 16 / sizeof(T));
+    constexpr std::size_t tail = 16 / sizeof(T); // the 128-bit batch
+    constexpr std::size_t least = std::max(W / 2, tail);
     admiral::detail::nd_axis_state<T> st{};
     st.dif = true;
 
-    // The run is the limit.
-    CHECK(choose_line_route<T>(st, 64, least) == line_route::col_dif);
-    CHECK(choose_line_route<T>(st, 64, least - 1) == line_route::transposed);
+    // One scalar column never pays, 2 or 3 pay to length 3072 / W, and 4 pay at each length. On
+    // NEON 2 or 3 pay for double only, at each length.
+    constexpr bool neon = XSIMD_WITH_NEON, narrow = sizeof(T) == 4;
+    CHECK(choose_line_route<T>(st, 60, 1) == line_route::transposed);
+    CHECK((choose_line_route<T>(st, 3072 / W, 3) == line_route::col_dif) == !(neon && narrow));
+    CHECK((choose_line_route<T>(st, 3072 / W + 1, 3) == line_route::col_dif) == (neon && !narrow));
+    CHECK(choose_line_route<T>(st, 196, tail) == line_route::col_dif);
+    CHECK(choose_line_route<T>(st, 196, 5) == line_route::col_dif);
 
-    // The L2 budget is the limit.
+    // The row codelets beat each scalar column of a run below 8 columns.
+    st.col_codelet = true;
+    CHECK(choose_line_route<T>(st, 60, tail) == line_route::col_dif);
+    CHECK(choose_line_route<T>(st, 60, tail + 1) == line_route::transposed);
+    CHECK(choose_line_route<T>(st, 60, 9) == line_route::col_dif);
+    // A granule holds 2 float columns. 12 is a granule length and 60 is not.
+    constexpr bool pairs = admiral::detail::kGranuleFmaddsub || !narrow;
+    CHECK((choose_line_route<T>(st, 12, 6) == line_route::col_dif) == pairs);
+    CHECK((choose_line_route<T>(st, 60, 6) == line_route::col_dif) == !narrow);
+    CHECK(choose_line_route<T>(st, 12, 3) == line_route::transposed);
+    st.col_codelet = false;
+
+    // L2 is the limit. 5 columns, and each run below 8 at a power of two, reach it first.
     std::size_t len = 2;
     while (col_budget_block<T>(len) >= least)
         len *= 2;
     CAPTURE(len);
-    CHECK(choose_line_route<T>(st, len, 2 * W) == line_route::transposed);
-    CHECK(choose_line_route<T>(st, len / 2, 2 * W) == line_route::col_dif);
+    CHECK(choose_line_route<T>(st, len, 8 * W) == line_route::transposed);
+    CHECK(choose_line_route<T>(st, len / 2, 8 * W) == line_route::col_dif);
+    CHECK(choose_line_route<T>(st, len / 2, 5) == line_route::transposed);
+    CHECK(choose_line_route<T>(st, len / 2, 4) == line_route::transposed);
+    CHECK(choose_line_route<T>(st, len / 2 - 1, 4) == line_route::col_dif);
 
     st.dif = false;
     CHECK(choose_line_route<T>(st, 64, W) == line_route::transposed);

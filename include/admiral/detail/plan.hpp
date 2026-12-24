@@ -78,7 +78,8 @@
 //       Why: a column pass avoids a transpose.
 //   N2  col_codelet                 -> len_ok, catalog, len <= e2 cap, inner <= 64
 //       Why: lengths 5, 6 and 7 do not pay as a column codelet.
-//   N3  choose_line_route           -> col_dif if a tile fills half a vector, else transposed
+//   N3  choose_line_route           -> col_dif if a tile fills half a vector and the run
+//       has no scalar columns that a row codelet or the transpose beats, else transposed
 //       Why: a narrower tile leaves most of each register empty.
 //   N4  lane_route_wanted           -> lane route for narrow-register hosts
 //       Why: the W-line chain skips the scatter, but 32 registers keep the per-line kernel fast.

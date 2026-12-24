@@ -652,8 +652,8 @@
  651 f32 64x64xI                      b59eaf169a5cb5f2
  652 f32 12x20xF                      0537d5167e3b77ef
  653 f32 12x20xI                      632f3af0f3ef408f
- 654 f32 192x64xF                     74ecc1c9b6f41eda
- 655 f32 192x64xI                     3a17585991d01ffa
+ 654 f32 192x64xF                     a85701d15372655f
+ 655 f32 192x64xI                     bc234bfc1918d168
  656 f32 8x8x8xF                      090a1ac822302452
  657 f32 8x8x8xI                      2994bfef8f61bc81
  658 f32 16x16x16xF                   44a717b845f2aacf
@@ -1318,14 +1318,14 @@
 1317 f64 60x60xI                      4e0c79be6bfdd842
 1318 f64 81x81xF                      46f00ee56c53bc7c
 1319 f64 81x81xI                      307597b30f04815d
-1320 f64 96x96xF                      231b334ef13d014e
-1321 f64 96x96xI                      fb610d4f27c8f43e
+1320 f64 96x96xF                      b99fff81a004b619
+1321 f64 96x96xI                      aa5eadebeadfcc40
 1322 f64 64x64xF                      66a13bb3f7125bb5
 1323 f64 64x64xI                      bc3da0af821a7fed
 1324 f64 12x20xF                      7eda0af41693d052
 1325 f64 12x20xI                      aac6f5c35e01fcb9
-1326 f64 192x64xF                     8dd8da48cb6b1b50
-1327 f64 192x64xI                     2f6d40efa68ab3a2
+1326 f64 192x64xF                     26e14c3df47a8de8
+1327 f64 192x64xI                     80a81f97497b7be7
 1328 f64 8x8x8xF                      5b7c15e0e098ce09
 1329 f64 8x8x8xI                      5b3c0557842347c5
 1330 f64 16x16x16xF                   3dc8ddbb88d94607
@@ -1338,8 +1338,8 @@
 1337 f64 str64_1_1I                   e0f6aa35a8aff7e7
 1338 f64 str64_1_8192F                a6125f90b7c1e2d3
 1339 f64 str64_1_8192I                c259e3dc3c299ce7
-1340 f64 str60_4_4F                   ccf10d851b98b796
-1341 f64 str60_4_4I                   f833ac4a9e5c40a4
+1340 f64 str60_4_4F                   de99f4650c005094
+1341 f64 str60_4_4I                   d1ffab22a6ec19bc
 1342 f64 str81_1_2F                   ade7d7328b6afab7
 1343 f64 str81_1_2I                   44eaf7a15cd8cf59
 1344 f32 4x4x4xF                      087643c8d543f5cf

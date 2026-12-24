@@ -557,6 +557,17 @@ TEST_CASE("large-route serial probe: side rule, ladder and line",
     REQUIRE(line(2) == 11863283); // [8, 16] MiB
     REQUIRE(line(3) == 32 * mib);
     REQUIRE(large_route_serial_line(kLargeRouteProbeLadderF32, 2) == 23726566); // [16, 32] MiB
+
+    // The rung for each verdict of the three. A win at the bottom rung alone moves nothing.
+    const auto first = [](bool dif0, bool dif1, bool dif2) {
+        const bool dif[] = {dif0, dif1, dif2};
+        return large_route_first_fs([&](std::size_t rung) { return dif[rung]; });
+    };
+    REQUIRE(first(false, false, false) == 0);
+    REQUIRE(first(true, false, false) == 1);
+    REQUIRE(first(true, true, false) == 2);
+    REQUIRE(first(false, true, false) == 2);
+    REQUIRE(first(true, true, true) == 3);
 }
 
 TEST_CASE("the serial large-route probe runs and answers inside its ladder envelope",

@@ -439,6 +439,18 @@ inline constexpr int kLargeRouteProbeRuns = 3;
     return fs_over_dif > 1.0 - kLargeRouteProbeTieTol;
 }
 
+// The lowest rung of the crossover, kLargeRouteProbeLadderCount when dif holds the ladder.
+// dif_side(rung) times one rung. The middle rung comes first, so at most two rungs run and a win of
+// four_step at the bottom rung alone does not admit the middle one. measured: SPR, 2026-12-24, f64:
+// four_step over dif is 0.91 to 1.09 at 4 MiB, 1.09 to 1.22 at 8 MiB and 0.69 to 0.79 at 16 MiB.
+template<typename DifSide>
+[[nodiscard]] constexpr std::size_t large_route_first_fs(DifSide&& dif_side) {
+    static_assert(kLargeRouteProbeLadderCount == 3);
+    if (dif_side(std::size_t{1}))
+        return dif_side(std::size_t{2}) ? 3 : 2;
+    return dif_side(std::size_t{0}) ? 1 : 0;
+}
+
 // Byte line from first_fs, the lowest rung that four_step wins (kLargeRouteProbeLadderCount when
 // dif holds the ladder). Between two rungs it is their geometric mean, else one octave outside.
 [[nodiscard]] constexpr std::size_t large_route_serial_line(const std::size_t* ladder_bytes,

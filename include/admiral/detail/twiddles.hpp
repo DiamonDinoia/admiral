@@ -384,6 +384,8 @@ template<typename T>
     constexpr std::size_t W = xsimd::batch<T>::size;
     const bool last = n == radix;
     const std::size_t lanes = last ? N / n : n / radix;
+    if (lanes % W == 0)
+        return 1.0;
     const bool by_lane = !XSIMD_WITH_AVX && !XSIMD_WITH_SVE && !last && lanes % W > 1u;
     const std::size_t vectors = (lanes + W - 1u) / W + (by_lane ? 1u : 0u);
     return static_cast<double>(vectors * W) / static_cast<double>(lanes);
@@ -597,13 +599,23 @@ template<typename T>
     // plain cost already reaches the best complete chain cannot win. The explored set
     // shrinks; the winning chain and every recursion-side decision are unchanged.
     double bound = (std::numeric_limits<double>::max)();
+    constexpr std::size_t cands[] = {4, 8, 16, 32};
+    constexpr std::size_t n_cands = dif_wide_radices ? 4u : 2u;
+    // The chains share their stages: price[c][k] is the rank of radix cands[c] with 2^k points left.
+    // countr_zero returns 0 to 64, so a row has 65 entries.
+    const auto log2 = [](std::size_t n) { return static_cast<std::size_t>(countr_zero(n)); };
+    std::array<std::array<double, 65>, n_cands> price{};
+    for (std::size_t c = 0; c < n_cands; ++c)
+        for (std::size_t n = N; n % cands[c] == 0; n /= 2)
+            price[c][log2(n)] = dif_stage_rank<T>(N, n, cands[c]);
+    const auto rank = [&](std::size_t n, std::size_t r) { return price[log2(r / 4)][log2(n)]; };
     const auto score = [&](std::size_t len) {
         dif_fuse sched[dif_factor_plan::max_passes]{};
         dif_fusion_schedule_into<T>(N, chain, len, sched);
         double cost = 0.0;
         std::size_t n = N;
         for (std::size_t i = 0; i < len; ++i) {
-            const double pc = dif_stage_rank<T>(N, n, chain[i]);
+            const double pc = rank(n, chain[i]);
             cost += (sched[i] == dif_fuse::plain) ? pc : fuse_g * pc;
             n /= chain[i];
         }
@@ -617,12 +629,10 @@ template<typename T>
             score(len);
             return;
         }
-        constexpr std::size_t cands[] = {4, 8, 16, 32};
-        constexpr std::size_t n_cands = dif_wide_radices ? 4u : 2u;
         for (std::size_t ci = 0; ci < n_cands; ++ci) {
             const std::size_t r = cands[ci];
             if (rem % r == 0) {
-                const double part2 = part + dif_stage_rank<T>(N, rem, r);
+                const double part2 = part + rank(rem, r);
                 if (want == 1 && fuse_g > 0.0 && fuse_g <= 1.0 && fuse_g * part2 >= bound)
                     continue;
                 chain[len] = r;

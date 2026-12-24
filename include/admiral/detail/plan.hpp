@@ -848,28 +848,29 @@ ADM_ALWAYS_INLINE void plan_impl<T>::race_dif_chains(std::size_t size, bool is_f
 // The serial-line probe: finds the byte count above which serial four_step_large beats the dif
 // chain on this host. Input: none, the ladder follows sizeof(T). Output: the line in bytes.
 // Needed by large_route_serial_bytes, which runs it once per process and precision.
-// The walk starts at the lowest rung, the cheapest one, and stops at the first rung that
-// four_step wins. Per rung: build both forced plans once, then kLargeRouteProbeRuns runs per arm,
-// min per arm. An arm that throws leaves the ladder to dif.
+// large_route_first_fs picks the rungs, at most two. Per rung: build both forced plans once, then
+// kLargeRouteProbeRuns runs per arm, min per arm. An arm that throws leaves the ladder to dif.
 template<typename T>
 std::size_t plan_impl<T>::probe_large_route_serial() {
     constexpr std::size_t elem = sizeof(std::complex<T>);
     const std::size_t* const ladder =
         elem == 16 ? detail::kLargeRouteProbeLadderF64 : detail::kLargeRouteProbeLadderF32;
-    constexpr std::size_t count = detail::kLargeRouteProbeLadderCount;
-    const auto dif_side = [&](std::size_t n) {
+    const auto dif_side = [&](std::size_t rung) {
+        const std::size_t n = ladder[rung] / elem;
         // The arms run unnormalized in place on buf, and two forward passes scale the data by n,
         // so nonzero data overflows float after about a dozen passes: the flags reach the caller
         // (numpy warns). Zeros stay zero, and the kernels run the same instructions.
-        // glibc does not align buf to span_align, so the dif arm touches five buffers. In place on
-        // an aligned one it touches three, less than a call out of place, and wins rungs that such
-        // a call loses. measured: Rome, 2026-12-23, f64 2^19.
-        std::vector<std::complex<T>> buf(n);
+        // buf sits 16 bytes after an aligned address, as glibc returns a large array. The offset picks
+        // the winner near the line, and the malloc of the process must not. measured: SPR, 2026-12-24,
+        // four_step over dif at 8 MiB: f32 0.86 aligned and 1.22 here, f64 1.06 and 1.22.
+        std::vector<std::complex<T>, xsimd::aligned_allocator<std::complex<T>, span_align<T>>> store(
+            n + 16 / elem);
+        std::complex<T>* const buf = store.data() + 16 / elem;
         plan_impl<T> dif(n, true, route_kind::iterative_dif, 1);
         plan_impl<T> fs(n, true, route_kind::four_step_large, 1);
         const auto time = [&](const plan_impl<T>& p) {
             const auto t0 = std::chrono::steady_clock::now();
-            p.execute(buf.data(), buf.data());
+            p.execute(buf, buf);
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         };
         double bd = time(dif), bf = time(fs);
@@ -879,12 +880,10 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
         }
         return detail::large_route_rung_dif_side(bf / bd);
     };
-    std::size_t first_fs = 0;
+    std::size_t first_fs = detail::kLargeRouteProbeLadderCount;
     try {
-        while (first_fs < count && dif_side(ladder[first_fs] / elem))
-            ++first_fs;
+        first_fs = detail::large_route_first_fs(dif_side);
     } catch (...) {
-        first_fs = count;
     }
     return detail::large_route_serial_line(ladder, first_fs);
 }

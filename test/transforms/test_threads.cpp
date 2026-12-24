@@ -846,6 +846,75 @@ TEST_CASE("rest puts the idle workers to sleep at once, and a dispatch ends the 
                 best_us, spinning, static_cast<int>(lag.count()));
 }
 
+TEST_CASE("the workers of a pool sleep when their caller goes to a pool that needs their cpus",
+          "[threads][spin]") {
+    // Two pools of `cpus` threads, as a caller with one plan per axis has. The chunks of the
+    // second hold their threads until the workers of the first are asleep. Without the handover
+    // the first pool spins kSpinTime on the cpus of the second. Two pools of 2 leave cpus free:
+    // there the worker of the first pool spins through the dispatch of the second.
+    using clk = std::chrono::steady_clock;
+    using admiral::detail::awake_pool_workers;
+    using admiral::detail::caller_domain;
+    using admiral::detail::kSpinTime;
+    using admiral::detail::pool_topo_row;
+    std::thread([] {}).join(); // see the large-width test above
+    const std::size_t P = admiral::detail::resolve_nthreads(0);
+    if (P < 4)
+        SKIP("under 4 cpus two pools of 2 are crowded");
+    const std::size_t l3 = caller_domain(&pool_topo_row::l3).cores;
+    const std::size_t cpus = l3 >= 4 ? l3 : P;
+    const auto empty = [](std::size_t, std::size_t, std::size_t) {};
+    // The time from the dispatch of `next` to the sleep of the workers of `first`, in us, at
+    // most `limit`; negative when `next` started too late to decide.
+    const auto handover = [&](admiral::detail::thread_pool& first,
+                              admiral::detail::thread_pool& next, clk::duration limit) {
+        const std::size_t w = next.size();
+        next.rest(); // else its workers that still spin from the last round crowd `first`
+        first.parallel_for(first.size(), empty); // wakes the workers that sleep
+        first.parallel_for(first.size(), empty);
+        const auto t0 = clk::now();
+        std::atomic<std::size_t> inside{0};
+        std::atomic<bool> done{false};
+        clk::duration started{}, slept{};
+        next.parallel_for(w, [&](std::size_t, std::size_t, std::size_t tid) {
+            inside.fetch_add(1);
+            if (tid != w - 1) {
+                while (!done.load())
+                    std::this_thread::yield();
+                return;
+            }
+            while (inside.load() < w)
+                std::this_thread::yield();
+            started = clk::now() - t0;
+            while (awake_pool_workers().load() > w - 1 && clk::now() - t0 < limit)
+                std::this_thread::yield();
+            slept = clk::now() - t0;
+            done.store(true);
+        });
+        return started < kSpinTime / 4 ? std::chrono::duration<double, std::micro>(slept).count()
+                                       : -1.0;
+    };
+    const auto best = [&](std::size_t width, clk::duration limit, bool longest) {
+        admiral::detail::thread_pool a(width), b(width);
+        double t = -1.0;
+        for (int k = 0; k < 10; ++k)
+            if (const double us = handover(a, b, limit); us >= 0)
+                t = t < 0 ? us : longest ? std::max(t, us) : std::min(t, us);
+        return t;
+    };
+    const double wide = best(cpus, std::chrono::seconds(2), false);
+    if (wide < 0)
+        SKIP("each dispatch of the second pool started too late to decide");
+    REQUIRE(wide < 500.0);
+    const double narrow = best(2, kSpinTime / 2, true);
+    REQUIRE((narrow < 0 || narrow >= 500.0));
+    std::printf("handover: two pools of %zu on %zu cpus: the first sleeps %.0f us after its last "
+                "dispatch, best of 10; two pools of 2: it spins %.0f us%s\n",
+                cpus, cpus, wide, narrow,
+                wide < 0 || narrow < 0 ? " (negative: slow dispatches decide nothing)" : "");
+    REQUIRE(awake_pool_workers().load() == 0); // the count drops at each join
+}
+
 TEST_CASE("cold large-route verdict: the priced law against the line work, per length",
           "[threads][large][cold]") {
     // Over the 5-smooth lengths of [2^15, 2^20], a cold plan takes the large route if and only if

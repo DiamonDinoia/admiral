@@ -721,6 +721,22 @@ inline constexpr std::chrono::microseconds kCrowdedSpinTime{40};
     return n;
 }
 
+// The pool that the calling thread dispatched last, for the idle workers of its other pools. A
+// caller that runs one plan per axis goes from pool to pool, and the workers of the last pool
+// must leave the cpus to the next. `pool` is the address, `crowds` (bit 0) says that this pool
+// and the workers awake at its dispatch are as many as its cpus or more. Two callers can share
+// a slot: then a worker can sleep before the end of its spin.
+struct last_dispatch {
+    static constexpr std::uintptr_t crowds = 1;
+    alignas(kCacheLine) std::atomic<std::uintptr_t> pool{0};
+    [[nodiscard]] static last_dispatch& of_caller() noexcept {
+        static last_dispatch slots[64];
+        // The hash of libc++ is the address of the thread, whose low bits are the same.
+        const std::uint64_t h = std::hash<std::thread::id>{}(std::this_thread::get_id());
+        return slots[(h * 0x9E3779B97F4A7C15u) >> 58];
+    }
+};
+
 class thread_pool {
 public:
     // `pin` (options::pin_threads) pins each spawned worker to one physical core. Else a pool
@@ -811,6 +827,12 @@ public:
         job_ = std::cref(run_chunk);
         pending_.store(nt, std::memory_order_relaxed);
         rest_.store(false, std::memory_order_relaxed);
+        last_dispatch& caller = last_dispatch::of_caller();
+        const bool crowds =
+            awake_.load(std::memory_order_relaxed) + asleep_.load(std::memory_order_relaxed) >=
+            cpus_;
+        caller.pool.store(id() | (crowds ? last_dispatch::crowds : 0), std::memory_order_relaxed);
+        caller_.store(&caller, std::memory_order_relaxed);
         epoch_.fetch_add(1, std::memory_order_release);
         { std::lock_guard lk(mtx_); }
         cv_.notify_all();
@@ -827,6 +849,19 @@ public:
     }
 
 private:
+    [[nodiscard]] std::uintptr_t id() const noexcept {
+        return reinterpret_cast<std::uintptr_t>(this);
+    }
+
+    // The caller of the last dispatch of this pool went on to another pool, which needs the cpus.
+    [[nodiscard]] bool caller_left() const noexcept {
+        const last_dispatch* const caller = caller_.load(std::memory_order_relaxed);
+        if (caller == nullptr)
+            return false;
+        const std::uintptr_t last = caller->pool.load(std::memory_order_relaxed);
+        return (last & last_dispatch::crowds) != 0 && last != (id() | last_dispatch::crowds);
+    }
+
     void stop_and_join() {
         { std::lock_guard lk(mtx_); stopping_.store(true, std::memory_order_release); }
         cv_.notify_all();
@@ -862,7 +897,7 @@ private:
                 // Each 64 pauses: the clock, and a yield, so a thread with work on this cpu runs.
                 if (++spins % 64 != 0) {
                     cpu_relax();
-                } else if (!rest_.load(std::memory_order_relaxed) &&
+                } else if (!rest_.load(std::memory_order_relaxed) && !caller_left() &&
                            std::chrono::steady_clock::now() < spin_end) {
                     if (!crowded)
                         std::this_thread::yield();
@@ -900,6 +935,7 @@ private:
     std::atomic<bool> stopping_{false};
     std::atomic<bool> rest_{false};      // set by rest(), cleared by each dispatch
     std::atomic<std::size_t> asleep_{0}; // the workers of this pool in the wait on cv_
+    std::atomic<const last_dispatch*> caller_{nullptr}; // of the last dispatch
 
     alignas(kCacheLine) std::atomic<std::uint64_t> pending_{0};
 

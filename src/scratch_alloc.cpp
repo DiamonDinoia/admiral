@@ -142,10 +142,12 @@ std::size_t* map_block(std::size_t len) {
     if (m == MAP_FAILED)
         throw std::bad_alloc();
     ::madvise(m, len, MADV_NOHUGEPAGE);
-    // glibc trims its heap at twice the largest mapped block that it freed. With this free, the
-    // arrays that a caller frees after each transform stay in the heap and fault no page in the
-    // next one. measured: EPYC 9474F, 2026-12-24, numpy f32 2^20: 9.4 ms, and 12.4 ms without it.
-    void* volatile block = std::malloc(len);
+    // glibc trims its heap at twice the largest mapped block that it freed. A caller that casts
+    // (numpy, f32 input) frees two arrays of len after each transform and keeps a result of len / 2.
+    // With this free of 2 * len the arrays stay in the heap and fault no page in the next transform.
+    // glibc never recycles a block of kSnmallocMinBytes, so the free stays below that.
+    constexpr std::size_t most = kSnmallocMinBytes - (std::size_t{1} << 16);
+    void* volatile block = std::malloc(len < most / 2 ? 2 * len : most);
     std::free(block);
     return new (m) std::size_t(len);
 }

@@ -699,25 +699,32 @@ TEST_CASE("a crowded pool sleeps after kCrowdedSpinTime, not kSpinTime", "[threa
             }
             return s;
         };
-        const auto d = clk::now();
-        pool.parallel_for(4, [](std::size_t, std::size_t, std::size_t) {});
-        const auto t0 = clk::now();
-        std::size_t asleep = 0;
-        auto last = t0;
-        clk::duration gap{}; // the longest time between two samples
-        while ((asleep = sleeping()) < workers.size() &&
-               clk::now() - t0 < std::chrono::seconds(2)) {
-            gap = std::max(gap, clk::now() - last);
-            last = clk::now();
+        // One late worker (preemption, an emulator) makes one dispatch late. A wrong spin time
+        // makes each dispatch late.
+        double t_us = 0;
+        bool resolves = false, late = true;
+        for (int tries = 0; late && tries < 5; ++tries) {
+            const auto d = clk::now();
+            pool.parallel_for(4, [](std::size_t, std::size_t, std::size_t) {});
+            const auto t0 = clk::now();
+            std::size_t asleep = 0;
+            auto last = t0;
+            clk::duration gap{}; // the longest time between two samples
+            while ((asleep = sleeping()) < workers.size() &&
+                   clk::now() - t0 < std::chrono::seconds(2)) {
+                gap = std::max(gap, clk::now() - last);
+                last = clk::now();
+            }
+            const auto t = clk::now() - t0;
+            t_us = std::chrono::duration<double, std::micro>(t).count();
+            INFO("workers asleep " << asleep << " after " << t_us << " us");
+            REQUIRE(asleep == workers.size());
+            // A slow dispatch or a coarse sample (an emulator, valgrind) decides nothing.
+            resolves = t0 - d < kSpinTime / 4 && gap < kSpinTime / 8;
+            late = resolves && t >= kSpinTime * 3 / 4;
         }
-        const auto t = clk::now() - t0;
-        const double t_us = std::chrono::duration<double, std::micro>(t).count();
-        INFO("workers asleep " << asleep << " after " << t_us << " us");
-        REQUIRE(asleep == workers.size());
-        // A slow dispatch or a coarse sample (an emulator, valgrind, preemption) decides nothing.
-        const bool resolves = t0 - d < kSpinTime / 4 && gap < kSpinTime / 8;
-        if (resolves)
-            REQUIRE(t < kSpinTime * 3 / 4);
+        INFO("workers asleep after " << t_us << " us");
+        REQUIRE(!late);
         release_crowd();
         // Idle, the crowd sleeps and leaves the count: the pool of 4 is not crowded. Its first
         // dispatch wakes its workers; the second ends within `lag` of the end of each chunk,

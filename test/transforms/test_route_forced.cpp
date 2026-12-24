@@ -390,8 +390,8 @@ TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][r
         CHECK(fft_model_cyc<T>(n) == leaf_cost_cyc<T>(n));
     }
 
-    // Two transforms per call on the length each route runs. A one-shot plan adds the kernel
-    // transform and the tables.
+    // Two transforms and the elementwise passes per call on the length each route runs. A one-shot
+    // plan adds the kernel transform and the tables.
     std::size_t codelet_inners = 0, dif_inners = 0;
     for (std::size_t p = 67; p < 5000; ++p) {
         if (!rader_supported(p)) continue;
@@ -399,10 +399,14 @@ TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][r
         const std::size_t L = p - 1, M = bluestein_choose_pad(p);
         ++(is_codelet_catalog(L) ? codelet_inners : dif_inners);
         const double inner = fft_model_cyc<T>(L), pad = fft_model_cyc<T>(M);
-        REQUIRE(near(rader_cost<T>(p), 2.0 * inner));
-        REQUIRE(near(bluestein_cost<T>(p), 2.0 * pad));
-        REQUIRE(near(rader_cost<T>(p, true), 3.0 * inner + kBuildCycPerElement * double(L)));
-        REQUIRE(near(bluestein_cost<T>(p, true), 3.0 * pad + kBuildCycPerElement * double(M)));
+        const double inner_el = kConvolutionCycPerVector * double(L) / W,
+                     pad_el = kConvolutionCycPerVector * double(M) / W;
+        REQUIRE(near(rader_cost<T>(p), 2.0 * inner + inner_el));
+        REQUIRE(near(bluestein_cost<T>(p), 2.0 * pad + pad_el));
+        REQUIRE(near(rader_cost<T>(p, true),
+                     3.0 * inner + inner_el + kBuildCycPerElement * double(L)));
+        REQUIRE(near(bluestein_cost<T>(p, true),
+                     3.0 * pad + pad_el + kBuildCycPerElement * double(M)));
     }
     // Every catalog length L with L+1 a prime in range is a codelet inner.
     std::size_t catalog_inners = 0;

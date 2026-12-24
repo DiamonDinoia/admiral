@@ -129,6 +129,9 @@ inline constexpr auto dif_generic_radices = radix_seq_to_array(dif_generic_radix
 
 using dif_ip_radix_set = dif_radix_set;
 
+// Cycles per element with full lanes: ido >= W, 1 < ido < W, ido == 1. dif_lane_waste adds the
+// empty lanes. measured: Rome, 2026-12-24. A valley of twice the value counts them twice and loses
+// 23% at 300 (f32).
 struct dif_cost_row { double vec, valley, last; };
 
 // Bytes per cycle. measured: Neoverse N2, 2026-12-22. 4 to 16 tie, 24 loses up to 47%.
@@ -189,9 +192,9 @@ template<> struct dif_cost_table<8, 2, 16> {
 };
 template<> struct dif_cost_table<4, 8, 16> {
     static constexpr dif_cost_row t[12] = {
-        {1.10, 1.79, 1.68}, {1.07, 3.61, 1.68}, {1.33, 3.96, 1.69},
-        {1.17, 2.65, 1.27}, {1.52, 5.91, 1.50}, {3.00, 3.23, 1.51},
-        {2.05, 9.22, 1.81}, {2.98, 20.1, 2.31}, {3.39, 22.5, 2.47},
+        {1.10, 0.90, 1.68}, {1.07, 1.81, 1.68}, {1.33, 1.98, 1.69},
+        {1.17, 1.33, 1.27}, {1.52, 2.96, 1.50}, {3.00, 1.62, 1.51},
+        {2.05, 4.61, 1.81}, {2.98, 10.1, 2.31}, {3.39, 11.3, 2.47},
         {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}};
 };
 template<> struct dif_cost_table<4, 4, 16> {
@@ -370,15 +373,27 @@ template<typename T>
     return 1e-9 * static_cast<double>(radix) * static_cast<double>(n);
 }
 
+// The lanes in the vectors of a stage over the lanes in use. A tile takes its lanes from the
+// columns, and the last pass (ido == 1) from the rows. measured: Icelake, Genoa, Rome, 2026-12-24.
+// No waste loses 2% on the mean of 418 lengths and 64% at 5832 (f64, Icelake).
+// SSE and NEON have no masked load, so a tile with a tail of two or more lanes moves them one at a
+// time, which costs a second vector. measured: EPYC 9V74 (SSE), Neoverse N2, 2026-12-24. A tail of
+// 1.5 to 2.5 vectors ties, one vector loses 6% on the mean of 370 lengths (f32, N2).
+template<typename T>
+[[nodiscard]] constexpr double dif_lane_waste(std::size_t N, std::size_t n, std::size_t radix) {
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    const bool last = n == radix;
+    const std::size_t lanes = last ? N / n : n / radix;
+    const bool by_lane = !XSIMD_WITH_AVX && !XSIMD_WITH_SVE && !last && lanes % W > 1u;
+    const std::size_t vectors = (lanes + W - 1u) / W + (by_lane ? 1u : 0u);
+    return static_cast<double>(vectors * W) / static_cast<double>(lanes);
+}
+
 template<typename T>
 [[nodiscard]] constexpr double dif_generic_stage_cost(std::size_t N, std::size_t n,
                                                       std::size_t g) {
     const std::size_t ido = n / g;
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    // A tile takes its lanes from the columns, and the last pass (ido == 1) from the rows.
-    const std::size_t lanes = ido == 1 ? N / n : ido;
-    const double mask_waste =
-        static_cast<double>((lanes + W - 1u) / W * W) / static_cast<double>(lanes);
+    const double mask_waste = dif_lane_waste<T>(N, n, g);
     if constexpr (dif_surface_is_analytic<T>) {
         const std::size_t B = dif_pass_footprint_bytes<T>(N, g, ido);
         const double per_elem = generic_prime_cost<T>(g) * mask_waste
@@ -402,10 +417,8 @@ template<typename T>
                             : (ido < W)
                                 ? row.valley
                                 : row.vec * dif_footprint_mult(radix, ido, N * 2u * sizeof(T));
-    const std::size_t tail = (ido > 1) ? (ido % W) : ((N / n) % W);
-    const double tail_mult = tail ? 1.0 + 0.025 * static_cast<double>(tail) / static_cast<double>(W)
-                                  : 1.0;
-    return per_elem * tail_mult * dif_placement_mult<T>(N, ido, radix) * static_cast<double>(N) +
+    return per_elem * dif_lane_waste<T>(N, n, radix) * dif_placement_mult<T>(N, ido, radix) *
+               static_cast<double>(N) +
            dif_order_eps(n, radix);
 }
 
@@ -415,26 +428,27 @@ template<typename T>
     if (dif_is_generic_radix(radix))
         return dif_generic_stage_cost<T>(N, n, radix);
     if constexpr (dif_surface_is_analytic<T>) {
+        const std::size_t ido = n / radix;
+        // valley_underfill_cyc is the price of a row below one vector.
+        const double waste = ido < xsimd::batch<T>::size ? 1.0 : dif_lane_waste<T>(N, n, radix);
         if (dif_cost_index(radix) >= dif_cost_radices.size()) {
             const auto s = coprime_split(radix);
             if (s.first == 0)
                 return dif_stage_cost_tape<T>(N, n, radix);
-            const std::size_t ido = n / radix;
             const std::size_t B = dif_pass_footprint_bytes<T>(N, radix, ido);
             const double kernel =
                 ido == 1 ? terminal_pass_cpe<T>(s.first, N) + terminal_pass_cpe<T>(s.second, N)
-                         : (cyc_per_pt_l1_resident<T>(s.first)
-                            + cyc_per_pt_l1_resident<T>(s.second)
+                         : ((cyc_per_pt_l1_resident<T>(s.first)
+                             + cyc_per_pt_l1_resident<T>(s.second)) * waste
                             + valley_underfill_cyc<T>(ido));
             const double per_elem = kernel + footprint_cache_level_cpe<T>(radix, B)
                                   + (ido == 1 ? 0.0 : amortized_launch_cpe<T>(N));
             return per_elem * static_cast<double>(N) + dif_order_eps(n, radix);
         }
-        const std::size_t ido = n / radix;
         const std::size_t B = dif_pass_footprint_bytes<T>(N, radix, ido);
         const double kernel =
             ido == 1 ? terminal_pass_cpe<T>(radix, N)
-                     : (cyc_per_pt_l1_resident<T>(radix) + valley_underfill_cyc<T>(ido))
+                     : (cyc_per_pt_l1_resident<T>(radix) * waste + valley_underfill_cyc<T>(ido))
                            * (B <= kSurfaceL2Bytes ? dif_interior_kernel_mult(radix) : 1.0);
         const double per_elem =
             kernel + footprint_cache_level_cpe<T>(radix, B)

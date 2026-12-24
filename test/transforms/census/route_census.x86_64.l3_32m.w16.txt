@@ -56,7 +56,7 @@ f64 n=1572864 iterative_dif dif=4,4,4,4,4,4,3,4,4,8 nt=1
 f32 n=20736 iterative_dif dif=3,3,8,3,3,4,8 nt=1
 f64 n=20736 iterative_dif dif=3,4,4,3,3,3,4,4 nt=1
 f32 n=22500 iterative_dif dif=3,3,5,5,5,5,4 nt=1
-f64 n=22500 iterative_dif dif=3,3,5,5,5,4,5 nt=1
+f64 n=22500 iterative_dif dif=3,3,5,5,5,5,4 nt=1
 f32 n=23040 iterative_dif dif=3,5,4,3,4,4,8 nt=1
 f64 n=23040 iterative_dif dif=3,5,4,3,4,4,8 nt=1
 f32 n=23328 iterative_dif dif=3,3,3,3,3,3,4,8 nt=1

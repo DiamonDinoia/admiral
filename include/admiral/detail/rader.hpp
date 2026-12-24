@@ -43,12 +43,20 @@ template<typename T>
     return kDifCycPerVectorOctave * double(n) / W * std::log2(double(n));
 }
 
-// Cycles of a cyclic convolution by two FFTs of length m. The per-element passes carry no term: a
-// fitted price for them changed no pick. The build adds the tables and the FFT of the kernel.
+// Cycles per W elements for the passes of a convolution outside its FFTs: the two chirp products
+// and the pointwise product. Without it Bluestein takes lengths where the dif chain is faster.
+// measured: Rome, Icelake and Genoa, 2026-12-24, both routes at 1400 to 2300 lengths up to 262016
+// for each CPU and type. 20 to 28 pick about as well.
+inline constexpr double kConvolutionCycPerVector = 24.0;
+
+// Cycles of a cyclic convolution by two FFTs of length m. The build adds the tables and the FFT of
+// the kernel.
 template<typename T>
 [[nodiscard]] inline double convolution_cost(std::size_t m, bool with_build) {
+    constexpr double W = double(xsimd::batch<T>::size);
     const double fft = fft_model_cyc<T>(m);
-    return with_build ? 3.0 * fft + kBuildCycPerElement * double(m) : 2.0 * fft;
+    const double run = 2.0 * fft + kConvolutionCycPerVector * double(m) / W;
+    return with_build ? run + fft + kBuildCycPerElement * double(m) : run;
 }
 
 template<typename T>

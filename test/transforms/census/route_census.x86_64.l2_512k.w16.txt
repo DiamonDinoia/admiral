@@ -60,7 +60,7 @@ f64 n=20736 nt=2 fast four_step_large split=144x144 nt=2
 f64 n=20736 nt=8 est four_step_large split=144x144 nt=8
 f64 n=20736 nt=8 fast four_step_large split=144x144 nt=8
 f32 n=22500 iterative_dif dif=3,3,5,5,5,5,4 nt=1
-f64 n=22500 iterative_dif dif=3,3,5,5,5,4,5 nt=1
+f64 n=22500 iterative_dif dif=3,3,5,5,5,5,4 nt=1
 f64 n=22500 nt=2 est four_step_large split=150x150 nt=2
 f64 n=22500 nt=2 fast four_step_large split=150x150 nt=2
 f64 n=22500 nt=8 est four_step_large split=150x150 nt=8

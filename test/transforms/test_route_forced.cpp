@@ -384,6 +384,10 @@ TEMPLATE_TEST_CASE("prime pricing reads the route each side runs", "[coverage][r
     // Relative 1e-12: FMA contraction may round the library and the test sums apart.
     const auto near = [](double x, double y) { return std::abs(x - y) <= 1e-12 * std::abs(y); };
     CHECK(near(fft_model_cyc<T>(1024), kDifCycPerVectorOctave * 1024.0 / W * 10.0));
+    // 65536 points are 2 (float) or 3 (double) octaves past kResidentBytes.
+    CHECK(
+        near(fft_model_cyc<T>(65536), kDifCycPerVectorOctave * 65536.0 / W * 16.0 *
+                                          (1.0 + kDifCacheOctave * (sizeof(T) == 4 ? 2.0 : 3.0))));
     // Every catalog length reads its codelet cost. A sanitizer build trims the catalog.
     for (const std::size_t n : CODELET_CATALOG_SIZES) {
         CAPTURE(n);

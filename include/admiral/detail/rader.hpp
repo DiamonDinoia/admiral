@@ -33,6 +33,12 @@ namespace detail {
 // Cycles. measured: SPR, 2026-12-04.
 inline constexpr double kDifCycPerVectorOctave = 3.65;
 
+// The added share of that price for each octave of the FFT past kResidentBytes. Without it
+// Bluestein takes lengths such as 62001 = 3x83x3x83, where the chain is up to 3.6 times faster.
+// measured: Icelake, Genoa and Rome, 2026-12-24, both routes at 231 lengths up to 262144. 0.15 to
+// 0.4 pick about as well.
+inline constexpr double kDifCacheOctave = 0.25;
+
 // Cycles for one FFT of length n: the catalog codelet, else the dif (or six-step) n log2 n law.
 // shortcut: the catalog table is one ISA with no 1/W term, so a codelet inner or pad is mispriced
 // on other ISAs; refit the table per ISA when a codelet length decides a prime route.
@@ -40,7 +46,9 @@ template<typename T>
 [[nodiscard]] inline double fft_model_cyc(std::size_t n) {
     if (is_codelet_catalog(n)) return leaf_cost_cyc<T>(n);
     constexpr double W = double(xsimd::batch<T>::size);
-    return kDifCycPerVectorOctave * double(n) / W * std::log2(double(n));
+    const double past = std::log2(double(2u * sizeof(T) * n) / double(kResidentBytes));
+    return kDifCycPerVectorOctave * double(n) / W * std::log2(double(n)) *
+           (1.0 + kDifCacheOctave * std::max(0.0, past));
 }
 
 // Cycles per W elements for the passes of a convolution outside its FFTs: the two chirp products

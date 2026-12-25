@@ -79,6 +79,8 @@ std::size_t valley_passes(std::size_t N, const admiral::detail::dif_factor_plan&
 TEMPLATE_TEST_CASE("DIF factor planner never elects an avoidable valley pass", "[factor_plan]",
                    float, double) {
     using namespace admiral::detail;
+    if (dif_valley_penalty<TestType>(2, 2) == 0.0)
+        SKIP("the rows of this key price a short stage, or no stage is short: no veto to check");
     for (std::size_t N = 2; N <= 4096; ++N) {
         const auto plan = dif_elected_chain<TestType>(N);
         if (plan.count == 0) continue;
@@ -187,7 +189,11 @@ TEMPLATE_TEST_CASE("a wide radix in the valley outprices a narrow one", "[factor
                    float, double) {
     using namespace admiral::detail;
     constexpr std::size_t W = xsimd::batch<TestType>::size;
-    if constexpr (W > 2) {
+    // A table of 8 or more lanes prices the short stage in its rows, without a veto.
+    constexpr bool priced = W >= 8 && dif_cost_table_has_t<dif_cost_table_t<TestType>>::value;
+    if constexpr (priced) {
+        CHECK(dif_valley_penalty<TestType>(2, 15) == 0.0);
+    } else if constexpr (W > 2) {
         CHECK(dif_valley_penalty<TestType>(2, 5) > 0.0);
         CHECK(dif_valley_penalty<TestType>(2, 15) > dif_valley_penalty<TestType>(2, 5));
     }
@@ -196,6 +202,9 @@ TEMPLATE_TEST_CASE("a wide radix in the valley outprices a narrow one", "[factor
     REQUIRE(chain.count >= 2);
     if constexpr (W > 8)
         CHECK(chain[0] != 15u);
+    // measured: SPR, Icelake, Genoa, 2026-12-24. 9 x 10 is slower by 12% to 32% (f64, 512-bit).
+    if constexpr (W == 8 && sizeof(TestType) == 8)
+        CHECK(dif_elected_chain<TestType>(90)[0] != 9u);
 }
 
 TEMPLATE_TEST_CASE("baked elected chain table rows match this build's live election",

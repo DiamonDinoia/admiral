@@ -47,8 +47,8 @@
 //       Why: the engine needs an n1 x n2 split, and each engine needs its own shape.
 //
 // cost_node(n):
-//   C1  cheapest of                 -> the elected dif chain, Rader (primes), Bluestein, in cycles
-//       Why: each engine has a closed-form price in the same unit.
+//   C1  cheapest of                 -> the elected dif chain, Rader (primes), Bluestein
+//       Why: each engine has a closed-form price, and kConvCyc sets the chain against the others.
 //   C2  price_build                 -> each price includes the build of the plan
 //       Why: a one-shot plan pays its build once for each transform.
 //
@@ -508,8 +508,8 @@ private:
     }
 
     // The route of a length with a prime factor above 11: the cheapest of Bluestein, Rader and the
-    // dif chain, in cycles. With price_build each price includes the build of the plan. When the
-    // chain wins, *dif_out gets it.
+    // dif chain. With price_build each price includes the build of the plan. When the chain wins,
+    // *dif_out gets it.
     static route_kind cost_node(std::size_t size, dif_factor_plan* dif_out, bool price_build) {
         route_kind best = route_kind::bluestein;
         double cost = bluestein_cost<T>(size, price_build);

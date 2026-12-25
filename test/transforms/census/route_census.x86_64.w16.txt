@@ -145,16 +145,10 @@ f32 n=70 iterative_dif dif=2,7,5 nt=1
 f64 n=70 iterative_dif dif=5,7,2 nt=1
 f32 n=71 rader inner=dif nt=1
 f64 n=71 rader inner=dif nt=1
-f64 n=71 nt=1 fast iterative_dif dif=71 nt=1
-f64 n=71 nt=2 fast iterative_dif dif=71 nt=1
-f64 n=71 nt=8 fast iterative_dif dif=71 nt=1
 f32 n=72 iterative_dif dif=3,3,8 nt=1
 f64 n=72 iterative_dif dif=3,3,8 nt=1
 f32 n=73 rader inner=dif nt=1
 f64 n=73 rader inner=dif nt=1
-f64 n=73 nt=1 fast iterative_dif dif=73 nt=1
-f64 n=73 nt=2 fast iterative_dif dif=73 nt=1
-f64 n=73 nt=8 fast iterative_dif dif=73 nt=1
 f32 n=74 iterative_dif dif=2,37 nt=1
 f64 n=74 iterative_dif dif=37,2 nt=1
 f32 n=75 iterative_dif dif=3,5,5 nt=1
@@ -178,9 +172,6 @@ f32 n=82 iterative_dif dif=2,41 nt=1
 f64 n=82 iterative_dif dif=41,2 nt=1
 f32 n=83 bluestein pad=192 inner=dif nt=1
 f64 n=83 bluestein pad=192 inner=dif nt=1
-f64 n=83 nt=1 fast iterative_dif dif=83 nt=1
-f64 n=83 nt=2 fast iterative_dif dif=83 nt=1
-f64 n=83 nt=8 fast iterative_dif dif=83 nt=1
 f32 n=84 iterative_dif dif=3,7,4 nt=1
 f64 n=84 iterative_dif dif=3,7,4 nt=1
 f32 n=85 codelet nt=1
@@ -201,7 +192,10 @@ f32 n=92 iterative_dif dif=23,4 nt=1
 f64 n=92 iterative_dif dif=23,4 nt=1
 f32 n=93 iterative_dif dif=3,31 nt=1
 f64 n=93 iterative_dif dif=31,3 nt=1
-f32 n=94 iterative_dif dif=2,47 nt=1
+f32 n=94 bluestein pad=192 inner=dif nt=1
+f32 n=94 nt=1 fast iterative_dif dif=2,47 nt=1
+f32 n=94 nt=2 fast iterative_dif dif=2,47 nt=1
+f32 n=94 nt=8 fast iterative_dif dif=2,47 nt=1
 f64 n=94 iterative_dif dif=47,2 nt=1
 f32 n=95 iterative_dif dif=19,5 nt=1
 f64 n=95 iterative_dif dif=19,5 nt=1
@@ -209,9 +203,6 @@ f32 n=96 iterative_dif dif=3,4,8 nt=1
 f64 n=96 iterative_dif dif=3,4,8 nt=1
 f32 n=97 rader inner=dif nt=1
 f64 n=97 rader inner=dif nt=1
-f64 n=97 nt=1 fast iterative_dif dif=97 nt=1
-f64 n=97 nt=2 fast iterative_dif dif=97 nt=1
-f64 n=97 nt=8 fast iterative_dif dif=97 nt=1
 f32 n=98 iterative_dif dif=2,7,7 nt=1
 f64 n=98 iterative_dif dif=7,7,2 nt=1
 f32 n=99 iterative_dif dif=3,3,11 nt=1
@@ -520,8 +511,14 @@ f32 n=247 iterative_dif dif=19,13 nt=1
 f64 n=247 iterative_dif dif=13,19 nt=1
 f32 n=248 iterative_dif dif=31,8 nt=1
 f64 n=248 iterative_dif dif=31,8 nt=1
-f32 n=249 iterative_dif dif=3,83 nt=1
-f64 n=249 iterative_dif dif=83,3 nt=1
+f32 n=249 bluestein pad=512 inner=dif nt=1
+f32 n=249 nt=1 fast iterative_dif dif=3,83 nt=1
+f32 n=249 nt=2 fast iterative_dif dif=3,83 nt=1
+f32 n=249 nt=8 fast iterative_dif dif=3,83 nt=1
+f64 n=249 bluestein pad=512 inner=dif nt=1
+f64 n=249 nt=1 fast iterative_dif dif=83,3 nt=1
+f64 n=249 nt=2 fast iterative_dif dif=83,3 nt=1
+f64 n=249 nt=8 fast iterative_dif dif=83,3 nt=1
 f32 n=250 iterative_dif dif=2,5,5,5 nt=1
 f64 n=250 iterative_dif dif=5,5,5,2 nt=1
 f32 n=251 rader inner=dif nt=1
@@ -612,7 +609,10 @@ f32 n=293 bluestein pad=640 inner=dif nt=1
 f64 n=293 bluestein pad=640 inner=dif nt=1
 f32 n=294 iterative_dif dif=2,7,3,7 nt=1
 f64 n=294 iterative_dif dif=3,7,7,2 nt=1
-f32 n=295 iterative_dif dif=59,5 nt=1
+f32 n=295 bluestein pad=640 inner=dif nt=1
+f32 n=295 nt=1 fast iterative_dif dif=59,5 nt=1
+f32 n=295 nt=2 fast iterative_dif dif=59,5 nt=1
+f32 n=295 nt=8 fast iterative_dif dif=59,5 nt=1
 f64 n=295 iterative_dif dif=59,5 nt=1
 f32 n=296 iterative_dif dif=37,8 nt=1
 f64 n=296 iterative_dif dif=37,8 nt=1
@@ -856,7 +856,10 @@ f32 n=415 bluestein pad=864 inner=dif nt=1
 f32 n=415 nt=1 fast iterative_dif dif=83,5 nt=1
 f32 n=415 nt=2 fast iterative_dif dif=83,5 nt=1
 f32 n=415 nt=8 fast iterative_dif dif=83,5 nt=1
-f64 n=415 iterative_dif dif=83,5 nt=1
+f64 n=415 bluestein pad=864 inner=dif nt=1
+f64 n=415 nt=1 fast iterative_dif dif=83,5 nt=1
+f64 n=415 nt=2 fast iterative_dif dif=83,5 nt=1
+f64 n=415 nt=8 fast iterative_dif dif=83,5 nt=1
 f32 n=416 iterative_dif dif=4,13,8 nt=1
 f64 n=416 iterative_dif dif=4,13,8 nt=1
 f32 n=417 bluestein pad=864 inner=dif nt=1
@@ -1021,7 +1024,10 @@ f32 n=496 iterative_dif dif=2,31,8 nt=1
 f64 n=496 iterative_dif dif=4,31,4 nt=1
 f32 n=497 iterative_dif dif=7,71 nt=1
 f64 n=497 iterative_dif dif=71,7 nt=1
-f32 n=498 iterative_dif dif=2,3,83 nt=1
+f32 n=498 bluestein pad=1024 inner=dif nt=1
+f32 n=498 nt=1 fast iterative_dif dif=2,3,83 nt=1
+f32 n=498 nt=2 fast iterative_dif dif=2,3,83 nt=1
+f32 n=498 nt=8 fast iterative_dif dif=2,3,83 nt=1
 f64 n=498 iterative_dif dif=3,83,2 nt=1
 f32 n=499 bluestein pad=1024 inner=dif nt=1
 f64 n=499 bluestein pad=1024 inner=dif nt=1
@@ -1519,7 +1525,10 @@ f32 n=745 bluestein pad=1536 inner=dif nt=1
 f64 n=745 bluestein pad=1536 inner=dif nt=1
 f32 n=746 bluestein pad=1536 inner=dif nt=1
 f64 n=746 bluestein pad=1536 inner=dif nt=1
-f32 n=747 iterative_dif dif=3,3,83 nt=1
+f32 n=747 bluestein pad=1536 inner=dif nt=1
+f32 n=747 nt=1 fast iterative_dif dif=3,3,83 nt=1
+f32 n=747 nt=2 fast iterative_dif dif=3,3,83 nt=1
+f32 n=747 nt=8 fast iterative_dif dif=3,3,83 nt=1
 f64 n=747 iterative_dif dif=3,3,83 nt=1
 f32 n=748 iterative_dif dif=11,17,4 nt=1
 f64 n=748 iterative_dif dif=11,17,4 nt=1
@@ -1685,7 +1694,10 @@ f32 n=828 iterative_dif dif=3,3,23,4 nt=1
 f64 n=828 iterative_dif dif=3,3,23,4 nt=1
 f32 n=829 bluestein pad=1728 inner=dif nt=1
 f64 n=829 bluestein pad=1728 inner=dif nt=1
-f32 n=830 iterative_dif dif=2,5,83 nt=1
+f32 n=830 bluestein pad=1728 inner=dif nt=1
+f32 n=830 nt=1 fast iterative_dif dif=2,5,83 nt=1
+f32 n=830 nt=2 fast iterative_dif dif=2,5,83 nt=1
+f32 n=830 nt=8 fast iterative_dif dif=2,5,83 nt=1
 f64 n=830 iterative_dif dif=5,83,2 nt=1
 f32 n=831 bluestein pad=1728 inner=dif nt=1
 f64 n=831 bluestein pad=1728 inner=dif nt=1
@@ -2183,7 +2195,10 @@ f32 n=1077 bluestein pad=2240 inner=dif nt=1
 f64 n=1077 bluestein pad=2240 inner=dif nt=1
 f32 n=1078 iterative_dif dif=2,7,7,11 nt=1
 f64 n=1078 iterative_dif dif=7,7,11,2 nt=1
-f32 n=1079 iterative_dif dif=83,13 nt=1
+f32 n=1079 bluestein pad=2240 inner=dif nt=1
+f32 n=1079 nt=1 fast iterative_dif dif=83,13 nt=1
+f32 n=1079 nt=2 fast iterative_dif dif=83,13 nt=1
+f32 n=1079 nt=8 fast iterative_dif dif=83,13 nt=1
 f64 n=1079 iterative_dif dif=13,83 nt=1
 f32 n=1080 iterative_dif dif=3,3,3,5,8 nt=1
 f64 n=1080 iterative_dif dif=3,3,3,5,8 nt=1
@@ -2847,7 +2862,10 @@ f32 n=1409 rader inner=dif nt=1
 f64 n=1409 rader inner=dif nt=1
 f32 n=1410 iterative_dif dif=2,5,3,47 nt=1
 f64 n=1410 iterative_dif dif=3,5,47,2 nt=1
-f32 n=1411 iterative_dif dif=83,17 nt=1
+f32 n=1411 bluestein pad=2880 inner=dif nt=1
+f32 n=1411 nt=1 fast iterative_dif dif=83,17 nt=1
+f32 n=1411 nt=2 fast iterative_dif dif=83,17 nt=1
+f32 n=1411 nt=8 fast iterative_dif dif=83,17 nt=1
 f64 n=1411 iterative_dif dif=17,83 nt=1
 f32 n=1412 bluestein pad=2880 inner=dif nt=1
 f64 n=1412 bluestein pad=2880 inner=dif nt=1
@@ -3843,8 +3861,14 @@ f32 n=1907 bluestein pad=3840 inner=dif nt=1
 f64 n=1907 bluestein pad=3840 inner=dif nt=1
 f32 n=1908 iterative_dif dif=3,3,53,4 nt=1
 f64 n=1908 iterative_dif dif=3,3,53,4 nt=1
-f32 n=1909 iterative_dif dif=23,83 nt=1
-f64 n=1909 iterative_dif dif=23,83 nt=1
+f32 n=1909 bluestein pad=3840 inner=dif nt=1
+f32 n=1909 nt=1 fast iterative_dif dif=23,83 nt=1
+f32 n=1909 nt=2 fast iterative_dif dif=23,83 nt=1
+f32 n=1909 nt=8 fast iterative_dif dif=23,83 nt=1
+f64 n=1909 bluestein pad=3840 inner=dif nt=1
+f64 n=1909 nt=1 fast iterative_dif dif=23,83 nt=1
+f64 n=1909 nt=2 fast iterative_dif dif=23,83 nt=1
+f64 n=1909 nt=8 fast iterative_dif dif=23,83 nt=1
 f32 n=1910 bluestein pad=3840 inner=dif nt=1
 f64 n=1910 bluestein pad=3840 inner=dif nt=1
 f32 n=1911 iterative_dif dif=7,3,7,13 nt=1
@@ -4243,7 +4267,7 @@ f32 n=2107 iterative_dif dif=7,7,43 nt=1
 f64 n=2107 iterative_dif dif=7,7,43 nt=1
 f32 n=2108 iterative_dif dif=17,31,4 nt=1
 f64 n=2108 iterative_dif dif=17,31,4 nt=1
-f32 n=2109 iterative_dif dif=19,3,37 nt=1
+f32 n=2109 iterative_dif dif=37,3,19 nt=1
 f64 n=2109 iterative_dif dif=19,3,37 nt=1
 f32 n=2110 bluestein pad=4320 inner=dif nt=1
 f64 n=2110 bluestein pad=4320 inner=dif nt=1
@@ -4699,7 +4723,7 @@ f32 n=2335 bluestein pad=4704 inner=dif nt=1
 f64 n=2335 bluestein pad=4704 inner=dif nt=1
 f32 n=2336 iterative_dif dif=4,73,8 nt=1
 f64 n=2336 iterative_dif dif=4,73,8 nt=1
-f32 n=2337 iterative_dif dif=19,3,41 nt=1
+f32 n=2337 iterative_dif dif=41,3,19 nt=1
 f64 n=2337 iterative_dif dif=19,3,41 nt=1
 f32 n=2338 bluestein pad=4704 inner=dif nt=1
 f64 n=2338 bluestein pad=4704 inner=dif nt=1
@@ -5407,7 +5431,7 @@ f32 n=2689 rader inner=dif nt=1
 f64 n=2689 rader inner=dif nt=1
 f32 n=2690 bluestein pad=5600 inner=dif nt=1
 f64 n=2690 bluestein pad=5600 inner=dif nt=1
-f32 n=2691 iterative_dif dif=13,3,3,23 nt=1
+f32 n=2691 iterative_dif dif=23,3,3,13 nt=1
 f64 n=2691 iterative_dif dif=13,3,3,23 nt=1
 f32 n=2692 bluestein pad=5600 inner=dif nt=1
 f64 n=2692 bluestein pad=5600 inner=dif nt=1
@@ -6389,7 +6413,7 @@ f32 n=3180 iterative_dif dif=3,5,53,4 nt=1
 f64 n=3180 iterative_dif dif=3,5,53,4 nt=1
 f32 n=3181 bluestein pad=6400 inner=dif nt=1
 f64 n=3181 bluestein pad=6400 inner=dif nt=1
-f32 n=3182 iterative_dif dif=2,43,37 nt=1
+f32 n=3182 iterative_dif dif=37,2,43 nt=1
 f64 n=3182 iterative_dif dif=37,43,2 nt=1
 f32 n=3183 bluestein pad=6400 inner=dif nt=1
 f64 n=3183 bluestein pad=6400 inner=dif nt=1
@@ -6987,8 +7011,14 @@ f32 n=3479 iterative_dif dif=7,7,71 nt=1
 f64 n=3479 iterative_dif dif=7,7,71 nt=1
 f32 n=3480 iterative_dif dif=3,5,29,8 nt=1
 f64 n=3480 iterative_dif dif=3,5,29,8 nt=1
-f32 n=3481 iterative_dif dif=59,59 nt=1
-f64 n=3481 iterative_dif dif=59,59 nt=1
+f32 n=3481 bluestein pad=7168 inner=dif nt=1
+f32 n=3481 nt=1 fast iterative_dif dif=59,59 nt=1
+f32 n=3481 nt=2 fast iterative_dif dif=59,59 nt=1
+f32 n=3481 nt=8 fast iterative_dif dif=59,59 nt=1
+f64 n=3481 bluestein pad=7168 inner=dif nt=1
+f64 n=3481 nt=1 fast iterative_dif dif=59,59 nt=1
+f64 n=3481 nt=2 fast iterative_dif dif=59,59 nt=1
+f64 n=3481 nt=8 fast iterative_dif dif=59,59 nt=1
 f32 n=3482 bluestein pad=7168 inner=dif nt=1
 f64 n=3482 bluestein pad=7168 inner=dif nt=1
 f32 n=3483 iterative_dif dif=3,3,3,3,43 nt=1
@@ -7827,8 +7857,14 @@ f32 n=3899 bluestein pad=7840 inner=dif nt=1
 f64 n=3899 bluestein pad=7840 inner=dif nt=1
 f32 n=3900 iterative_dif dif=3,5,5,13,4 nt=1
 f64 n=3900 iterative_dif dif=3,5,5,13,4 nt=1
-f32 n=3901 iterative_dif dif=47,83 nt=1
-f64 n=3901 iterative_dif dif=47,83 nt=1
+f32 n=3901 bluestein pad=7840 inner=dif nt=1
+f32 n=3901 nt=1 fast iterative_dif dif=47,83 nt=1
+f32 n=3901 nt=2 fast iterative_dif dif=47,83 nt=1
+f32 n=3901 nt=8 fast iterative_dif dif=47,83 nt=1
+f64 n=3901 bluestein pad=7840 inner=dif nt=1
+f64 n=3901 nt=1 fast iterative_dif dif=47,83 nt=1
+f64 n=3901 nt=2 fast iterative_dif dif=47,83 nt=1
+f64 n=3901 nt=8 fast iterative_dif dif=47,83 nt=1
 f32 n=3902 bluestein pad=7840 inner=dif nt=1
 f64 n=3902 bluestein pad=7840 inner=dif nt=1
 f32 n=3903 bluestein pad=7840 inner=dif nt=1
@@ -8015,7 +8051,7 @@ f32 n=3993 iterative_dif dif=11,11,3,11 nt=1
 f64 n=3993 iterative_dif dif=11,11,3,11 nt=1
 f32 n=3994 bluestein pad=8000 inner=dif nt=1
 f64 n=3994 bluestein pad=8000 inner=dif nt=1
-f32 n=3995 iterative_dif dif=17,5,47 nt=1
+f32 n=3995 iterative_dif dif=47,5,17 nt=1
 f64 n=3995 iterative_dif dif=17,5,47 nt=1
 f32 n=3996 iterative_dif dif=3,3,3,37,4 nt=1
 f64 n=3996 iterative_dif dif=3,3,3,37,4 nt=1

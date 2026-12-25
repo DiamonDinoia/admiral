@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,12 +19,11 @@
 #include "simd.hpp"
 
 #include "cache.hpp"
-#include "ct_math.hpp"
 #include "cxx_compat.hpp"
 #include "math.hpp"
+#include "portable_trig.hpp"
 #include "scratch.hpp"
 #include "twiddle_row.hpp"
-#include "portable_trig.hpp"
 
 namespace admiral {
 namespace detail {
@@ -54,7 +52,7 @@ struct dif_factor_plan {
 
 // Baked chains for the 235-smooth sizes up to kDifElectedMaxN, one table per cost-model key
 // (sizeof(T), xsimd::batch<T>::size, poet::vector_register_count()). The live election is a
-// pure function of that key: its cost rows (dif_cost_table, dif_surface) are keyed the same
+// pure function of that key: its cost rows (dif_cost_table) are keyed the same
 // way and it reads no cache size. tools/gen_chain_table.cpp prints each table from the live
 // election of a build at its key, so a row is valid only at that key. A key with no table
 // runs the live election.
@@ -130,9 +128,8 @@ inline constexpr auto dif_generic_radices = radix_seq_to_array(dif_generic_radix
 
 using dif_ip_radix_set = dif_radix_set;
 
-// Cycles per element with full lanes: ido >= W, 1 < ido < W, ido == 1. dif_lane_waste adds the
-// empty lanes. measured: Rome, 2026-12-24. A valley of twice the value counts them twice and loses
-// 23% at 300 (f32).
+// The price of an element with full lanes: ido >= W, 1 < ido < W, ido == 1. dif_lane_waste adds
+// the empty lanes. Cycles, but the fitted tables below hold weights. measured: Rome, 2026-12-24.
 struct dif_cost_row { double vec, valley, last; };
 
 // Bytes per cycle. measured: Neoverse N2, 2026-12-22. 4 to 16 tie, 24 loses up to 47%.
@@ -163,7 +160,9 @@ template<typename T>
     return {vec, vall, lastc};
 }
 
-inline constexpr std::array<std::size_t, 12> dif_cost_radices{2, 3, 4, 5, 7, 8, 11, 16, 32, 9, 15, 25};
+// The rows of a table follow this order. A table of the narrow radix set stops after 11.
+inline constexpr std::array<std::size_t, 13> dif_cost_radices{2,  3,  4, 5,  7,  8, 11,
+                                                              16, 32, 9, 15, 25, 10};
 
 [[nodiscard]] constexpr std::size_t dif_cost_index(std::size_t radix) {
     const std::size_t* const first = dif_cost_radices.data();
@@ -171,133 +170,66 @@ inline constexpr std::array<std::size_t, 12> dif_cost_radices{2, 3, 4, 5, 7, 8, 
         const_find(first, first + dif_cost_radices.size(), radix) - first);
 }
 
-static_assert(dif_cost_index(25) < dif_cost_radices.size(),
-              "dif_cost_radices lost a measured radix");
-
 template<std::size_t Bytes, std::size_t W, std::size_t Regs>
 struct dif_cost_table {};
 
 template<> struct dif_cost_table<8, 4, 16> {
-    static constexpr dif_cost_row t[12] = {
-        {2.23, 2.23, 2.28}, {2.10, 2.10, 2.08}, {2.62, 2.62, 2.39},
-        {2.53, 2.53, 2.38}, {3.50, 3.50, 3.04}, {6.10, 6.10, 2.70},
-        {4.19, 4.19, 4.26}, {6.01, 6.01, 4.66}, {7.00, 7.00, 5.84},
-        {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}};
+    static constexpr dif_cost_row t[] = {{2.23, 2.23, 2.28}, {2.10, 2.10, 2.08}, {2.62, 2.62, 2.39},
+                                         {2.53, 2.53, 2.38}, {3.50, 3.50, 3.04}, {6.10, 6.10, 2.70},
+                                         {4.19, 4.19, 4.26}};
 };
 template<> struct dif_cost_table<8, 2, 16> {
-    static constexpr dif_cost_row t[12] = {
-        {2.76, 2.76, 2.43}, {2.18, 2.18, 2.16}, {2.84, 2.84, 2.34},
-        {2.73, 2.73, 2.22}, {3.26, 3.26, 3.11}, {9.99, 9.99, 3.84},
-        {4.83, 4.83, 4.51}, {10.2, 10.2, 7.77}, {11.2, 11.2, 8.70},
-        {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}};
+    static constexpr dif_cost_row t[] = {{2.76, 2.76, 2.43}, {2.18, 2.18, 2.16}, {2.84, 2.84, 2.34},
+                                         {2.73, 2.73, 2.22}, {3.26, 3.26, 3.11}, {9.99, 9.99, 3.84},
+                                         {4.83, 4.83, 4.51}};
 };
+template<>
+struct dif_cost_table<4, 4, 16> {
+    static constexpr dif_cost_row t[] = {{1.42, 1.42, 1.26}, {1.20, 1.20, 1.18}, {1.55, 1.55, 1.06},
+                                         {1.42, 1.42, 1.38}, {1.72, 1.72, 1.84}, {2.60, 2.60, 1.15},
+                                         {2.38, 2.38, 2.46}};
+};
+// The three tables with 8 or more lanes. A fit chose the rows that give the least time of the
+// elected chains, so a row is the weight of a radix, not the time of its pass. measured: SPR,
+// Icelake, Genoa at 32 registers, Icelake, Genoa, Rome at 16, 2026-12-24, lengths 65 to 262144.
+// Rows with the time of each pass lose up to 5% on the mean of 460 lengths.
 template<> struct dif_cost_table<4, 8, 16> {
-    static constexpr dif_cost_row t[12] = {
-        {1.10, 0.90, 1.68}, {1.07, 1.81, 1.68}, {1.33, 1.98, 1.69},
-        {1.17, 1.33, 1.27}, {1.52, 2.96, 1.50}, {3.00, 1.62, 1.51},
-        {2.05, 4.61, 1.81}, {2.98, 10.1, 2.31}, {3.39, 11.3, 2.47},
-        {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}};
+    static constexpr dif_cost_row t[] = {
+        {1.12, 2.52, 19.6}, {1.21, 1.29, 14.5},   {0.773, 1.81, 1.96}, {1.09, 0.654, 10.1},
+        {1.4, 1.2, 4.54},   {4.38, 0.617, 0.544}, {2.15, 2.68, 2.73}};
 };
-template<> struct dif_cost_table<4, 4, 16> {
-    static constexpr dif_cost_row t[12] = {
-        {1.42, 1.42, 1.26}, {1.20, 1.20, 1.18}, {1.55, 1.55, 1.06},
-        {1.42, 1.42, 1.38}, {1.72, 1.72, 1.84}, {2.60, 2.60, 1.15},
-        {2.38, 2.38, 2.46}, {5.07, 5.07, 3.79}, {5.78, 5.78, 3.86},
-        {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}, {99.0, 99.0, 99.0}};
+template<>
+struct dif_cost_table<8, 8, 32> {
+    static constexpr dif_cost_row t[] = {
+        {0.952, 2.74, 4.08}, {1.02, 2.81, 5.37},    {0.637, 1.3, 1.43}, {0.795, 2.03, 5.0},
+        {1.08, 1.81, 4.34},  {0.666, 0.512, 0.512}, {1.96, 2.39, 3.35}, {0.74, 0.554, 0.522},
+        {1.09, 1.53, 0.512}, {1.38, 2.54, 3.46},    {2.2, 1.36, 2.21},  {5.48, 0.844, 1.63},
+        {0.692, 0.842, 2.83}};
+};
+template<>
+struct dif_cost_table<4, 16, 32> {
+    static constexpr dif_cost_row t[] = {
+        {0.834, 1.42, 5.38},   {0.576, 1.67, 4.59},  {0.761, 0.757, 1.98}, {0.408, 0.355, 2.48},
+        {0.386, 0.34, 4.04},   {0.712, 0.334, 1.37}, {0.857, 0.677, 2.03}, {0.882, 0.623, 0.313},
+        {0.957, 0.747, 0.383}, {0.834, 1.01, 2.2},   {1.31, 1.02, 1.19},   {1.39, 0.7, 0.397},
+        {0.433, 1.07, 1.73}};
 };
 
 template<typename, typename = void>
 struct dif_cost_table_has_t : std::false_type {};
 template<typename X>
 struct dif_cost_table_has_t<X, std::void_t<decltype(X::t)>> : std::true_type {};
-template<typename, typename = void>
-struct dif_surface_has_c : std::false_type {};
-template<typename X>
-struct dif_surface_has_c<X, std::void_t<decltype(X::c)>> : std::true_type {};
-
+template<typename T>
+using dif_cost_table_t =
+    dif_cost_table<sizeof(T), xsimd::batch<T>::size, poet::vector_register_count()>;
 template<typename T>
 [[nodiscard]] constexpr dif_cost_row dif_measured_cost(std::size_t radix) {
-    using table = dif_cost_table<sizeof(T), xsimd::batch<T>::size, poet::vector_register_count()>;
-    if constexpr (dif_cost_table_has_t<table>::value) {
-        if (dif_cost_index(radix) < dif_cost_radices.size()) return table::t[dif_cost_index(radix)];
-        if (const auto s = coprime_split(radix); s.first != 0) {
-            const dif_cost_row a = dif_measured_cost<T>(s.first), b = dif_measured_cost<T>(s.second);
-            return {a.vec + b.vec, a.valley + b.valley, a.last + b.last};
-        }
+    if constexpr (dif_cost_table_has_t<dif_cost_table_t<T>>::value) {
+        const auto& rows = dif_cost_table_t<T>::t;
+        if (dif_cost_index(radix) < std::size(rows))
+            return rows[dif_cost_index(radix)];
     }
     return dif_analytical_cost<T>(radix);
-}
-
-template<std::size_t Bytes, std::size_t W, std::size_t Regs>
-struct dif_surface {};
-
-template<> struct dif_surface<8, 8, 32> {
-    static constexpr std::array<double, 9> c{
-        0.4132, 0.0185, 7.4518, 1.871, 2.246, 0.0365, 29.3, 0.0324, 0.818};
-    static constexpr std::array<double, 12> arith{206, 568, 570, 875, 1465, 1512, 3131, 4610, 10375,
-                                                  2246, 4698, 7654};
-};
-template<> struct dif_surface<4, 16, 32> {
-    static constexpr std::array<double, 9> c{
-        0.1582, 0.0087, 5.5862, 0.992, 0.441, 0.0272, 24.8, 0.0293, 0.440};
-    static constexpr std::array<double, 12> arith{246, 602, 620, 1053, 1764, 1637, 3485, 4812, 10525,
-                                                  2444, 5484, 8225};
-};
-
-template<typename T>
-using dif_surface_t = dif_surface<sizeof(T), xsimd::batch<T>::size, poet::vector_register_count()>;
-template<typename T>
-inline constexpr bool dif_surface_is_analytic = dif_surface_has_c<dif_surface_t<T>>::value;
-
-template<typename T>
-[[nodiscard]] constexpr std::size_t dif_pass_footprint_bytes(std::size_t span,
-                                                             std::size_t radix,
-                                                             std::size_t ido) {
-    return (4u * span + (ido > 1u ? 2u * (radix - 1u) * ido : 0u)) * sizeof(T);
-}
-
-template<typename T>
-[[nodiscard]] constexpr double cyc_per_pt_l1_resident(std::size_t radix) {
-    using S = dif_surface_t<T>;
-    return S::c[0] + S::c[1] * std::sqrt(S::arith[dif_cost_index(radix)]);
-}
-
-template<typename T>
-[[nodiscard]] constexpr double valley_underfill_cyc(std::size_t ido) {
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    if (ido <= 1 || ido >= W) return 0.0;
-    return dif_surface<sizeof(T), xsimd::batch<T>::size,
-                       poet::vector_register_count()>::c[2]
-           / static_cast<double>(ido);
-}
-
-// Bytes. derived: the L1D (48 KiB) and the L2 (2 MiB) of SPR. Kept apart from cache.hpp on purpose.
-inline constexpr std::size_t kSurfaceL1dBytes = 48u * 1024u;
-inline constexpr std::size_t kSurfaceL2Bytes  = 2u * 1024u * 1024u;
-
-template<typename T>
-[[nodiscard]] constexpr double footprint_cache_level_cpe(std::size_t radix,
-                                                         std::size_t bytes) {
-    if (bytes <= kSurfaceL1dBytes) return 0.0;
-    if (bytes <= kSurfaceL2Bytes) return dif_surface_t<T>::c[3];
-    const std::size_t idx = dif_cost_index(radix);
-    return dif_surface_t<T>::c[4]
-         + (idx < dif_cost_radices.size()
-                ? dif_surface_t<T>::c[5] * std::sqrt(dif_surface_t<T>::arith[idx])
-                : 0.0);
-}
-
-template<typename T>
-[[nodiscard]] constexpr double amortized_launch_cpe(std::size_t span) {
-    return dif_surface<sizeof(T), xsimd::batch<T>::size,
-                       poet::vector_register_count()>::c[6]
-           / static_cast<double>(span);
-}
-
-template<typename T>
-[[nodiscard]] constexpr double terminal_pass_cpe(std::size_t radix, std::size_t span) {
-    using S = dif_surface_t<T>;
-    return S::c[8] + S::c[7] * S::arith[dif_cost_index(radix)] / static_cast<double>(span);
 }
 
 // Bytes. measured: SPR, Genoa, 2026-12-22. Half of a 2 MiB L2 loses 21 of 78 changed cells and
@@ -345,18 +277,24 @@ template<typename T>
     return radix != 25 || is_pentanomial(N);
 }
 
-// Radix. measured: Icelake, 2026-12-22. No wide radix loses up to 44% (f32, 512-bit).
+// Radix. guess: the value of the 512-bit f32 rows before their fit. The keys with a fitted table
+// do not read it.
 inline constexpr std::size_t kValleyWideRadix = 15;
 
 template<typename T>
 [[nodiscard]] constexpr double dif_valley_penalty(std::size_t ido, std::size_t radix) {
     constexpr std::size_t W = xsimd::batch<T>::size;
-    if (ido <= 1 || ido >= W) return 0.0;
+    // The rows of 8 or more lanes hold the price of a short stage, so it needs no veto.
+    constexpr bool priced = W >= 8 && dif_cost_table_has_t<dif_cost_table_t<T>>::value;
+    if (priced || ido <= 1 || ido >= W)
+        return 0.0;
     return radix >= kValleyWideRadix ? 2.0 * kValleyPenalty : kValleyPenalty;
 }
 
-// Cycles per point. measured: SPR, Icelake, Rome, 2026-12-22. 2 and 4 lose up to 2%.
-inline constexpr double kConvCyc = 3.0;
+// Cycles per point. It also sets the price of a chain against Bluestein and Rader. measured: SPR,
+// Icelake, Genoa, Rome, 2026-12-24, 1090 lengths with a prime of 13 to 97. 3 and 4.8 lose up to 1%.
+// 3 ties on Neoverse N2 and with SSE.
+inline constexpr double kConvCyc = 4.0;
 
 template<typename T>
 [[nodiscard]] constexpr double generic_prime_cost(std::size_t g) {
@@ -397,22 +335,16 @@ template<typename T>
                                                       std::size_t g) {
     const std::size_t ido = n / g;
     const double mask_waste = dif_lane_waste<T>(N, n, g);
-    if constexpr (dif_surface_is_analytic<T>) {
-        const std::size_t B = dif_pass_footprint_bytes<T>(N, g, ido);
-        const double per_elem = generic_prime_cost<T>(g) * mask_waste
-                                + footprint_cache_level_cpe<T>(g, B)
-                                + amortized_launch_cpe<T>(N);
-        return per_elem * static_cast<double>(N) + dif_order_eps(n, g);
-    } else {
-        return generic_prime_cost<T>(g) * mask_waste *
-                   dif_footprint_mult(g, ido, N * 2u * sizeof(T)) * static_cast<double>(N) +
-               dif_order_eps(n, g);
-    }
+    return generic_prime_cost<T>(g) * mask_waste * dif_footprint_mult(g, ido, N * 2u * sizeof(T)) *
+               static_cast<double>(N) +
+           dif_order_eps(n, g);
 }
 
+// The price of one stage of a chain for N, where n points of the chain are left before the stage.
 template<typename T>
-[[nodiscard]] constexpr double dif_stage_cost_tape(std::size_t N, std::size_t n,
-                                                   std::size_t radix) {
+[[nodiscard]] constexpr double dif_stage_cost(std::size_t N, std::size_t n, std::size_t radix) {
+    if (dif_is_generic_radix(radix))
+        return dif_generic_stage_cost<T>(N, n, radix);
     const std::size_t ido = n / radix;
     constexpr std::size_t W = xsimd::batch<T>::size;
     const dif_cost_row row = dif_measured_cost<T>(radix);
@@ -423,43 +355,6 @@ template<typename T>
     return per_elem * dif_lane_waste<T>(N, n, radix) * dif_placement_mult<T>(N, ido, radix) *
                static_cast<double>(N) +
            dif_order_eps(n, radix);
-}
-
-// Cycles of one stage of a chain for N, where n points of the chain are left before the stage.
-template<typename T>
-[[nodiscard]] constexpr double dif_stage_cost(std::size_t N, std::size_t n, std::size_t radix) {
-    if (dif_is_generic_radix(radix))
-        return dif_generic_stage_cost<T>(N, n, radix);
-    if constexpr (dif_surface_is_analytic<T>) {
-        const std::size_t ido = n / radix;
-        // valley_underfill_cyc is the price of a row below one vector.
-        const double waste = ido < xsimd::batch<T>::size ? 1.0 : dif_lane_waste<T>(N, n, radix);
-        if (dif_cost_index(radix) >= dif_cost_radices.size()) {
-            const auto s = coprime_split(radix);
-            if (s.first == 0)
-                return dif_stage_cost_tape<T>(N, n, radix);
-            const std::size_t B = dif_pass_footprint_bytes<T>(N, radix, ido);
-            const double kernel =
-                ido == 1 ? terminal_pass_cpe<T>(s.first, N) + terminal_pass_cpe<T>(s.second, N)
-                         : ((cyc_per_pt_l1_resident<T>(s.first)
-                             + cyc_per_pt_l1_resident<T>(s.second)) * waste
-                            + valley_underfill_cyc<T>(ido));
-            const double per_elem = kernel + footprint_cache_level_cpe<T>(radix, B)
-                                  + (ido == 1 ? 0.0 : amortized_launch_cpe<T>(N));
-            return per_elem * static_cast<double>(N) + dif_order_eps(n, radix);
-        }
-        const std::size_t B = dif_pass_footprint_bytes<T>(N, radix, ido);
-        const double kernel =
-            ido == 1 ? terminal_pass_cpe<T>(radix, N)
-                     : (cyc_per_pt_l1_resident<T>(radix) * waste + valley_underfill_cyc<T>(ido))
-                           * (B <= kSurfaceL2Bytes ? dif_interior_kernel_mult(radix) : 1.0);
-        const double per_elem =
-            kernel + footprint_cache_level_cpe<T>(radix, B)
-            + (ido == 1 ? 0.0 : amortized_launch_cpe<T>(N));
-        return per_elem * static_cast<double>(N) + dif_order_eps(n, radix);
-    } else {
-        return dif_stage_cost_tape<T>(N, n, radix);
-    }
 }
 
 // The rank of one stage in the chain election: its price plus the veto.
@@ -680,7 +575,7 @@ template<typename T>
 // Cycles. measured: SPR, Rome, Icelake, Genoa, 2026-12-22. 15 to 25 tie.
 inline constexpr double kBuildCycPerElement = 20.0;
 
-// Cycles of the whole chain, and of its build.
+// The price of the whole chain, and of its build.
 template<typename T>
 [[nodiscard]] inline double dif_chain_cost(std::size_t N, const dif_factor_plan& p,
                                            bool with_build = false) {

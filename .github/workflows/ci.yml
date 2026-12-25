@@ -371,7 +371,8 @@ jobs:
         env: {CXX: g++-14, ADM_VALIDATE_JOBS: 2}
 
   coverage:
-    timeout-minutes: 60
+    # The tests take 5 times as long with the atomic counters of the preset.
+    timeout-minutes: 150
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -395,9 +396,9 @@ jobs:
           p=${{ github.workspace }}/build/coverage/profraw
           mkdir -p $p/kept $p/skip
           rc=0
-          LLVM_PROFILE_FILE=$p/kept/%m.profraw ctest --preset coverage --timeout 900 \
+          LLVM_PROFILE_FILE=$p/kept/%m.profraw ctest --preset coverage --timeout 1800 \
             --no-tests=error -LE emu-skip || rc=1
-          LLVM_PROFILE_FILE=$p/skip/%m.profraw ctest --preset coverage --timeout 900 \
+          LLVM_PROFILE_FILE=$p/skip/%m.profraw ctest --preset coverage --timeout 1800 \
             --no-tests=error -L emu-skip || rc=1
           exit $rc
       - name: Report

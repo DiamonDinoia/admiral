@@ -56,7 +56,7 @@
         "ADM_USE_FAST_MATH": "OFF",
         "ADM_TARGET_ARCH": "none",
         "CMAKE_CXX_COMPILER": "clang++",
-        "CMAKE_CXX_FLAGS": "-O1 -fprofile-instr-generate -fcoverage-mapping"
+        "CMAKE_CXX_FLAGS": "-O1 -fprofile-instr-generate -fprofile-update=atomic -fcoverage-mapping"
       }
     },
     {

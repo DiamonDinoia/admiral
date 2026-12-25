@@ -858,12 +858,14 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
         elem == 16 ? detail::kLargeRouteProbeLadderF64 : detail::kLargeRouteProbeLadderF32;
     const auto dif_side = [&](std::size_t rung) {
         const std::size_t n = ladder[rung] / elem;
-        // The arms run out of place, because the input is one more array in the cache and can turn
-        // the winner. measured: Genoa, 2026-12-24, four_step over dif at 8 MiB f64: 1.02 in place,
-        // 0.93 here. Zeros stay zero in repeated passes, so no FP flag reaches the caller. Both
-        // arrays sit 16 bytes after an aligned address, as glibc returns a large array. The offset
-        // picks the winner near the line too. measured: SPR, 2026-12-24, four_step over dif at 8
-        // MiB: f32 0.86 aligned and 1.24 here, f64 0.98 and 1.16.
+        // Each run is one transform out of place and one in place, because the input is one more
+        // array in the cache and can turn the winner. measured: Genoa, 2026-12-25, four_step over
+        // dif at 16 MiB: f64 0.92 to 1.03 out of place and 0.82 to 0.94 in place, f32 1.17 and
+        // 1.02. Out of place alone put the f64 line at 32 MiB in 32 of 42 processes. Zeros stay
+        // zero in repeated passes, so no FP flag reaches the caller. Both arrays sit 16 bytes after
+        // an aligned address, as glibc returns a large array. The offset picks the winner near the
+        // line too. measured: SPR, 2026-12-24, four_step over dif at 8 MiB: f32 0.86 aligned and
+        // 1.24 here, f64 0.98 and 1.16.
         std::vector<std::complex<T>, xsimd::aligned_allocator<std::complex<T>, span_align<T>>>
             store(2 * n + 16 / elem);
         const std::complex<T>* const in = store.data() + 16 / elem;
@@ -873,6 +875,7 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
         const auto time = [&](const plan_impl<T>& p) {
             const auto t0 = std::chrono::steady_clock::now();
             p.execute(in, out);
+            p.execute(out, out);
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         };
         double bd = time(dif), bf = time(fs);

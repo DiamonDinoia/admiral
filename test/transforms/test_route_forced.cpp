@@ -547,7 +547,7 @@ TEST_CASE("large-route serial probe: ladder and line", "[route][four_step_large]
     const auto line = [](std::size_t rung) {
         return large_route_serial_line(kLargeRouteProbeLadderF64, rung);
     };
-    REQUIRE(line(0) == 2 * mib);
+    REQUIRE(line(0) == 2965820);  // half an octave below 4 MiB
     REQUIRE(line(1) == 5931641);  // [4, 8] MiB
     REQUIRE(line(2) == 11863283); // [8, 16] MiB
     REQUIRE(line(3) == 32 * mib);

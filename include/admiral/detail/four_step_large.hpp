@@ -426,10 +426,11 @@ inline constexpr std::size_t kLargeRouteProbeLadderF32[] = {std::size_t{8} << 20
 // Rungs. derived: the length of the two ladders.
 inline constexpr std::size_t kLargeRouteProbeLadderCount = 3;
 
-// Runs per arm of a rung. In a fresh process the first run of the dif arm faults the pages of its
-// scratch, and with a malloc that moves the block the second run does too.
-// Runs. measured: Rome, Icelake, Genoa, 2026-12-23, 20 fresh processes for each count.
-inline constexpr int kLargeRouteProbeRuns = 3;
+// Runs per arm of a rung, two transforms each. In a fresh process the first transform of the dif
+// arm faults the pages of its scratch, and with a malloc that moves the block the second one does
+// too.
+// Runs. derived: the second run has no page faults.
+inline constexpr int kLargeRouteProbeRuns = 2;
 
 // The lowest rung of the crossover, kLargeRouteProbeLadderCount when dif holds the ladder.
 // dif_side(rung) times one rung. The middle rung comes first, so at most two rungs run and a win of
@@ -443,19 +444,19 @@ template<typename DifSide>
     return dif_side(std::size_t{0}) ? 1 : 0;
 }
 
-// Byte line from first_fs, the lowest rung that four_step wins (kLargeRouteProbeLadderCount when
-// dif holds the ladder). Between two rungs it is their geometric mean, else one octave outside.
+// Byte line from first_fs, the lowest rung that four_step wins: half an octave below that rung, the
+// geometric mean of two rungs. It is one octave above the ladder when dif holds all rungs
+// (first_fs == kLargeRouteProbeLadderCount). measured: Rome, Icelake, SPR, 2026-12-25: below the
+// lowest rung the last half octave belongs to dif or ties.
 [[nodiscard]] constexpr std::size_t large_route_serial_line(const std::size_t* ladder_bytes,
                                                             std::size_t first_fs) {
-    if (first_fs == 0)
-        return ladder_bytes[0] / 2;
     if (first_fs == kLargeRouteProbeLadderCount)
         return 2 * ladder_bytes[first_fs - 1];
     constexpr double kInvSqrt2 = 0.70710678118654752440; // each rung is twice the one below it
     return static_cast<std::size_t>(static_cast<double>(ladder_bytes[first_fs]) * kInvSqrt2);
 }
 
-// Bytes. derived: ladder[0] / 2, the lowest probe answer.
+// Bytes. derived: ladder[0] / 2, below the lowest probe answer.
 // Below this byte count no probed line can ever admit, so the router consults the probe only
 // above it: small plans -- the digest cases, the unit sizes, CI's shape sweeps -- never pay or
 // observe the probe.

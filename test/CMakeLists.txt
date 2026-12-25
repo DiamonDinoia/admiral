@@ -153,15 +153,11 @@ function(adm_add_test name source)
     endif()
 
     # Catch2 tags become ctest labels. qemu and valgrind skip the emu-skip label.
-    # The probe-smoke case reads up to 23.4 s under sanitizers, valgrind and sde; 90 s bounds it.
-    # Under qemu-user the same probe measured 66.5 s solo on s390x with xsimd::emulated, and ctest
-    # -j2 contention carries it past 90 s; 600 s bounds it there.
+    # The probe cases of test_route_forced time a full ladder. The limit only stops a hang: the
+    # coverage build (atomic counters) needs 90 s on a fast CI runner and 200 s on a slow one, and
+    # s390x under qemu-user needs more than 90 s.
     if(name STREQUAL "test_route_forced")
-        if(CMAKE_CROSSCOMPILING)
-            catch_discover_tests(${name} ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 600)
-        else()
-            catch_discover_tests(${name} ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 90)
-        endif()
+        catch_discover_tests(${name} ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 600)
     elseif(name STREQUAL "test_threads" AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
            AND NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "wasm32")
         # The [spin] cases time the workers against the clock, so no other test runs beside them.

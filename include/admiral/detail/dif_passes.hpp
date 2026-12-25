@@ -206,7 +206,11 @@ void dif_pass_body(CC ccre, CC ccim, CH chre, CH chim, std::size_t l1, std::size
     // xsimd runs their runtime-mask loads and stores one lane at a time.
     std::size_t amain = 0;
     if constexpr (InPlace && !dif_butterfly_wants_reload<IP>) {
-        if (ido >= W && ccre == chre && ccim == chim && esi == eso) {
+        // A column shorter than one vector and of no piece width is one masked column. With AVX2 it
+        // must fill half a vector.
+        const bool short_col = XSIMD_WITH_AVX && ido < W && (XSIMD_WITH_AVX512F || 2 * ido >= W) &&
+                               !((kPieceWidths<T> >> ido) & 1u);
+        if ((ido >= W || short_col) && ccre == chre && ccim == chim && esi == eso) {
             amain = ido - ido % W;
             T* const re = chre;
             T* const im = chim;
@@ -1344,6 +1348,28 @@ struct dif_last_tail_invoke_t {
 template<typename T, bool Forward, std::size_t IP, bool Chiplet = false>
 inline constexpr dif_last_tail_invoke_t<T, Forward, IP, Chiplet> dif_last_tail_invoke{};
 
+// Reads the rows [first, last) of the last pass ahead of their use. The rows come in the order of
+// rowperm, which the hardware cannot predict.
+template<typename T, std::size_t IP>
+ADM_ALWAYS_INLINE void dif_prefetch_rows(const T* ccre, const T* ccim, const std::uint32_t* rowperm,
+                                         std::size_t first, std::size_t last) {
+    for (std::size_t i = first; i < last; ++i)
+        for (std::size_t o = 0; o < IP; o += kCacheLine / sizeof(T)) {
+            ADM_PREFETCH(ccre + IP * std::size_t(rowperm[i]) + o);
+            ADM_PREFETCH(ccim + IP * std::size_t(rowperm[i]) + o);
+        }
+}
+
+// Fetches the output of the W rows from b ahead of their stores. The permuted reads use up the
+// streams that the hardware prefetcher tracks, so it does not follow the IP output columns.
+template<typename T, std::size_t IP, std::size_t W>
+ADM_ALWAYS_INLINE void dif_prefetch_columns(const std::complex<T>* data, std::size_t l1,
+                                            std::size_t b) {
+    for (std::size_t k = 0; k < IP; ++k)
+        for (std::size_t o = 0; o < W; o += kCacheLine / sizeof(std::complex<T>))
+            ADM_PREFETCH(data + l1 * k + b + o);
+}
+
 template <typename T, bool Forward, std::size_t IP, bool Chiplet = false, bool Scaled = true>
 void dif_pass_last(const T* ccre, const T* ccim, std::complex<T>* data, std::size_t l1,
                    [[maybe_unused]] std::size_t ido, [[maybe_unused]] const T* twre,
@@ -1383,14 +1409,32 @@ void dif_pass_last(const T* ccre, const T* ccim, std::complex<T>* data, std::siz
                        poet::dispatch_param<dif_last_tail_seq<W>>{rem}, ccre, ccim, data, l1,
                        l1 - rem, scale_val, rowperm);
     const std::size_t tail0 = l1 - rem - W;
-    std::size_t b = 0;
-    for (;;) {
-        dif_pass_last_block<T, Forward, IP, W, Chiplet, Scaled>(ccre, ccim, data, l1, b, scale_val,
-                                                                rowperm);
-        if (b >= tail0) break;
-        b = (b == 0 && peel != 0 && peel <= tail0) ? peel
-          : (b + W <= tail0 ? b + W : tail0);
-    }
+    // An array above kPrefetchBytes is not in the L2 here. Bytes and rows. measured: Icelake,
+    // Genoa, Rome, 2026-12-25, mean per half octave of size. Without the row prefetch a transform
+    // above 8 MiB takes up to 6% more time, with it one of 512 KiB takes 2% more. Without the
+    // column prefetch a transform of 4 MiB or more takes 11% to 35% more time on a loaded Icelake
+    // node. Genoa and Rome pay at most 3% for it.
+    constexpr std::size_t kPrefetchBytes = 2u * 1024u * 1024u, kRowsAhead = 16;
+    const auto blocks = [&](const std::uint32_t* perm, bool ahead) ADM_LAMBDA_ALWAYS_INLINE {
+        std::size_t b = 0;
+        for (;;) {
+            if (ahead) {
+                dif_prefetch_rows<T, IP>(ccre, ccim, perm, std::min(b + kRowsAhead, l1),
+                                         std::min(b + kRowsAhead + W, l1));
+                dif_prefetch_columns<T, IP, W>(data, l1, std::min(b + 2 * W, tail0));
+            }
+            dif_pass_last_block<T, Forward, IP, W, Chiplet, Scaled>(ccre, ccim, data, l1, b,
+                                                                    scale_val, perm);
+            if (b >= tail0)
+                break;
+            b = (b == 0 && peel != 0 && peel <= tail0) ? peel : (b + W <= tail0 ? b + W : tail0);
+        }
+    };
+    // One loop for each kind of row order: a shared loop costs 4% at 384 (f32, SPR).
+    if (rowperm)
+        blocks(rowperm, l1 * IP * 2 * sizeof(T) > kPrefetchBytes);
+    else
+        blocks(nullptr, false);
 }
 }
 }

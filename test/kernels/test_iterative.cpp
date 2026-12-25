@@ -25,6 +25,34 @@ using namespace admiral::detail;
 
 namespace {
 
+// The DFT of x in long double through one split N = r m, with r the largest divisor up to sqrt(N):
+// the m-point DFT of each x[j], x[j + r], ..., then the sum over j. It takes N (r + m) products, so
+// a length above kDifBlockBytes stays cheap.
+template<typename T>
+std::vector<std::complex<long double>> split_dft(const std::vector<std::complex<T>>& x,
+                                                 bool forward) {
+    using C = std::complex<long double>;
+    const std::size_t N = x.size();
+    std::size_t r = 1;
+    for (std::size_t d = 2; d * d <= N; ++d)
+        if (N % d == 0)
+            r = d;
+    const std::size_t m = N / r;
+    std::vector<C> w(N), out(N), part(m);
+    for (std::size_t k = 0; k < N; ++k) {
+        const C c = unit_phasor<long double>(turn_fraction(k, 1, N));
+        w[k] = forward ? std::conj(c) : c;
+    }
+    for (std::size_t j = 0; j < r; ++j) {
+        for (std::size_t i = 0; i < m; ++i)
+            part[i] = C(x[j + r * i]);
+        const std::vector<C> y = reference_dft(part, forward);
+        for (std::size_t k = 0; k < N; ++k)
+            out[k] += y[k % m] * w[j * k % N];
+    }
+    return out;
+}
+
 // Returns the max pointwise error in ulp of max|ref|, so a caller can report the worst chain.
 // The scale check runs the chain at k = 2.5, 1/N and -1 against k times the unit-scale result.
 // A unit scale runs the last pass without its scale multiply, any other scale with it, so the
@@ -32,7 +60,7 @@ namespace {
 template<typename T, bool Forward>
 double check_iterative_vs_reference(std::size_t N, const dif_factor_plan* forced = nullptr) {
     const auto x = make_input<T>(N);
-    const auto ref = reference_dft<T, long double>(x, Forward);
+    const auto ref = split_dft(x, Forward);
 
     const auto dtw = build_dif_twiddle_set<T>(N, forced);
     std::vector<T> cc0re(N), cc0im(N), cc1re(N), cc1im(N);
@@ -98,19 +126,25 @@ TEST_CASE("iterative DIF matches the reference DFT: pow2 sizes", "[iterative_dif
 
 namespace {
 
-// The chain radix x (elected chain of ido), so the first pass has rows of ido columns.
+// The chain lead x radix x (elected chain of ido), so the pass after lead has rows of ido columns.
+// Adds to in_place the chains that run this pass in place.
 template<typename T, std::size_t... Radix>
-double check_first_rows(std::size_t ido, std::integer_sequence<std::size_t, Radix...>) {
+double check_rows_after(const dif_factor_plan& lead, std::size_t ido, std::size_t& in_place,
+                        std::integer_sequence<std::size_t, Radix...>) {
     double worst = 0;
     const auto one = [&](std::size_t radix) {
-        dif_factor_plan plan;
+        dif_factor_plan plan = lead;
+        std::size_t N = radix * ido;
+        for (std::size_t p = 0; p < lead.count; ++p)
+            N *= lead.radices[p];
         plan.push(radix);
         const auto rest = dif_elected_chain<T>(ido);
         for (std::size_t p = 0; p < rest.count; ++p)
             plan.push(rest.radices[p]);
-        CAPTURE(radix, ido);
-        worst = std::max({worst, check_iterative_vs_reference<T, true>(radix * ido, &plan),
-                          check_iterative_vs_reference<T, false>(radix * ido, &plan)});
+        in_place += build_dif_twiddle_set<T>(N, &plan).ip_mask >> lead.count & 1u;
+        CAPTURE(radix, ido, lead.count);
+        worst = std::max({worst, check_iterative_vs_reference<T, true>(N, &plan),
+                          check_iterative_vs_reference<T, false>(N, &plan)});
     };
     (one(Radix), ...);
     return worst;
@@ -119,11 +153,28 @@ double check_first_rows(std::size_t ido, std::integer_sequence<std::size_t, Radi
 template<typename T>
 void check_short_first_rows(const char* name) {
     double worst = 0;
+    std::size_t in_place = 0;
     const std::size_t last = 2 * xsimd::batch<T>::size + 2;
     for (std::size_t ido = 2; ido <= last; ++ido)
-        worst = std::max(worst, check_first_rows<T>(ido, dif_radix_set{}));
+        worst = std::max(worst, check_rows_after<T>({}, ido, in_place, dif_radix_set{}));
+    REQUIRE(in_place == 0);
     std::printf("first pass, %s: rows of 2 to %zu columns at each radix, worst %.2f ulp\n", name,
                 last, worst);
+}
+
+template<typename T>
+void check_short_middle_columns(const char* name) {
+    double worst = 0;
+    std::size_t in_place = 0;
+    const std::size_t last = 2 * xsimd::batch<T>::size + 2;
+    for (std::size_t ido = 2; ido <= last; ++ido) {
+        const std::size_t before = in_place;
+        worst = std::max(worst, check_rows_after<T>({2}, ido, in_place, dif_radix_set{}));
+        CAPTURE(ido);
+        REQUIRE(in_place > before);
+    }
+    std::printf("in-place middle pass, %s: columns of 2 to %zu at %zu chains, worst %.2f ulp\n",
+                name, last, in_place, worst);
 }
 
 } // namespace
@@ -131,6 +182,59 @@ void check_short_first_rows(const char* name) {
 TEST_CASE("the first pass matches the reference DFT at every short row", "[iterative_dif]") {
     check_short_first_rows<double>("double");
     check_short_first_rows<float>("float");
+}
+
+TEST_CASE("the in-place middle pass matches the reference DFT at every short column",
+          "[iterative_dif]") {
+    check_short_middle_columns<double>("double");
+    check_short_middle_columns<float>("float");
+}
+
+namespace {
+
+// Runs the chain in both directions and marks in kinds each kind of middle step that it has: bits 0
+// to 3 are a radix without and with a reload, a pair and a generic prime. The step works on a block
+// above kDifBlockBytes (row 1) or below it (row 0).
+template<typename T>
+void check_depth_first(const dif_factor_plan& plan, unsigned (&kinds)[2]) {
+    std::size_t N = 1;
+    for (std::size_t p = 0; p < plan.count; ++p)
+        N *= plan[p];
+    CAPTURE(N, plan[1], sizeof(T));
+    const auto s = build_dif_twiddle_set<T>(N, &plan);
+    REQUIRE(s.depth_first);
+    std::size_t block = N / plan[0];
+    for (std::size_t p = 1; p + 1 < plan.count; block /= plan[p++]) {
+        const std::size_t r = plan[p];
+        const unsigned kind = s.sched[p] == dif_fuse::f2head                             ? 2u
+                              : dif_is_generic_radix(r)                                  ? 3u
+                              : butterfly_wants_reload(r, poet::vector_register_count()) ? 1u
+                                                                                         : 0u;
+        kinds[block * 2 * sizeof(T) > kDifBlockBytes] |= 1u << kind;
+        if (kind == 2u)
+            block /= plan[p++];
+    }
+    check_iterative_vs_reference<T, true>(N, &plan);
+    check_iterative_vs_reference<T, false>(N, &plan);
+}
+
+} // namespace
+
+TEST_CASE("the depth-first driver matches the reference DFT at each kind of step",
+          "[iterative_dif][emu-skip]") {
+    // The in-place pass of radix R takes the reload form on every target.
+    constexpr std::size_t R = poet::vector_register_count() / 2;
+    const std::initializer_list<dif_factor_plan> plans = {
+        {2, 3, 4, 7, 13, 5, 8}, {2, R, 13, 11, 5, 8},   {5, 13, R, 7, 3, 4},
+        {2, 8, 8, 4, 4, 5, 7},  {2, 13, 8, 4, 4, 4, 5}, {41, 29, 61},
+    };
+    unsigned f64[2] = {}, f32[2] = {};
+    for (const auto& plan : plans) {
+        check_depth_first<double>(plan, f64);
+        check_depth_first<float>(plan, f32);
+    }
+    for (const unsigned kinds : {f64[0], f64[1], f32[0], f32[1]})
+        CHECK(kinds == 0xfu);
 }
 
 TEST_CASE("a forced radix outside dif_radix_set is rejected", "[iterative_dif]") {
@@ -836,12 +940,17 @@ std::vector<std::uint32_t> rowperm_by_digits(const dif_twiddle_set<T>& s) {
     for (std::size_t lg = 0; lg < n; ++lg) {
         std::size_t rest = lg, ph = 0, w = 1;
         for (std::size_t i = 0; i < K; ++i) {
-            const std::size_t r = s.radices[i], k = rest % r;
+            const bool in_place = (s.ip_mask >> i & 1u) != 0;
+            const bool pair = in_place && s.sched[i] == dif_fuse::f2head;
+            std::size_t r = s.radices[i];
+            const bool reload = !pair && !dif_is_generic_radix(r) &&
+                                butterfly_wants_reload(r, poet::vector_register_count());
+            if (pair)
+                r *= s.radices[++i];
+            const std::size_t k = rest % r;
             rest /= r;
-            if (s.ip_mask >> i & 1u)
-                ph = r * ph + (butterfly_wants_reload(r, poet::vector_register_count())
-                                   ? (k & 1u) * (r / 2u) + k / 2u
-                                   : k);
+            if (in_place)
+                ph = r * ph + (reload ? (k & 1u) * (r / 2u) + k / 2u : k);
             else
                 ph += w * k;
             w *= r;
@@ -862,7 +971,7 @@ TEST_CASE("the row permutation is the digit fold of each row index", "[iterative
         sizes.push_back(n);
     constexpr std::size_t R = poet::vector_register_count() / 2;
     const std::size_t last = dif_wide_radices ? 25 : 11;
-    const dif_factor_plan forced{5, R, last};
+    const dif_factor_plan forced{5, R, last}, mixed{4, 5, 13, 4};
     std::size_t perms = 0, reload = 0, plain = 0, added = 0;
     const auto check = [&](const auto& s, std::size_t N) {
         CAPTURE(N, s.ip_mask);
@@ -887,6 +996,8 @@ TEST_CASE("the row permutation is the digit fold of each row index", "[iterative
     }
     check(build_dif_twiddle_set<float>(5 * R * last, &forced), 5 * R * last);
     check(build_dif_twiddle_set<double>(5 * R * last, &forced), 5 * R * last);
+    check(build_dif_twiddle_set<float>(1040, &mixed), 1040);
+    check(build_dif_twiddle_set<double>(1040, &mixed), 1040);
     // Each fold branch past digit 0 runs: an in-place reload digit, an in-place plain digit,
     // and a digit that adds w_i k_i at w_i > 1.
     INFO("tables " << perms << ", reload digits " << reload << ", plain " << plain

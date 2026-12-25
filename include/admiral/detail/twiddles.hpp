@@ -174,8 +174,8 @@ template<std::size_t Bytes, std::size_t W, std::size_t Regs>
 struct dif_cost_table {};
 
 template<> struct dif_cost_table<8, 4, 16> {
-    static constexpr dif_cost_row t[] = {{2.23, 2.23, 2.28}, {2.10, 2.10, 2.08}, {2.62, 2.62, 2.39},
-                                         {2.53, 2.53, 2.38}, {3.50, 3.50, 3.04}, {6.10, 6.10, 2.70},
+    static constexpr dif_cost_row t[] = {{2.23, 2.23, 2.28}, {2.10, 2.10, 4.46}, {2.62, 2.62, 2.39},
+                                         {2.53, 2.53, 2.38}, {2.63, 3.50, 3.04}, {5.04, 6.10, 2.70},
                                          {4.19, 4.19, 4.26}};
 };
 template<> struct dif_cost_table<8, 2, 16> {
@@ -192,7 +192,10 @@ struct dif_cost_table<4, 4, 16> {
 // The three tables with 8 or more lanes. A fit chose the rows that give the least time of the
 // elected chains, so a row is the weight of a radix, not the time of its pass. measured: SPR,
 // Icelake, Genoa at 32 registers, Icelake, Genoa, Rome at 16, 2026-12-24, lengths 65 to 262144.
-// Rows with the time of each pass lose up to 5% on the mean of 460 lengths.
+// Rows with the time of each pass lose up to 5% on the mean of 460 lengths. A second fit changed 13
+// numbers here and three in the AVX2 f64 rows. measured: Icelake, Genoa, Rome, 2026-12-25, 444
+// lengths up to 32768 and 629 up to 2^23. Up to 32768 the elected chains take 1.02 to 1.04 of the
+// best time, and 1.03 to 1.05 with the first rows.
 template<> struct dif_cost_table<4, 8, 16> {
     static constexpr dif_cost_row t[] = {
         {1.12, 2.52, 19.6}, {1.21, 1.29, 14.5},   {0.773, 1.81, 1.96}, {1.09, 0.654, 10.1},
@@ -201,17 +204,17 @@ template<> struct dif_cost_table<4, 8, 16> {
 template<>
 struct dif_cost_table<8, 8, 32> {
     static constexpr dif_cost_row t[] = {
-        {0.952, 2.74, 4.08}, {1.02, 2.81, 5.37},    {0.637, 1.3, 1.43}, {0.795, 2.03, 5.0},
-        {1.08, 1.81, 4.34},  {0.666, 0.512, 0.512}, {1.96, 2.39, 3.35}, {0.74, 0.554, 0.522},
-        {1.09, 1.53, 0.512}, {1.38, 2.54, 3.46},    {2.2, 1.36, 2.21},  {5.48, 0.844, 1.63},
+        {0.952, 2.74, 4.08}, {1.02, 2.81, 5.37},    {0.637, 1.43, 1.43}, {0.795, 2.03, 5.0},
+        {1.08, 1.81, 2.69},  {0.666, 0.512, 0.512}, {1.96, 2.39, 3.35},  {1.19, 0.554, 0.522},
+        {1.09, 1.53, 0.998}, {1.38, 1.91, 3.15},    {2.2, 1.36, 2.21},   {5.48, 2.91, 3.84},
         {0.692, 0.842, 2.83}};
 };
 template<>
 struct dif_cost_table<4, 16, 32> {
     static constexpr dif_cost_row t[] = {
-        {0.834, 1.42, 5.38},   {0.576, 1.67, 4.59},  {0.761, 0.757, 1.98}, {0.408, 0.355, 2.48},
-        {0.386, 0.34, 4.04},   {0.712, 0.334, 1.37}, {0.857, 0.677, 2.03}, {0.882, 0.623, 0.313},
-        {0.957, 0.747, 0.383}, {0.834, 1.01, 2.2},   {1.31, 1.02, 1.19},   {1.39, 0.7, 0.397},
+        {0.834, 1.42, 5.38},  {0.576, 1.67, 7.39},  {0.761, 0.757, 1.98}, {0.408, 0.355, 2.48},
+        {0.386, 0.34, 4.04},  {0.712, 0.334, 1.37}, {0.857, 0.677, 2.03}, {0.882, 0.623, 0.313},
+        {1.54, 0.747, 0.383}, {0.834, 0.759, 2.2},  {1.31, 1.02, 1.19},   {1.39, 0.77, 1.13},
         {0.433, 1.07, 1.73}};
 };
 
@@ -245,22 +248,30 @@ inline constexpr std::size_t kResidentBytes = 128u * 1024u;
     return radix >= 32 ? 1.67 : 1.28;
 }
 
-// Bytes. measured: Genoa, Icelake, 2026-12-25. At 2 MiB (f32 2^18) dif_far_mult loses 11% on
-// Icelake.
-inline constexpr std::size_t kFarBytes = 2u * 1024u * 1024u;
+// An array above this size runs its middle passes in place and depth first (dif_run_blocks): a
+// block above it runs one pass and then its sub-blocks, a smaller block runs its passes one by one.
+// Bytes. measured: Icelake, Genoa, Rome, 2026-12-25, 159 lengths. The passes over the whole array
+// take 1.04 to 1.6 of this time above 256 KiB and tie at 128 KiB. Blocks of 128 and 512 KiB tie
+// within 2%.
+inline constexpr std::size_t kDifBlockBytes = 256u * 1024u;
 
-// Cycles per byte, for each stage of an array above kFarBytes, because it moves the whole array.
-// measured: as dif_far_mult.
-inline constexpr double kFarStageCycles = 1.0 / 16.0;
+// Cycles per byte, for a stage whose block is above kDifBlockBytes, because the block does not stay
+// in the L2. measured: as dif_far_mult. 0 loses up to 0.7% on the mean, 1/16 ties. A stage whose
+// block is above kDifFarBytes, the size of an L2, pays it twice. measured: Icelake, Genoa, Rome,
+// 2026-12-25, 444 lengths. Once loses 3% to 6% on Icelake at the 100 lengths whose chain changes,
+// and ties within 1.3% on Genoa and Rome.
+inline constexpr double kMoveCycles = 1.0 / 32.0;
+inline constexpr std::size_t kDifFarBytes = 1024u * 1024u;
 
-// The factor on a stage without a generic prime when the array is larger than kFarBytes. There the
-// time of a radix does not depend on its stride. A radix of 16 or more costs more for each row that
-// it walks, and so do rows that all start in one set of the L1 cache, whose period is 4096 bytes.
-// measured: Genoa, Icelake, 2026-12-25, 214 pools of chains at 2^17 to 2^23 points. The elected
-// chains take 1.12 of the best time, and 1.18 with dif_footprint_mult.
+// The factor on a stage without a generic prime when the array is larger than kDifBlockBytes. There
+// the time of a radix does not depend on its stride. A radix of 16 or more costs more for each row
+// that it walks. Rows that all start in one set of the L1 cache cost more too: the set period is
+// 4 KiB. measured: Icelake, Genoa, Rome, 2026-12-25, 821 lengths with 41000 chains. The elected
+// chains take 1.02 to 1.05 of the best time on the mean. With dif_footprint_mult they lose up to
+// 1.8% more, and 16 to 22% more at the powers of two on Genoa.
 [[nodiscard]] constexpr double dif_far_mult(std::size_t radix, std::size_t stride_bytes) {
-    return (radix >= 16 ? static_cast<double>(radix) / 8.0 : 1.0) *
-           (stride_bytes % 4096u == 0 ? 1.1 : 1.0);
+    const double alias = stride_bytes % 4096u == 0 ? 1.2 : 1.0;
+    return radix < 16 ? alias : alias * static_cast<double>(radix) / 8.0;
 }
 
 // A veto on a stage with 1 < ido < W. Cycles per element. derived: a chain has at most 15 stages of
@@ -336,44 +347,44 @@ template<typename T>
 // SSE and NEON have no masked load, so a tile with a tail of two or more lanes moves them one at a
 // time, which costs a second vector. measured: EPYC 9V74 (SSE), Neoverse N2, 2026-12-24. A tail of
 // 1.5 to 2.5 vectors ties, one vector loses 6% on the mean of 370 lengths (f32, N2).
+// A square radix packs a short rest of rows in its last pass, which takes half a vector
+// (dif_last_packed). One vector loses 8% at 90 (f64, Icelake, Genoa).
 template<typename T>
 [[nodiscard]] constexpr double dif_lane_waste(std::size_t N, std::size_t n, std::size_t radix) {
     constexpr std::size_t W = xsimd::batch<T>::size;
     const bool last = n == radix;
-    const std::size_t lanes = last ? N / n : n / radix;
-    if (lanes % W == 0)
+    const std::size_t lanes = last ? N / n : n / radix, rest = lanes % W;
+    if (rest == 0)
         return 1.0;
-    const bool by_lane = !XSIMD_WITH_AVX && !XSIMD_WITH_SVE && !last && lanes % W > 1u;
-    const std::size_t vectors = (lanes + W - 1u) / W + (by_lane ? 1u : 0u);
-    return static_cast<double>(vectors * W) / static_cast<double>(lanes);
-}
-
-template<typename T>
-[[nodiscard]] constexpr double dif_generic_stage_cost(std::size_t N, std::size_t n,
-                                                      std::size_t g) {
-    const std::size_t ido = n / g;
-    const double mask_waste = dif_lane_waste<T>(N, n, g);
-    return generic_prime_cost<T>(g) * mask_waste * dif_footprint_mult(g, ido, N * 2u * sizeof(T)) *
-               static_cast<double>(N) +
-           dif_order_eps(n, g);
+    const bool by_lane = !XSIMD_WITH_AVX && !XSIMD_WITH_SVE && !last && rest > 1u;
+    const bool square = radix == 4 || radix == 9 || radix == 16 || radix == 25;
+    const bool packed =
+        last && square && lanes <= 4u * W && rest > 1u && 2u * rest <= W && has_single_bit(rest);
+    const double vectors = static_cast<double>(lanes / W) + (packed ? 0.5 : by_lane ? 2.0 : 1.0);
+    return vectors * static_cast<double>(W) / static_cast<double>(lanes);
 }
 
 // The price of one stage of a chain for N, where n points of the chain are left before the stage.
 template<typename T>
 [[nodiscard]] constexpr double dif_stage_cost(std::size_t N, std::size_t n, std::size_t radix) {
-    if (dif_is_generic_radix(radix))
-        return dif_generic_stage_cost<T>(N, n, radix);
     const std::size_t ido = n / radix;
     constexpr std::size_t W = xsimd::batch<T>::size;
     constexpr std::size_t elem = 2u * sizeof(T);
-    const dif_cost_row row = dif_measured_cost<T>(radix);
-    const bool far = XSIMD_WITH_AVX512F && N * elem > kFarBytes;
-    const double mult =
-        far ? dif_far_mult(radix, ido * elem) : dif_footprint_mult(radix, ido, N * elem);
-    const double per_elem = (ido == 1) ? row.last : (ido < W) ? row.valley : row.vec * mult;
-    return (per_elem * dif_lane_waste<T>(N, n, radix) * dif_placement_mult<T>(N, ido, radix) +
-            (far ? kFarStageCycles * elem : 0.0)) *
-               static_cast<double>(N) +
+    double per_elem = 0.0;
+    if (dif_is_generic_radix(radix)) {
+        per_elem = generic_prime_cost<T>(radix) * dif_footprint_mult(radix, ido, N * elem);
+    } else {
+        const dif_cost_row row = dif_measured_cost<T>(radix);
+        const double mult = N * elem > kDifBlockBytes ? dif_far_mult(radix, ido * elem)
+                                                      : dif_footprint_mult(radix, ido, N * elem);
+        per_elem = ((ido == 1)  ? row.last
+                    : (ido < W) ? row.valley
+                                : row.vec * mult) *
+                   dif_placement_mult<T>(N, ido, radix);
+    }
+    const int moves = (n * elem > kDifBlockBytes) + (n * elem > kDifFarBytes);
+    const double move = moves * kMoveCycles * elem;
+    return (per_elem * dif_lane_waste<T>(N, n, radix) + move) * static_cast<double>(N) +
            dif_order_eps(n, radix);
 }
 
@@ -453,18 +464,13 @@ dif_fusion_schedule(std::size_t N, const std::vector<std::size_t>& radices) {
     return sched;
 }
 
-// Half the 2 MiB L2 fit, which flips at 32768 (f64) and 262144 (f32).
-// Elements. measured: SPR, 2026-12-22. One cap of 1 MiB for both types loses up to 28% (f64).
-inline constexpr std::size_t kDifFuseDiscountMaxNF64 = 16384;
-inline constexpr std::size_t kDifFuseDiscountMaxNF32 = 131072;
+// The factor on the price of a fused pair. Above kDifBlockBytes the block price finds the pairs.
 // Ratio. measured: Rome, Icelake, Neoverse N2, 2026-12-22. No discount loses up to 34% at 8192
-// (f64).
-inline constexpr double kDifFuseDiscountFactor = 0.40;
-
+// (f64). measured: Icelake, Genoa, 2026-12-25. 0.4 above kDifBlockBytes loses up to 4% on the mean
+// of the powers of two.
 template<typename T>
 [[nodiscard]] constexpr double dif_fuse_discount(std::size_t N) {
-    const std::size_t cap = sizeof(T) == 8 ? kDifFuseDiscountMaxNF64 : kDifFuseDiscountMaxNF32;
-    return N <= cap ? kDifFuseDiscountFactor : 1.0;
+    return N * 2u * sizeof(T) <= kDifBlockBytes ? 0.40 : 1.0;
 }
 
 // The chains that a search keeps and that PLAN_MEASURE times.
@@ -906,6 +912,7 @@ struct dif_twiddle_set {
     dif_buf<dif_fuse> sched;
     dif_buf<dif_buf<T>> packed_pair;
     std::uint32_t ip_mask = 0;
+    bool depth_first = false;
     dif_buf<std::uint32_t> rowperm;
     std::size_t p0_block = 0;
     dif_tape_pair<T> tape[2];
@@ -1030,19 +1037,16 @@ template<typename T>
     if (np >= 2) pass_rows[np - 1] = 0;
 
     std::uint32_t ip_mask = 0;
-    if (fuse_packed && np >= 3) {
-        // Bytes. measured: Rome, Icelake, 2026-12-22. 128 KiB loses up to 4%, 512 KiB up to 10%.
-        constexpr std::size_t kGatherWindowBytes = 256u * 1024u;
-        const std::size_t r_last = planned[np - 1];
-        std::size_t L = planned[0];
+    const bool depth_first = fuse_packed && np >= 3 && N * 2u * sizeof(T) > kDifBlockBytes;
+    if (depth_first) {
+        ip_mask = (1u << (np - 1)) - 2u;
+    } else if (fuse_packed && np >= 3) {
         std::size_t ip_prefix = 0;
         for (std::size_t p = 1; p + 1 < np; ++p) {
             if (sched_st[p] != dif_fuse::plain) break;
             if (dif_is_generic_radix(planned[p])) break;
-            if (butterfly_wants_reload(planned[p], poet::vector_register_count())) break;
-            const std::size_t Ln = L * planned[p];
-            if (Ln * r_last * 2u * sizeof(T) > kGatherWindowBytes) break;
-            L = Ln;
+            if (butterfly_wants_reload(planned[p], poet::vector_register_count()))
+                break;
             ip_prefix = p;
         }
         for (std::size_t p = 1; p <= ip_prefix; ++p) ip_mask |= 1u << p;
@@ -1128,6 +1132,7 @@ template<typename T>
         }
     }
     s.ip_mask = ip_mask;
+    s.depth_first = depth_first;
     if (blocked_first) s.p0_block = bw;
 
     // Phase 3: the fills. One geom row per (pass, radix cofactor), the fused-pair pack copy,
@@ -1183,16 +1188,19 @@ template<typename T>
     // (w_i = r_0 ... r_(i-1)). ph folds the digits in order: an in-place digit sets
     // ph = r_i ph + its butterfly row of k_i, any other adds w_i k_i. Each step is affine in
     // ph, so the table grows in place one digit at a time: entries [0, w_i) give
-    // [w_i k, w_i (k + 1)) for every k, the in-place k = 0 last.
+    // [w_i k, w_i (k + 1)) for every k, the in-place k = 0 last. An in-place pair is one digit.
     if (ip_mask != 0) {
         std::uint32_t* const rp = s.rowperm.data();
         rp[0] = 0;
         std::size_t w = 1;
         for (std::size_t i = 0; i + 1 < np; ++i) {
-            const std::size_t r = s.radices[i];
+            std::size_t r = s.radices[i];
             const bool in_place = (ip_mask >> i & 1u) != 0;
-            const bool reload =
-                in_place && butterfly_wants_reload(r, poet::vector_register_count());
+            const bool pair = in_place && s.sched[i] == dif_fuse::f2head;
+            const bool reload = in_place && !pair && !dif_is_generic_radix(r) &&
+                                butterfly_wants_reload(r, poet::vector_register_count());
+            if (pair)
+                r *= s.radices[++i];
             const std::size_t a = in_place ? r : 1;
             for (std::size_t k = r; k-- > 0;) {
                 const std::size_t c = !in_place ? w * k

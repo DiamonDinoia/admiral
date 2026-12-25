@@ -314,6 +314,7 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N) {
 
     {
         dif_step<T> st{};
+        st.l1 = 1;
         st.dst = 0;
         st.dim = static_cast<std::uint8_t>(es_bit(0) ? 2 : 0);
         st.es = static_cast<std::uint8_t>(es_bit(0) << 1);
@@ -336,52 +337,60 @@ void dif_build_tape(dif_twiddle_set<T>& dtw, std::size_t N) {
     for (std::size_t p = 1; p + 1 < n_passes; ++p) {
         const std::size_t ip = dtw.radices[p];
         const std::size_t ido = N / (l1 * ip);
+        const bool in_place = (dtw.ip_mask >> p & 1u) != 0;
+        const bool pair = dtw.sched[p] == dif_fuse::f2head, generic = dif_is_generic_radix(ip);
+        const bool pong = ping != !in_place;
         dif_step<T> st{};
         st.p = p;
         st.l1 = l1;
         st.ido = ido;
         st.src = b8(ping);
-        st.dst = b8(!ping);
-        std::uint8_t sim_flat = b8(ping);
+        st.dst = b8(pong);
         st.sim = es_bit(p - 1) ? static_cast<std::uint8_t>(2) : b8(ping);
-        st.dim = es_bit(p) ? static_cast<std::uint8_t>(2) : b8(!ping);
+        st.dim = es_bit(p) ? static_cast<std::uint8_t>(2) : b8(pong);
         st.es = static_cast<std::uint8_t>(es_bit(p - 1) | es_bit(p) << 1);
-
-        if (dif_is_generic_radix(ip)) {
-            st.fn = dif_thunk<T>::chiplet(ip);
-            st.n = ip;
-            push(st, sim_flat, b8(!ping));
-            l1 *= ip;
-            ping = !ping;
-            continue;
-        }
-        if (dtw.ip_mask >> p & 1u) {
-            st.dst = st.src;
-            st.dim = st.sim;
-            st.es = static_cast<std::uint8_t>(es_bit(p) << 1);
-            st.fn = dif_thunk<T>::in_place(ip);
-            push(st, sim_flat, sim_flat);
-            l1 *= ip;
-            continue;
-        }
-        if (dtw.sched[p] == dif_fuse::f2head) {
-            st.fn = dif_thunk<T>::fused2(ip, dtw.radices[p + 1]);
-            push(st, sim_flat, b8(!ping));
-            l1 *= ip * dtw.radices[p + 1];
-            ping = !ping;
-            ++p;
-            continue;
-        }
-        st.fn = dif_thunk<T>::body(ip);
-        push(st, sim_flat, b8(!ping));
+        // These two kernels write a block where they read it only at l1 = 1.
+        st.n = in_place && (pair || generic);
+        st.fn = pair       ? dif_thunk<T>::fused2(ip, dtw.radices[p + 1])
+                : generic  ? dif_thunk<T>::chiplet(ip)
+                : in_place ? dif_thunk<T>::in_place(ip)
+                           : dif_thunk<T>::body(ip);
+        push(st, b8(ping), b8(pong));
         l1 *= ip;
-        ping = !ping;
+        if (pair)
+            l1 *= dtw.radices[++p];
+        ping = pong;
     }
 
     const dif_step<T> last = dif_tape_last_step<T, Forward>(dtw, l1, ping);
     tp.blk[k] = last;
     tp.flat[k] = last;
     tp.out_aliasable = dif_out_aliasable_plan<T>(Forward, N, dtw);
+}
+
+// Runs the in-place steps [k, end) on the n elements at (re, im) that one block of step k - 1
+// wrote. A block of step k above kDifBlockBytes runs step k and then its own sub-blocks, so the
+// later steps find their data in the L2. A smaller block runs its steps one by one. The last middle
+// step always has a small block.
+template<typename T>
+void dif_run_blocks(const dif_step<T>* tv, std::size_t k, std::size_t end, T* re, T* im,
+                    std::size_t n, const dif_rt<T>& rt) {
+    static_assert(dif_generic_radices.back() * dif_generic_radices.back() * 2 * sizeof(T) <=
+                  kDifBlockBytes);
+    const std::size_t outer = tv[k].l1, parts = outer / tv[k - 1].l1;
+    n /= parts;
+    const bool small = n * 2 * sizeof(T) <= kDifBlockBytes;
+    for (std::size_t b = 0; b < parts; ++b, re += n, im += n) {
+        for (std::size_t j = k; j < (small ? end : k + 1); ++j) {
+            dif_step<T> st = tv[j];
+            const std::size_t l1 = st.l1 / outer, calls = st.n != 0 ? l1 : 1, m = n / calls;
+            st.l1 = l1 / calls;
+            for (std::size_t c = 0; c < calls; ++c)
+                st.fn(re + c * m, im + c * m, re + c * m, im + c * m, st, rt);
+        }
+        if (!small)
+            dif_run_blocks(tv, k + 1, end, re, im, n, rt);
+    }
 }
 
 template<typename T, bool Forward>
@@ -396,6 +405,13 @@ void iterative_dif_execute_ws(const std::complex<T>* in, std::complex<T>* out,
     const auto& tp = dtw.tape[Forward ? 0 : 1];
     const dif_buf<dif_step<T>>& tv = soa_stride >= N ? tp.blk : tp.flat;
     const dif_rt<T> rt{in, out, scale_val, &dtw};
+    if (dtw.depth_first) {
+        const std::size_t end = tv.size() - 1;
+        tv[0].fn(nullptr, nullptr, cc0re, cc0im, tv[0], rt);
+        dif_run_blocks(tv.data(), 1, end, cc0re, cc0im, N, rt);
+        tv[end].fn(cc0re, cc0im, nullptr, nullptr, tv[end], rt);
+        return;
+    }
     for (const dif_step<T>& st : tv) {
         T* const dr = st.dst ? cc1re : cc0re;
         const T* const sr = st.src ? cc1re : cc0re;
@@ -439,7 +455,9 @@ template<typename T, bool Forward>
 void dif_execute_in_place(const std::complex<T>* in, std::complex<T>* out, std::size_t N,
                           const dif_twiddle_set<T>& tw, T scale = T(1)) {
     const dif_tape_pair<T>& tp = tw.tape[Forward ? 0 : 1];
-    if (tp.out_aliasable && reinterpret_cast<std::uintptr_t>(out) % span_align<T> == 0) {
+    // A depth-first call has no second pair.
+    if (tw.depth_first ||
+        (tp.out_aliasable && reinterpret_cast<std::uintptr_t>(out) % span_align<T> == 0)) {
         soa_scratch<T, 2> sc(N);
         T* const o = reinterpret_cast<T*>(out);
         iterative_dif_execute_ws<T, Forward>(in, out, N, sc.buf(0), sc.buf(1), o, o + N, tw,

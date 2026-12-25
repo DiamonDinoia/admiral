@@ -3,7 +3,6 @@
 // Any N as a chirp-modulated convolution of length >= 2N-1, evaluated by an FFT of a smooth length.
 // Bluestein, IEEE Trans. AU-18 (1970) 451; Rabiner, Schafer and Rader, ibid. AU-17 (1969) 86.
 
-#include "cache.hpp"
 #include "cxx_compat.hpp"
 #include <algorithm>
 #include <complex>
@@ -21,48 +20,8 @@
 namespace admiral {
 namespace detail {
 
-// The Bluestein inner uses the `route_kind` that a standalone plan of the pad length and type T
-// picks: the `route_kind::four_step_large` decision of plan.hpp (`select_route`), at the serial
-// `nthreads` count the inner uses. One band is different. The probe races powers of two, and the
-// pad is a smooth length that is not one. Above the probe floor, while three pads fit in the L3
-// (the copy that the inner transforms and the scratch of iterative dif), the hardware decides.
-// The six-step makes fewer passes through the L3 than iterative dif and runs more instructions.
-// Iterative dif wins with registers narrower than 64 bytes. With wider registers the rule picks
-// dif when at most kDifL3MaxCores physical cores share the L3. That bound is a calibration, not a
-// cause. A fit of cycles = a * instructions + b * L2 lines describes both routes, and the core
-// count is not a term. The winner depends on the pad: the six-step runs more instructions and
-// moves fewer L2 lines. Above the bound the rule picks the six-step, and dif is still faster at
-// more band pads on the measured hosts. The rule stays because dif in the whole band loses at
-// some pads beyond the noise floor. A larger domain or an unknown one gets the six-step. No
-// measurement covers the unknown case:
-// Windows and x86 macOS report no core count. The rule takes the probed view as an argument, so a
-// test can give it any topology.
-// Cores per L3. measured: Genoa, Icelake, SPR, 2026-12-18.
-inline constexpr std::size_t kDifL3MaxCores = 8;
-// Bytes. measured: Genoa, Icelake, SPR, 2026-12-18.
-inline constexpr std::size_t kBandMinRegisterBytes = 64;
-
-[[nodiscard]] constexpr bool bluestein_band_six_step(std::size_t register_bytes,
-                                                     const cache_bytes& cc) {
-    return register_bytes >= kBandMinRegisterBytes &&
-           (cc.l3_phys_cores == 0 || cc.l3_phys_cores > kDifL3MaxCores);
-}
-
 template<typename T>
 class plan_impl;
-
-// Pads. measured: Rome, Icelake, Genoa, 2026-12-22. 1 and 2 lose up to 95%.
-inline constexpr std::size_t kBandPadsInL3 = 3;
-
-template<typename T>
-[[nodiscard]] bool bluestein_inner_six_step_admits(std::size_t pad, const cache_bytes& cc) {
-    constexpr std::size_t elem = sizeof(std::complex<T>);
-    const std::size_t bytes = pad * elem;
-    if (bytes <= large_route_serial_min_bytes(elem) || kBandPadsInL3 * bytes >= cc.l3)
-        return plan_impl<T>::large_route_admits(pad, 1);
-    return bluestein_band_six_step(xsimd::batch<T>::arch_type::alignment(), cc) &&
-           plan_impl<T>::large_shape_ok(pad, 1);
-}
 
 template<typename T>
 class bluestein_plan {
@@ -81,7 +40,8 @@ public:
     bluestein_plan(std::size_t size, bool is_forward)
         : m{size, is_forward, bluestein_choose_pad(size), {}, {}, {}, {}, {}} {
         if (!is_codelet_catalog(m.padded_size)) {
-            if (bluestein_inner_six_step_admits<T>(m.padded_size, cpu_cache())) {
+            // The route that a serial plan of the pad length takes.
+            if (plan_impl<T>::large_route_admits(m.padded_size, 1)) {
                 m.six_fwd.emplace(m.padded_size, true);
                 m.six_inv.emplace(m.padded_size, false);
             } else {

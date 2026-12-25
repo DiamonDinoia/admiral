@@ -41,10 +41,12 @@
 //   L1  nt > 1: bytes above large_route_threaded_bytes, large_shape_ok, and with a cold pool
 //       per_call_pool_pays (not fits_l2_half)
 //       Why: the pool wake needs work per thread, and a cold pool on an L2-resident array loses.
-//   L2  nt == 1: bytes above the serial minimum and above large_route_serial_bytes (probe)
-//       Why: the line is a host property, and below the first probe rung no line value admits.
-//   L3  large_shape_ok: serial needs a fused split, threaded needs a balanced split, n1 | n2
-//       Why: the engine needs an n1 x n2 split, and each engine needs its own shape.
+//   L2  nt == 1: bytes above large_route_serial_bytes (probe), large_shape_ok
+//       Why: the line is a host property.
+//   L3  large_shape_ok: serial needs a large power of two in the length, threaded a balanced
+//       split, n1 | n2
+//       Why: the strides of a large power of two collide in the cache sets of the dif chain. The
+//       chain is faster without them.
 //
 // cost_node(n):
 //   C1  cheapest of                 -> the elected dif chain, Rader (primes), Bluestein
@@ -55,8 +57,8 @@
 // Engines:
 //   B1  bluestein pad               -> bluestein_choose_pad (smooth, a multiple of 32)
 //       Why: more passes of its chain then run whole vectors.
-//   B2  pad inner transform         -> bluestein_inner_six_step_admits (probe or hardware band)
-//       Why: inside the band the hardware decides, not the probe.
+//   B2  pad inner transform         -> large_route_admits(pad, 1), else the dif chain
+//       Why: the inner transform is a serial transform of the pad length.
 //   F1  four_step_large split       -> large_plan_split (fused if n1 % W == 0 and n1 | n2, else
 //                                      balanced)
 //       Why: the fused shape skips one transpose.
@@ -439,9 +441,7 @@ private:
                                 const dif_chain_list& chain_cands, measured_choice& pick,
                                 TimePlan& time_plan, std::size_t& raced);
 
-    // The Bluestein inner gate (bluestein.hpp) reads the same decision.
-    template<typename U>
-    friend bool bluestein_inner_six_step_admits(std::size_t, const cache_bytes&);
+    friend class bluestein_plan<T>; // reads large_route_admits for the inner transform
 
     // The serial line is measured, not constant: large_route_serial_bytes resolves the
     // injected override (tests), then the cached probe answer, running the probe once per
@@ -462,12 +462,17 @@ private:
         return large_route_serial_bytes();
     }
 
-    // The shapes four_step_large wins on: serially the fused split, threaded a balanced
-    // split with n1 | n2. The balanced test is the measured regime; any fused split admits
-    // thousands of skewed smooth lengths (8 x 3080) that no sweep has timed.
+    // The shapes four_step_large wins on. Serial: the power of two in the length holds at least the
+    // lowest rung of the probe. Threaded: a balanced split with n1 | n2. measured: Rome, Icelake,
+    // Genoa, 2026-12-25, serial, 267 lengths from 2 to 512 MiB on a full and on an idle node: this
+    // shape and the probed line take 1.006 of the time of the better route on the mean and 1.46 at
+    // most. The mean is 1.009 with half the factor, 1.007 with twice the factor, 1.010 with powers
+    // of two alone and 1.013 with the dif chain alone.
     static bool large_shape_ok(std::size_t size, std::size_t nthreads) {
+        constexpr std::size_t elem = sizeof(std::complex<T>);
         if (nthreads <= 1)
-            return choose_fused_large_split<T>(size).valid();
+            return (size & (~size + 1)) * elem > detail::large_route_serial_min_bytes(elem) &&
+                   is_11_smooth(size);
         const large_split sp = choose_large_split(size);
         return sp.valid() && sp.n2 % sp.n1 == 0;
     }
@@ -478,11 +483,9 @@ private:
         if (nthreads > 1)
             return bytes > large_route_bytes(nthreads) && large_shape_ok(size, nthreads) &&
                    (!cold_pool || per_call_pool_pays(bytes));
-        // Below the probe floor no line value admits, and a length with no admitted shape
-        // cannot take the route, so neither consults the probe: the digest (largest case
-        // 192 KiB, >= 3 octaves under the floor) and every small plan stay probe-free.
-        return bytes > detail::large_route_serial_min_bytes(sizeof(std::complex<T>)) &&
-               large_shape_ok(size, 1) && bytes > large_route_serial_bytes();
+        // The shape test comes first, so only a length that can take the route runs the probe. No
+        // plan below the probe floor does.
+        return large_shape_ok(size, 1) && bytes > large_route_serial_bytes();
     }
 
     // Runs the serial dif-vs-four_step_large ladder on this host. The probe is bounded by

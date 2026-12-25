@@ -22,6 +22,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace admiral {
@@ -445,13 +446,14 @@ template<typename DifSide>
 }
 
 // Byte line from first_fs, the lowest rung that four_step wins: half an octave below that rung, the
-// geometric mean of two rungs. It is one octave above the ladder when dif holds all rungs
-// (first_fs == kLargeRouteProbeLadderCount). measured: Rome, Icelake, SPR, 2026-12-25: below the
-// lowest rung the last half octave belongs to dif or ties.
+// geometric mean of two rungs. When dif holds all rungs (first_fs == kLargeRouteProbeLadderCount)
+// no length is above the line. measured: Genoa, 2026-12-25: dif then holds every power of two up to
+// 512 MiB. measured: Rome, Icelake, SPR, 2026-12-25: below the lowest rung the last half octave
+// belongs to dif or ties.
 [[nodiscard]] constexpr std::size_t large_route_serial_line(const std::size_t* ladder_bytes,
                                                             std::size_t first_fs) {
     if (first_fs == kLargeRouteProbeLadderCount)
-        return 2 * ladder_bytes[first_fs - 1];
+        return std::numeric_limits<std::size_t>::max();
     constexpr double kInvSqrt2 = 0.70710678118654752440; // each rung is twice the one below it
     return static_cast<std::size_t>(static_cast<double>(ladder_bytes[first_fs]) * kInvSqrt2);
 }

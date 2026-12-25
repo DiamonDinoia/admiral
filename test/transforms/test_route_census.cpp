@@ -119,6 +119,7 @@ constexpr std::size_t kLarge[] = {
     4194304,
     16777216,
     1572864,
+    3145728,
     // Threaded floor of the split (f64 370727 B, f32 185363 B), balanced and skewed shapes.
     20736,
     22500,
@@ -151,9 +152,9 @@ constexpr std::size_t kLarge[] = {
     2965951,
     1000003,
     104729,
-    // Bluestein at the pad bands: pad under the probe floor, in the L3 band, above the line.
-    // The last four have three pads at the L3 line of a view: 8 MiB (f64, f32) and 32 MiB.
+    // Bluestein with pads below and above the line.
     10007,
+    524287, // pad 1048576
     100003,
     200003,
     400009,
@@ -380,15 +381,16 @@ TEST_CASE("the in-place join reads the L1D size", "[plan][census]") {
     const std::size_t l1d = cpu_cache().l1d;
     REQUIRE(l1d == (view_name() == "base" || view_name() == "l3_32m" ? 48u << 10 : 32u << 10));
     // Radix 16 spills at 32 registers, so the L1D decides its in-place join. At 64 registers
-    // (POWER) it does not spill and kGatherWindowBytes decides. One block, 2N / 7 reals of f64, is
-    // 28160, 42240 and 65536 bytes.
+    // (POWER) it does not spill and always joins. An array above kDifBlockBytes joins every middle
+    // pass. One block, 2N / 4 reals of f64, is 28160, 42240 and 65536 bytes.
     if constexpr (dif_wide_radices && dif_butterfly_wants_reload<16>) {
-        for (const auto& plan : {dif_factor_plan{7, 16, 10, 11}, dif_factor_plan{7, 16, 15, 11},
-                                 dif_factor_plan{7, 16, 16, 16}}) {
-            const std::size_t n = 7 * 16 * plan[2] * plan[3];
+        for (const auto& plan : {dif_factor_plan{4, 16, 10, 11}, dif_factor_plan{4, 16, 15, 11},
+                                 dif_factor_plan{4, 16, 16, 16}}) {
+            const std::size_t n = 4 * 16 * plan[2] * plan[3];
+            REQUIRE(16 * n <= kDifBlockBytes);
             INFO("in-place join n=" << n);
             const auto tw = build_dif_twiddle_set<double>(n, &plan);
-            CHECK((tw.ip_mask >> 1 & 1u) == (16 * (n / 7) <= l1d ? 1u : 0u));
+            CHECK((tw.ip_mask >> 1 & 1u) == (16 * (n / 4) <= l1d ? 1u : 0u));
         }
     }
 }

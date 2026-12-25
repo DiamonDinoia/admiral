@@ -49,9 +49,8 @@ struct offset_buffer {
 
 constexpr std::size_t kBelowFuse = 1048576;
 constexpr std::size_t kRect2M    = 2097152;
-constexpr std::size_t kNonPow2   = 2073600;
-constexpr std::size_t kAboveFuse = 8294400;
-
+constexpr std::size_t kNonPow2 = 1310720;   // 5 * 2^18
+constexpr std::size_t kAboveFuse = 7864320; // 15 * 2^19
 }
 
 TEST_CASE("four_step_large forward vs analytical (double)", "[large][fourstep][emu-skip]") {
@@ -312,6 +311,7 @@ TEST_CASE("2^24 impulse against the analytic spectrum, aligned out-of-place",
           "[large][fourstep]") {
     // Coverage stopped at 2^23. Two 256 MiB buffers is the whole budget, so the reference is
     // recomputed per element instead of materialized.
+    const admiral::detail::large_route_serial_override_scope pin(12 << 20, 0);
     constexpr std::size_t N = std::size_t{1} << 24;
     const std::size_t n0 = N / 3 + 11;
     offset_buffer<double> in(N, 0), out(N, 0);

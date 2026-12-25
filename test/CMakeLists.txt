@@ -11,7 +11,6 @@ set(ADM_TEST_SOURCES
     transforms/test_nd.cpp
     transforms/test_fct.cpp
     accuracy/test_sweeps.cpp
-    transforms/test_bluestein_band.cpp
     transforms/test_thread_request.cpp
     transforms/test_route_forced.cpp
     kernels/test_codelet.cpp
@@ -190,12 +189,6 @@ adm_add_test(test_ct_root_poison kernels/test_ct_root.cpp POISON ADM_CT_ROOT_POI
 # the binary exits nonzero; WILL_FAIL makes that the asserted outcome. No arch gate: the
 # sym dialect records nodes identically at every ISA, and the oracle bias is ISA-free.
 adm_add_test(test_dag_census_poison kernels/test_dag_census.cpp POISON ADM_DAG_TEST_POISON)
-
-# Positive control for the Bluestein band ceiling. Under ADM_BAND_TEST_POISON the test applies
-# the `<=` rule of fits_l3, so the edge at three pads == L3 fails and the binary exits nonzero;
-# WILL_FAIL makes that the asserted outcome. No arch gate: the rule is integer arithmetic.
-adm_add_test(test_bluestein_band_poison transforms/test_bluestein_band.cpp
-    POISON ADM_BAND_TEST_POISON)
 
 # Positive control for the explicit thread count. Under ADM_THREAD_REQUEST_POISON the test
 # expects the pools of the other build (threaded or serial), so its pool checks fail and the

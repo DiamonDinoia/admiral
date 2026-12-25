@@ -14,7 +14,6 @@
 #include <array>
 #include <complex>
 #include <cstddef>
-#include <limits>
 #include <vector>
 
 using namespace Catch::Matchers;
@@ -85,46 +84,6 @@ TEST_CASE("large-N round-trip (terminal DIF and deep Bluestein)", "[coverage][la
     }
 }
 
-// Above the probe floor, while three pads fit in the L3, the hardware alone admits the six-step
-// inner: 64-byte registers and an L3 shared by more than kDifL3MaxCores cores, or by an
-// unknown count. The rule takes the probed view, so synthetic topologies test each clause. Below
-// the floor nothing admits the six-step, and past the L3 the probed line decides.
-TEST_CASE("Bluestein inner route in the hardware band", "[bluestein][route]") {
-    using T = double;
-    using admiral::detail::bluestein_band_six_step;
-    using admiral::detail::bluestein_inner_six_step_admits;
-    using admiral::detail::cache_bytes;
-    using admiral::detail::kDifL3MaxCores;
-    using admiral::detail::large_route_serial_override_scope;
-    const auto domain = [](std::size_t cores) {
-        return cache_bytes{2 << 20, 32 << 20, cores, 32 << 10};
-    };
-    const std::size_t small = kDifL3MaxCores, large = kDifL3MaxCores + 1;
-    CHECK(bluestein_band_six_step(64, domain(large)));
-    CHECK(bluestein_band_six_step(64, domain(0)));
-    CHECK_FALSE(bluestein_band_six_step(64, domain(small)));
-    CHECK_FALSE(bluestein_band_six_step(64, domain(1)));
-    CHECK_FALSE(bluestein_band_six_step(32, domain(large)));
-    CHECK_FALSE(bluestein_band_six_step(32, domain(0)));
-    CHECK_FALSE(bluestein_band_six_step(16, domain(large)));
-
-    constexpr std::size_t elem = sizeof(std::complex<T>);
-    const auto& cc = admiral::detail::cpu_cache();
-    const bool six = bluestein_band_six_step(xsimd::batch<T>::arch_type::alignment(), cc);
-    constexpr std::size_t below = std::size_t{1} << 16, band = 200704; // 1 MiB; 448 x 448
-    std::size_t past = std::size_t{1} << 18;
-    while (3 * past * elem < cc.l3)
-        past *= 2;
-    for (const std::size_t line : {std::size_t{1} << 20, std::numeric_limits<std::size_t>::max()}) {
-        CAPTURE(line, cc.l3, cc.l3_phys_cores, six);
-        const large_route_serial_override_scope pin(line, 0);
-        CHECK_FALSE(bluestein_inner_six_step_admits<T>(below, cc));
-        if (3 * band * elem < cc.l3)
-            CHECK(bluestein_inner_six_step_admits<T>(band, cc) == six);
-        CHECK(bluestein_inner_six_step_admits<T>(past, cc) == (line < past * elem));
-    }
-}
-
 TEST_CASE("the Bluestein pad is the least 7-smooth multiple of 32 that holds the convolution",
           "[coverage][bluestein]") {
     const auto smooth = [](std::size_t p) {
@@ -145,35 +104,10 @@ TEST_CASE("the Bluestein pad is the least 7-smooth multiple of 32 that holds the
 TEST_CASE("Bluestein pad on the six-step delegate", "[coverage][large][bluestein]") {
     using T = double;
     using admiral::detail::bluestein_choose_pad;
-    using admiral::detail::bluestein_inner_six_step_admits;
     using admiral::detail::bluestein_plan;
-    using admiral::detail::plan_impl;
-    // The test binary and the library each hold their own cached probe line. Under load
-    // the two probes can disagree at pad 524288. Pin the line so both read the same value.
+    // Pads 1048576 and 802816: under this line the first takes the six-step and the second the dif
+    // chain. The route census pins both inner routes.
     const admiral::detail::large_route_serial_override_scope pin(12 << 20, 0);
-    // Outside the hardware band the inner FFT of the Bluestein plan uses the `route_kind` that a
-    // standalone plan of the pad length picks (six-step for `four_step_large`, serial when
-    // `false`). Inside it, above the probe floor while three pads fit in the L3, the next case
-    // holds.
-    const std::size_t l3 = admiral::detail::cpu_cache().l3;
-    const std::size_t floor =
-        admiral::detail::large_route_serial_min_bytes(sizeof(std::complex<T>));
-    // The last length makes three pads exceed the L3, so a host with a large L3 still runs one pad.
-    std::size_t ran = 0;
-    for (std::size_t n : {std::size_t{524287}, std::size_t{401407}, std::size_t{262143},
-                          std::size_t{393749}, l3 / (3 * sizeof(std::complex<T>)) + 1}) {
-        INFO("n=" << n << " pad=" << bluestein_choose_pad(n));
-        const std::size_t pad = bluestein_choose_pad(n), bytes = pad * sizeof(std::complex<T>);
-        if (bytes > floor && 3 * bytes < l3)
-            continue;
-        ++ran;
-        const bool plan_large =
-            std::string(plan_impl<T>(pad, true).route_name()) == std::string("four_step_large");
-        REQUIRE(bluestein_inner_six_step_admits<T>(pad, admiral::detail::cpu_cache()) ==
-                plan_large);
-    }
-    REQUIRE(ran > 0);
-
     for (std::size_t n : {std::size_t{524287}, std::size_t{401407}}) {
         INFO("n=" << n << " pad=" << bluestein_choose_pad(n));
         bluestein_plan<T> fwd(n, true), inv(n, false);
@@ -211,19 +145,21 @@ TEST_CASE("Bluestein pad on the six-step delegate", "[coverage][large][bluestein
     }
 }
 
-TEST_CASE("Public large gate requires a cycle-free split", "[coverage][large]") {
+TEST_CASE("Public large gate requires a large power of two or a balanced split",
+          "[coverage][large]") {
     using admiral::detail::plan_impl;
     // The route-name assertions read the fallback serial lines; the probed line is process
     // state this case must not see (W=16 f32 and SPR-class f64 probes can reject 32 MiB).
     const admiral::detail::large_route_serial_override_scope pin(12 << 20, (16 << 20) - 1);
     REQUIRE(std::string(plan_impl<double>(787500, true).route_name()) == "iterative_dif");
-    REQUIRE(std::string(plan_impl<double>(802816, true).route_name()) == "four_step_large");
+    REQUIRE(std::string(plan_impl<double>(917504, true).route_name()) == "iterative_dif");
+    REQUIRE(std::string(plan_impl<double>(1310720, true).route_name()) == "four_step_large");
     REQUIRE(std::string(plan_impl<double>(787500, true, 16).route_name()) == "iterative_dif");
     REQUIRE(std::string(plan_impl<double>(810000, true, 16).route_name()) == "four_step_large");
     REQUIRE(std::string(plan_impl<float>(4194304, true).route_name()) == "four_step_large");
     REQUIRE(std::string(plan_impl<float>(1048576, true).route_name()) == "iterative_dif");
 
-    for (std::size_t N : {std::size_t{787500}, std::size_t{802816}}) {
+    for (std::size_t N : {std::size_t{787500}, std::size_t{1310720}}) {
         INFO("N=" << N);
         const auto in = make_signal<double>(N);
         require_parseval<double>(in, round_trip_spectrum<double>(in), N);

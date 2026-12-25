@@ -524,6 +524,12 @@ TEST_CASE("serial four_step_large admission follows the injected line",
         REQUIRE(routes_large<double>(262144, 1));       // 4 MiB
         REQUIRE_FALSE(routes_large<float>(524288, 1));  // 4 MiB
         REQUIRE(routes_large<float>(1048576, 1));       // 8 MiB
+        // The shape: 2^18 (f64) or 2^20 (f32) divides the length, and a split exists.
+        REQUIRE(routes_large<double>(std::size_t{3} << 18, 1));
+        REQUIRE_FALSE(routes_large<double>(std::size_t{7} << 17, 1));
+        REQUIRE_FALSE(routes_large<double>(std::size_t{13} << 18, 1));
+        REQUIRE(routes_large<float>(std::size_t{3} << 20, 1));
+        REQUIRE_FALSE(routes_large<float>(std::size_t{7} << 19, 1));
     }
     REQUIRE(large_route_serial_override(16) == 0);
     REQUIRE(large_route_serial_override(8) == 0);
@@ -550,7 +556,7 @@ TEST_CASE("large-route serial probe: ladder and line", "[route][four_step_large]
     REQUIRE(line(0) == 2965820);  // half an octave below 4 MiB
     REQUIRE(line(1) == 5931641);  // [4, 8] MiB
     REQUIRE(line(2) == 11863283); // [8, 16] MiB
-    REQUIRE(line(3) == 32 * mib);
+    REQUIRE(line(3) == std::numeric_limits<std::size_t>::max());
     REQUIRE(large_route_serial_line(kLargeRouteProbeLadderF32, 2) == 23726566); // [16, 32] MiB
 
     // The rung for each verdict of the three. A win at the bottom rung alone moves nothing.
@@ -573,10 +579,14 @@ TEST_CASE("the serial large-route probe runs and answers inside its ladder envel
     const std::size_t line64 = plan_impl<double>::probe_large_route_serial();
     const std::size_t line32 = plan_impl<float>::probe_large_route_serial();
     CAPTURE(line64, line32);
-    REQUIRE(line64 >= kLargeRouteProbeLadderF64[0] / 2);
-    REQUIRE(line64 <= 2 * kLargeRouteProbeLadderF64[kLargeRouteProbeLadderCount - 1]);
-    REQUIRE(line32 >= kLargeRouteProbeLadderF32[0] / 2);
-    REQUIRE(line32 <= 2 * kLargeRouteProbeLadderF32[kLargeRouteProbeLadderCount - 1]);
+    const auto answer = [](std::size_t line, const std::size_t* ladder) {
+        for (std::size_t rung = 0; rung <= kLargeRouteProbeLadderCount; ++rung)
+            if (line == large_route_serial_line(ladder, rung))
+                return true;
+        return false;
+    };
+    REQUIRE(answer(line64, kLargeRouteProbeLadderF64));
+    REQUIRE(answer(line32, kLargeRouteProbeLadderF32));
 }
 
 #ifdef FE_OVERFLOW

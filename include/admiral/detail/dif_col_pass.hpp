@@ -200,13 +200,10 @@ template<typename T>
 }
 
 template<typename T, std::size_t IP, typename Mask>
-ADM_ALWAYS_INLINE ADM_FLATTEN void dif_col_piece_masked(const T* ccre,
-                                            const T* ccim,
-                                            T* chre, T* chim,
+ADM_ALWAYS_INLINE void dif_col_piece_masked(const T* ccre, const T* ccim, T* chre, T* chim,
                                             std::size_t l1, std::size_t ido, std::size_t B,
                                             std::size_t a, std::size_t b, std::size_t c,
-                                            const T* twre,
-                                            const T* twim, const Mask m) {
+                                            const T* twre, const T* twim, const Mask m) {
     using batch = xsimd::batch<T>;
     batch tr[IP], ti[IP];
     for (std::size_t j = 0; j < IP; ++j) {
@@ -241,11 +238,11 @@ ADM_ALWAYS_INLINE void dif_col_piece_first(const std::complex<T>* data,
 }
 
 template<typename T, bool Forward, std::size_t IP, bool HiHalf, typename Mask, typename AMask>
-ADM_ALWAYS_INLINE ADM_FLATTEN void dif_col_piece_first_masked(
-    const std::complex<T>* data, std::size_t axis_stride, T* chre,
-    T* chim, std::size_t l1, std::size_t ido, std::size_t B, std::size_t a,
-    std::size_t b, std::size_t c, const T* twre, const T* twim,
-    const Mask m, const AMask am) {
+ADM_ALWAYS_INLINE void
+dif_col_piece_first_masked(const std::complex<T>* data, std::size_t axis_stride, T* chre, T* chim,
+                           std::size_t l1, std::size_t ido, std::size_t B, std::size_t a,
+                           std::size_t b, std::size_t c, const T* twre, const T* twim, const Mask m,
+                           const AMask am) {
     using batch = xsimd::batch<T>;
     batch tr[IP], ti[IP];
     for (std::size_t j = 0; j < IP; ++j) {
@@ -278,10 +275,10 @@ ADM_ALWAYS_INLINE void dif_col_piece_last(const T* ccre, const T* ccim,
 }
 
 template<typename T, bool Forward, std::size_t IP, bool HiHalf, typename Mask, typename AMask>
-ADM_ALWAYS_INLINE ADM_FLATTEN void dif_col_piece_last_masked(
-    const T* ccre, const T* ccim, std::complex<T>* data,
-    std::size_t axis_stride, std::size_t l1, std::size_t B, std::size_t b, std::size_t c,
-    T scale_val, const Mask m, const AMask am) {
+ADM_ALWAYS_INLINE void
+dif_col_piece_last_masked(const T* ccre, const T* ccim, std::complex<T>* data,
+                          std::size_t axis_stride, std::size_t l1, std::size_t B, std::size_t b,
+                          std::size_t c, T scale_val, const Mask m, const AMask am) {
     using batch = xsimd::batch<T>;
     batch tr[IP], ti[IP];
     for (std::size_t j = 0; j < IP; ++j) {
@@ -410,15 +407,10 @@ template<typename T, typename F>
     return hit;
 }
 
-// Without ADM_FLATTEN gcc 14 calls the butterflies of radix 10, 15 and 25 out of line here, and
-// 1000 rows of 8 columns (f32) take 1.5 times as long. measured: SPR, 2026-12-24.
 template<typename T, std::size_t IP, std::size_t PW>
-ADM_FLATTEN
-ADM_NOINLINE void dif_col_tail_one_piece(const T* ccre, const T* ccim,
-                                         T* chre, T* chim,
+ADM_NOINLINE void dif_col_tail_one_piece(const T* ccre, const T* ccim, T* chre, T* chim,
                                          std::size_t l1, std::size_t ido, std::size_t B,
-                                         std::size_t c,
-                                         const T* twre, const T* twim) {
+                                         std::size_t c, const T* twre, const T* twim) {
     for (std::size_t b = 0; b < l1; ++b)
         for (std::size_t a = 0; a < ido; ++a)
             dif_col_piece<T, IP, PW>(ccre, ccim, chre, chim, l1, ido, B, a, b, c, twre,
@@ -426,12 +418,9 @@ ADM_NOINLINE void dif_col_tail_one_piece(const T* ccre, const T* ccim,
 }
 
 template<typename T, bool Forward, std::size_t IP, std::size_t PW>
-ADM_FLATTEN
-ADM_NOINLINE void dif_col_tail_first_one_piece(const std::complex<T>* data,
-                                               std::size_t axis_stride, T* chre,
-                                               T* chim, std::size_t l1,
-                                               std::size_t ido, std::size_t B, std::size_t c,
-                                               const T* twre,
+ADM_NOINLINE void dif_col_tail_first_one_piece(const std::complex<T>* data, std::size_t axis_stride,
+                                               T* chre, T* chim, std::size_t l1, std::size_t ido,
+                                               std::size_t B, std::size_t c, const T* twre,
                                                const T* twim) {
     for (std::size_t b = 0; b < l1; ++b)
         for (std::size_t a = 0; a < ido; ++a)
@@ -440,10 +429,7 @@ ADM_NOINLINE void dif_col_tail_first_one_piece(const std::complex<T>* data,
 }
 
 template<typename T, bool Forward, std::size_t IP, std::size_t PW>
-ADM_FLATTEN
-ADM_NOINLINE void dif_col_tail_last_one_piece(const T* ccre,
-                                              const T* ccim,
-                                              std::complex<T>* data,
+ADM_NOINLINE void dif_col_tail_last_one_piece(const T* ccre, const T* ccim, std::complex<T>* data,
                                               std::size_t axis_stride, std::size_t l1,
                                               std::size_t B, std::size_t c, T scale_val) {
     for (std::size_t b = 0; b < l1; ++b)

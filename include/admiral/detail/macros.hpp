@@ -20,6 +20,14 @@
 #define ADM_LAMBDA_ALWAYS_INLINE
 #endif
 
+// For the lambdas of the butterflies. gcc keeps some of them out of line without the mark. cl takes
+// about three times as long to build a codelet with it.
+#if defined(__GNUC__) || defined(__clang__)
+    #define ADM_BUTTERFLY_INLINE __attribute__((always_inline))
+#else
+    #define ADM_BUTTERFLY_INLINE
+#endif
+
 #if defined(__GNUC__) || defined(__clang__)
 #define ADM_FLATTEN __attribute__((flatten))
 #else
@@ -48,6 +56,13 @@
 #define ADM_HOT __attribute__((hot))
 #else
 #define ADM_HOT
+#endif
+
+// Loads the cache line of p ahead of its use. Without a builtin it does nothing.
+#if defined(__GNUC__) || defined(__clang__)
+    #define ADM_PREFETCH(p) __builtin_prefetch(p)
+#else
+    #define ADM_PREFETCH(p) static_cast<void>(p)
 #endif
 
 #if defined(_MSC_VER) && !defined(__clang__)

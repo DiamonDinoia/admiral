@@ -741,6 +741,9 @@ void dif_pass_first_impl(const std::complex<T>* data,
         poet::static_for<0, IP>([&](const auto j) ADM_LAMBDA_ALWAYS_INLINE { roff[j] = j * ido; });
         // PWc columns from column aa. PWc == 1 is the scalar.
         const auto columns = [&](auto PWc, std::size_t aa) ADM_LAMBDA_ALWAYS_INLINE {
+            // GCC keeps a pointer on the stack for each of the 5 x IP streams of a loop whose index
+            // it can follow. That is 100 instructions and 5% at 256 (f32, SPR).
+            value_barrier(aa);
             constexpr std::size_t PW = PWc.value;
             using V = sized_piece_t<T, PW>;
             const auto load_in = [&](const auto j, V& lr, V& li) ADM_LAMBDA_ALWAYS_INLINE {

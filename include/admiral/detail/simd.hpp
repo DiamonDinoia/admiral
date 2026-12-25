@@ -53,6 +53,8 @@ ADM_COMPAT_INLINE void value_barrier(T& v) noexcept {
         for (auto& e : v) value_barrier(e);
     } else if constexpr (reg_barrier<T>::value) {
         xsimd::kernel::detail::reassociation_barrier(v, "scaled loads and error-free transforms");
+    } else if constexpr (std::is_integral_v<T>) {
+        __asm__ __volatile__("" : "+r"(v));
     } else {
         __asm__ __volatile__("" : "+m"(v));
     }

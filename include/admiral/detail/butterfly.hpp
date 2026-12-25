@@ -29,7 +29,7 @@ ADM_ALWAYS_INLINE void radix_sym_dft(const V (&xr)[IP],
     constexpr std::size_t H = (IP - 1) / 2;
     constexpr std::size_t HA = H + 1;
     V ar[HA], ai[HA], dr[HA], di[HA];
-    poet::static_for<1, H + 1>([&](const auto m) {
+    poet::static_for<1, H + 1>([&](const auto m) ADM_BUTTERFLY_INLINE {
         constexpr std::size_t mc = IP - m;
         ar[m] = xr[m] + xr[mc];
         ai[m] = xi[m] + xi[mc];
@@ -38,15 +38,15 @@ ADM_ALWAYS_INLINE void radix_sym_dft(const V (&xr)[IP],
     });
     {
         V sr = xr[0], si = xi[0];
-        poet::static_for<1, H + 1>([&](const auto m) {
+        poet::static_for<1, H + 1>([&](const auto m) ADM_BUTTERFLY_INLINE {
             sr = sr + ar[m];
             si = si + ai[m];
         });
         emit(IC<0>{}, sr, si);
     }
-    const auto radix_sym_row = [&](const auto k) {
+    const auto radix_sym_row = [&](const auto k) ADM_BUTTERFLY_INLINE {
         V PR = xr[0], PI = xi[0], QR = V(T(0)), QI = V(T(0));
-        poet::static_for<1, H + 1>([&](const auto m) {
+        poet::static_for<1, H + 1>([&](const auto m) ADM_BUTTERFLY_INLINE {
             constexpr auto w =
                 ct_sincos_turns<ct_real_t<T>>(false, IC<(m * k) % IP>{}, IP);
             PR = piece_fma(V(static_cast<T>(w.c)), ar[m], PR);
@@ -62,11 +62,11 @@ ADM_ALWAYS_INLINE void radix_sym_dft(const V (&xr)[IP],
         // Single-transform call: pack two k rows, [re, im, re, im], in one vector.
         // The pair sum/diff of the conjugate rows comes from one packed add and
         // one packed sub of the shared P and Q accumulators.
-        poet::static_for<0, H / 2>([&](const auto p) {
+        poet::static_for<0, H / 2>([&](const auto p) ADM_BUTTERFLY_INLINE {
             constexpr auto k1 = p * 2 + 1;
             constexpr auto k2 = p * 2 + 2;
             P4 vp(xr[0], xi[0], xr[0], xi[0]), vq(T(0));
-            poet::static_for<1, H + 1>([&](const auto m) {
+            poet::static_for<1, H + 1>([&](const auto m) ADM_BUTTERFLY_INLINE {
                 constexpr auto w1 =
                     ct_sincos_turns<ct_real_t<T>>(false, IC<(m * k1) % IP>{}, IP);
                 constexpr auto w2 =
@@ -87,10 +87,10 @@ ADM_ALWAYS_INLINE void radix_sym_dft(const V (&xr)[IP],
             emit(IC<IP - k2>{}, mo[2], mo[3]);
         });
         if constexpr (H % 2 == 1) {
-            poet::static_for<H, H + 1>([&](const auto k) { radix_sym_row(k); });
+            poet::static_for<H, H + 1>(radix_sym_row);
         }
     } else {
-        poet::static_for<1, H + 1>([&](const auto k) { radix_sym_row(k); });
+        poet::static_for<1, H + 1>(radix_sym_row);
     }
 }
 
@@ -120,21 +120,21 @@ ADM_ALWAYS_INLINE void pfa_dif_butterfly(const V (&tr)[N1 * N2],
     static_assert(std::gcd(N1, N2) == 1, "PFA requires coprime factors");
 
     V ar[N1][N2], ai[N1][N2];
-    poet::static_for<0, N2>([&](const auto n2) {
+    poet::static_for<0, N2>([&](const auto n2) ADM_BUTTERFLY_INLINE {
         V br[N1], bi[N1];
-        poet::static_for<0, N1>([&](const auto n1) {
+        poet::static_for<0, N1>([&](const auto n1) ADM_BUTTERFLY_INLINE {
             constexpr std::size_t src = IC<(n1 * N2 + n2 * N1) % IP>{};
             br[n1] = tr[src];
             bi[n1] = ti[src];
         });
-        sub_dft<T, N1>(br, bi, [&](auto K1, V yr, V yi) {
+        sub_dft<T, N1>(br, bi, [&](auto K1, V yr, V yi) ADM_BUTTERFLY_INLINE {
             ar[K1][n2] = yr;
             ai[K1][n2] = yi;
         });
     });
 
-    poet::static_for<0, N1>([&](const auto k1) {
-        sub_dft<T, N2>(ar[k1], ai[k1], [&](const auto k2, V yr, V yi) {
+    poet::static_for<0, N1>([&](const auto k1) ADM_BUTTERFLY_INLINE {
+        sub_dft<T, N2>(ar[k1], ai[k1], [&](const auto k2, V yr, V yi) ADM_BUTTERFLY_INLINE {
             constexpr auto out = crt_index<N1, N2, k1, k2>;
             static_assert(out < IP, "CRT index must exist for coprime N1,N2");
             emit(IC<out>{}, yr, yi);
@@ -199,7 +199,7 @@ ADM_ALWAYS_INLINE void sr_dif_butterfly(const V (&xr)[IP], const V (&xi)[IP], Em
     constexpr std::size_t Q = IP / 4;
     {
         V er[H], ei[H];
-        poet::static_for<0, H>([&](const auto n) {
+        poet::static_for<0, H>([&](const auto n) ADM_BUTTERFLY_INLINE {
             er[n] = xr[n] + xr[n + H];
             ei[n] = xi[n] + xi[n + H];
         });
@@ -207,14 +207,14 @@ ADM_ALWAYS_INLINE void sr_dif_butterfly(const V (&xr)[IP], const V (&xi)[IP], Em
             emit(IC<0>{}, er[0] + er[1], ei[0] + ei[1]);
             emit(IC<2>{}, er[0] - er[1], ei[0] - ei[1]);
         } else {
-            sr_dif_butterfly<T, H, V>(er, ei, [&](auto Kc, V yr, V yi) {
+            sr_dif_butterfly<T, H, V>(er, ei, [&](auto Kc, V yr, V yi) ADM_BUTTERFLY_INLINE {
                 emit(IC<2 * Kc>{}, yr, yi);
             });
         }
     }
     {
         V ur[Q], ui[Q], vr[Q], vi[Q];
-        poet::static_for<0, Q>([&](const auto n) {
+        poet::static_for<0, Q>([&](const auto n) ADM_BUTTERFLY_INLINE {
             constexpr std::size_t e3 = IC<3 * n>{};
             const V pr = xr[n] - xr[n + H];
             const V pi = xi[n] - xi[n + H];
@@ -236,10 +236,10 @@ ADM_ALWAYS_INLINE void sr_dif_butterfly(const V (&xr)[IP], const V (&xi)[IP], Em
             emit(IC<3>{}, vr[0] + vr[1], vi[0] + vi[1]);
             emit(IC<7>{}, vr[0] - vr[1], vi[0] - vi[1]);
         } else {
-            sr_dif_butterfly<T, Q, V>(ur, ui, [&](auto M, V yr, V yi) {
+            sr_dif_butterfly<T, Q, V>(ur, ui, [&](auto M, V yr, V yi) ADM_BUTTERFLY_INLINE {
                 emit(IC<4 * M + 1>{}, yr, yi);
             });
-            sr_dif_butterfly<T, Q, V>(vr, vi, [&](auto M, V yr, V yi) {
+            sr_dif_butterfly<T, Q, V>(vr, vi, [&](auto M, V yr, V yi) ADM_BUTTERFLY_INLINE {
                 emit(IC<4 * M + 3>{}, yr, yi);
             });
         }
@@ -264,23 +264,23 @@ ADM_ALWAYS_INLINE void pow2_dif_butterfly(const V (&xr)[IP],
         constexpr std::size_t H = IP / 2;
         {
             V er[H], ei[H];
-            poet::static_for<0, H>([&](const auto n) {
+            poet::static_for<0, H>([&](const auto n) ADM_BUTTERFLY_INLINE {
                 er[n] = xr[n] + xr[n + H];
                 ei[n] = xi[n] + xi[n + H];
             });
-            pow2_dif_butterfly<T, H, V>(er, ei, [&](auto Kc, V yr, V yi) {
+            pow2_dif_butterfly<T, H, V>(er, ei, [&](auto Kc, V yr, V yi) ADM_BUTTERFLY_INLINE {
                 emit(IC<2 * Kc>{}, yr, yi);
             });
         }
         {
             V fr[H], fi[H];
-            poet::static_for<0, H>([&](const auto n) {
+            poet::static_for<0, H>([&](const auto n) ADM_BUTTERFLY_INLINE {
                 auto [tr, ti] = apply_stage_twiddle<T, IP, n, V>(
                     xr[n] - xr[n + H], xi[n] - xi[n + H]);
                 fr[n] = tr;
                 fi[n] = ti;
             });
-            pow2_dif_butterfly<T, H, V>(fr, fi, [&](auto Kc, V yr, V yi) {
+            pow2_dif_butterfly<T, H, V>(fr, fi, [&](auto Kc, V yr, V yi) ADM_BUTTERFLY_INLINE {
                 emit(IC<2 * Kc + 1>{}, yr, yi);
             });
         }
@@ -296,21 +296,21 @@ ADM_ALWAYS_INLINE void ct_dif_butterfly(const V (&tr)[N1 * N2],
                   "ct_dif_butterfly: both factors must be odd radices >= 3");
 
     V ar[N1][N2], ai[N1][N2];
-    poet::static_for<0, N2>([&](const auto n2) {
+    poet::static_for<0, N2>([&](const auto n2) ADM_BUTTERFLY_INLINE {
         V br[N1], bi[N1];
-        poet::static_for<0, N1>([&](const auto n1) {
+        poet::static_for<0, N1>([&](const auto n1) ADM_BUTTERFLY_INLINE {
             br[n1] = tr[n1 * N2 + n2];
             bi[n1] = ti[n1 * N2 + n2];
         });
-        radix_sym_dft<T, N1>(br, bi, [&](const auto r, V yr, V yi) {
+        radix_sym_dft<T, N1>(br, bi, [&](const auto r, V yr, V yi) ADM_BUTTERFLY_INLINE {
             const auto [fr, fi] = apply_stage_twiddle<T, IP, r * n2, V>(yr, yi);
             ar[r][n2] = fr;
             ai[r][n2] = fi;
         });
     });
 
-    poet::static_for<0, N1>([&](const auto r) {
-        radix_sym_dft<T, N2>(ar[r], ai[r], [&](const auto k2, V yr, V yi) {
+    poet::static_for<0, N1>([&](const auto r) ADM_BUTTERFLY_INLINE {
+        radix_sym_dft<T, N2>(ar[r], ai[r], [&](const auto k2, V yr, V yi) ADM_BUTTERFLY_INLINE {
             emit(IC<k2 * N1 + r>{}, yr, yi);
         });
     });
@@ -335,9 +335,9 @@ ADM_ALWAYS_INLINE void dif_butterfly(const V (&tr)[IP],
     } else if constexpr (IP >= 4 && detail::has_single_bit(IP)) {
         pow2_dif_butterfly<T, IP>(tr, ti, std::forward<Emit>(emit));
     } else {
-        poet::static_for<0, IP>([&](const auto k) {
+        poet::static_for<0, IP>([&](const auto k) ADM_BUTTERFLY_INLINE {
             V sr = tr[0], si = ti[0];
-            poet::static_for<1, IP>([&](const auto jj) {
+            poet::static_for<1, IP>([&](const auto jj) ADM_BUTTERFLY_INLINE {
                 constexpr auto w = ct_sincos_turns<ct_real_t<T>>(true, IC<jj * k>{}, IP);
                 sr = piece_fnma(V(static_cast<T>(w.s)), ti[jj],
                                 piece_fma(V(static_cast<T>(w.c)), tr[jj], sr));
@@ -517,17 +517,17 @@ ADM_ALWAYS_INLINE void r2c_small_fold(const T (&c)[M], T& re, T& im) {
     re = c[M - 1];
     im = T(0);
     if constexpr (M > 1) {
-    poet::static_for<0, M - 1>([&](auto P) {
-        auto [tr, ti] = apply_stage_twiddle<T, R, K % R, T>(re, im);
-        constexpr root_form form = ct_root<K % R, R, true>();
-        constexpr bool quarter = form == root_form::neg_i || form == root_form::pos_i;
-        if constexpr (P == 0 && quarter) {
-            re = c[M - 2 - P];
-        } else {
-            re = tr + c[M - 2 - P];
-        }
-        im = ti;
-    });
+        poet::static_for<0, M - 1>([&](auto P) ADM_BUTTERFLY_INLINE {
+            auto [tr, ti] = apply_stage_twiddle<T, R, K % R, T>(re, im);
+            constexpr root_form form = ct_root<K % R, R, true>();
+            constexpr bool quarter = form == root_form::neg_i || form == root_form::pos_i;
+            if constexpr (P == 0 && quarter) {
+                re = c[M - 2 - P];
+            } else {
+                re = tr + c[M - 2 - P];
+            }
+            im = ti;
+        });
     }
 }
 
@@ -544,9 +544,9 @@ ADM_ALWAYS_INLINE void r2c_small_odd(const T* d, std::complex<T>* out) {
         constexpr std::size_t NE = (H + 1) / 2;
         constexpr std::size_t NO = H / 2;
         T ea[NE], fa[NO];
-        poet::static_for<0, NE>([&](auto I) { ea[I] = d[2 * I]; });
-        poet::static_for<0, NO>([&](auto I) { fa[I] = d[2 * I + 1]; });
-        poet::static_for<1, H + 1>([&](auto Kc) {
+        poet::static_for<0, NE>([&](auto I) ADM_BUTTERFLY_INLINE { ea[I] = d[2 * I]; });
+        poet::static_for<0, NO>([&](auto I) ADM_BUTTERFLY_INLINE { fa[I] = d[2 * I + 1]; });
+        poet::static_for<1, H + 1>([&](auto Kc) ADM_BUTTERFLY_INLINE {
             if constexpr (Kc % 2 == 1) {
                 constexpr std::size_t K = Kc;
                 T er, ei, fr, fi;
@@ -573,16 +573,17 @@ ADM_ALWAYS_INLINE void r2c_small_strided(const T* in, std::complex<T>* out) {
     constexpr std::size_t H = N / 2;
     if constexpr (N % 2 == 1) {
         T tr[N], ti[N];
-        poet::static_for<0, N>([&](auto J) {
+        poet::static_for<0, N>([&](auto J) ADM_BUTTERFLY_INLINE {
             tr[J] = in[J];
             ti[J] = T(0);
         });
-        dif_butterfly<T, N, T>(tr, ti, [&](auto K, T re, T im) {
-            if constexpr (K <= N / 2) out[K * Stride] = std::complex<T>(re, im);
+        dif_butterfly<T, N, T>(tr, ti, [&](auto K, T re, T im) ADM_BUTTERFLY_INLINE {
+            if constexpr (K <= N / 2)
+                out[K * Stride] = std::complex<T>(re, im);
         });
     } else {
         T s[H], d[H];
-        poet::static_for<0, H>([&](auto J) {
+        poet::static_for<0, H>([&](auto J) ADM_BUTTERFLY_INLINE {
             s[J] = in[J] + in[J + H];
             d[J] = in[J] - in[J + H];
         });
@@ -609,12 +610,13 @@ void r2c_small(const T* in, std::complex<T>* out) {
         r2c_small_strided<N, T, 1>(in, out);
     } else {
         T tr[N], ti[N];
-        poet::static_for<0, N>([&](auto J) {
+        poet::static_for<0, N>([&](auto J) ADM_BUTTERFLY_INLINE {
             tr[J] = in[J];
             ti[J] = T(0);
         });
-        dif_butterfly<T, N, T>(tr, ti, [&](auto K, T re, T im) {
-            if constexpr (K <= N / 2) out[K] = std::complex<T>(re, im);
+        dif_butterfly<T, N, T>(tr, ti, [&](auto K, T re, T im) ADM_BUTTERFLY_INLINE {
+            if constexpr (K <= N / 2)
+                out[K] = std::complex<T>(re, im);
         });
     }
 }
@@ -625,14 +627,17 @@ void r2c_small(const T* in, std::complex<T>* out) {
 template<std::size_t N, typename T>
 void c2r_small(const std::complex<T>* in, T* out) {
     T tr[N], ti[N];
-    poet::static_for<0, N>([&](auto J) {
+    poet::static_for<0, N>([&](auto J) ADM_BUTTERFLY_INLINE {
         constexpr std::size_t k = J <= N / 2 ? static_cast<std::size_t>(J) : N - J;
-        if constexpr (k == 0 || 2 * k == N) tr[J] = T(0);
-        else if constexpr (J <= N / 2) tr[J] = in[k].imag();
-        else tr[J] = -in[k].imag();
+        if constexpr (k == 0 || 2 * k == N)
+            tr[J] = T(0);
+        else if constexpr (J <= N / 2)
+            tr[J] = in[k].imag();
+        else
+            tr[J] = -in[k].imag();
         ti[J] = in[k].real();
     });
-    dif_butterfly<T, N, T>(tr, ti, [&](auto K, T, T im) { out[K] = im; });
+    dif_butterfly<T, N, T>(tr, ti, [&](auto K, T, T im) ADM_BUTTERFLY_INLINE { out[K] = im; });
 }
 
 // A c2r codelet on the spectrum times s. The scale goes first: at s = 1 / n, a bin near the
@@ -656,11 +661,11 @@ ADM_ALWAYS_INLINE void c2c_small_fold(const T (&cr)[M], const T (&ci)[M], T& re,
     re = cr[M - 1];
     im = ci[M - 1];
     if constexpr (M > 1) {
-    poet::static_for<0, M - 1>([&](auto P) {
-        auto [tr, ti] = apply_stage_twiddle<T, R, K % R, T>(re, im);
-        re = tr + cr[M - 2 - P];
-        im = ti + ci[M - 2 - P];
-    });
+        poet::static_for<0, M - 1>([&](auto P) ADM_BUTTERFLY_INLINE {
+            auto [tr, ti] = apply_stage_twiddle<T, R, K % R, T>(re, im);
+            re = tr + cr[M - 2 - P];
+            im = ti + ci[M - 2 - P];
+        });
     }
 }
 
@@ -674,11 +679,11 @@ ADM_ALWAYS_INLINE void c2c_small_fold_unit(const T* cr, const T* ci, T& re, T& i
     re = *--rp;
     im = *--ip;
     if constexpr (M > 1) {
-    poet::static_for<0, M - 1>([&](auto) {
-        auto [tr, ti] = apply_stage_twiddle<T, R, K % R, T>(re, im);
-        re = tr + *--rp;
-        im = ti + *--ip;
-    });
+        poet::static_for<0, M - 1>([&](auto) ADM_BUTTERFLY_INLINE {
+            auto [tr, ti] = apply_stage_twiddle<T, R, K % R, T>(re, im);
+            re = tr + *--rp;
+            im = ti + *--ip;
+        });
     }
 }
 
@@ -693,15 +698,15 @@ ADM_ALWAYS_INLINE void c2c_small_odd(const T* dr, const T* di, Emit&& emit) {
     constexpr std::size_t NE = (H + 1) / 2;
     constexpr std::size_t NO = H / 2;
     T er[NE], ei[NE], fr[NO], fi[NO];
-    poet::static_for<0, NE>([&](auto I) {
+    poet::static_for<0, NE>([&](auto I) ADM_BUTTERFLY_INLINE {
         er[I] = dr[2 * I];
         ei[I] = di[2 * I];
     });
-    poet::static_for<0, NO>([&](auto I) {
+    poet::static_for<0, NO>([&](auto I) ADM_BUTTERFLY_INLINE {
         fr[I] = dr[2 * I + 1];
         fi[I] = di[2 * I + 1];
     });
-    poet::static_for<1, 2 * H>([&](auto Kc) {
+    poet::static_for<1, 2 * H>([&](auto Kc) ADM_BUTTERFLY_INLINE {
         if constexpr (Kc % 2 == 1 && (H % 2 == 1 || Kc < H)) {
             constexpr std::size_t K = Kc;
             T ar, ai, br, bi;
@@ -732,17 +737,17 @@ ADM_ALWAYS_INLINE void c2c_small_strided(const std::complex<T>* x, Emit&& emit) 
     static_assert(N >= 2, "c2c_small_strided: N must be at least 2");
     if constexpr (N % 2 == 1) {
         T tr[N], ti[N];
-        poet::static_for<0, N>([&](auto J) {
+        poet::static_for<0, N>([&](auto J) ADM_BUTTERFLY_INLINE {
             tr[J] = Swap ? x[J].imag() : x[J].real();
             ti[J] = Swap ? x[J].real() : x[J].imag();
         });
-        dif_butterfly<T, N, T>(tr, ti, [&](auto K, T re, T im) {
+        dif_butterfly<T, N, T>(tr, ti, [&](auto K, T re, T im) ADM_BUTTERFLY_INLINE {
             emit(IC<K * Stride>{}, re, im);
         });
     } else {
         constexpr std::size_t H = N / 2;
         T sr[H], si[H], dr[H], di[H];
-        poet::static_for<0, H>([&](auto J) {
+        poet::static_for<0, H>([&](auto J) ADM_BUTTERFLY_INLINE {
             const T ar = Swap ? x[J].imag() : x[J].real();
             const T br = Swap ? x[J + H].imag() : x[J + H].real();
             const T ai = Swap ? x[J].real() : x[J].imag();
@@ -759,13 +764,15 @@ ADM_ALWAYS_INLINE void c2c_small_strided(const std::complex<T>* x, Emit&& emit) 
             // The sums half runs before the odd half, so no sum value is live across the odd
             // units. All input loads ran in the pair loop above, so the emit may alias `x`.
             std::complex<T> s[H];
-            poet::static_for<0, H>([&](auto J) { s[J] = std::complex<T>(sr[J], si[J]); });
+            poet::static_for<0, H>(
+                [&](auto J) ADM_BUTTERFLY_INLINE { s[J] = std::complex<T>(sr[J], si[J]); });
             c2c_small_strided<H, T, 2 * Stride, false>(s, emit);
             c2c_small_odd<H, T, Stride>(dr, di, emit);
         } else {
             c2c_small_odd<H, T, Stride>(dr, di, emit);
             std::complex<T> s[H];
-            poet::static_for<0, H>([&](auto J) { s[J] = std::complex<T>(sr[J], si[J]); });
+            poet::static_for<0, H>(
+                [&](auto J) ADM_BUTTERFLY_INLINE { s[J] = std::complex<T>(sr[J], si[J]); });
             c2c_small_strided<H, T, 2 * Stride, false>(s, emit);
         }
     }
@@ -791,7 +798,7 @@ template<std::size_t N, typename T>
 template<std::size_t N, typename T, bool Forward>
 void c2c_small(const std::complex<T>* src, std::complex<T>* dst) {
     if constexpr (use_c2c_pairs<N, T>()) {
-        auto emit = [&](auto K, T re, T im) {
+        auto emit = [&](auto K, T re, T im) ADM_BUTTERFLY_INLINE {
             dst[K] = Forward ? std::complex<T>(re, im) : std::complex<T>(im, re);
         };
         c2c_small_strided<N, T, 1, !Forward>(src, emit);
@@ -800,16 +807,16 @@ void c2c_small(const std::complex<T>* src, std::complex<T>* dst) {
             std::copy_n(src, N, dst);
         }
         T tr[N], ti[N];
-        poet::static_for<0, N>([&](auto J) {
+        poet::static_for<0, N>([&](auto J) ADM_BUTTERFLY_INLINE {
             tr[J] = Forward ? dst[J].real() : dst[J].imag();
             ti[J] = Forward ? dst[J].imag() : dst[J].real();
         });
         if constexpr (use_scalar_staged<T, N>()) {
-            scalar_staged_dif<T, N>(tr, ti, [&](auto K, T re, T im) {
+            scalar_staged_dif<T, N>(tr, ti, [&](auto K, T re, T im) ADM_BUTTERFLY_INLINE {
                 dst[K] = Forward ? std::complex<T>(re, im) : std::complex<T>(im, re);
             });
         } else {
-            dif_butterfly<T, N, T>(tr, ti, [&](auto K, T re, T im) {
+            dif_butterfly<T, N, T>(tr, ti, [&](auto K, T re, T im) ADM_BUTTERFLY_INLINE {
                 dst[K] = Forward ? std::complex<T>(re, im) : std::complex<T>(im, re);
             });
         }

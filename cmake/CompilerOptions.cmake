@@ -12,6 +12,14 @@ if(MSVC)
     target_compile_options(admiral_optimization_flags INTERFACE /bigobj)
 endif()
 
+# gcc 15.0 to 15.2 vectorizes a scalar codelet into wrong add and subtract pairs: its pattern search
+# takes a permutation for an operation (GCC PR 124802, fixed in 15.3). The loop vectorizer uses the
+# same search, so both vectorizers are off. The kernels use xsimd and do not need them.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15
+   AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15.3)
+    target_compile_options(admiral_optimization_flags INTERFACE -fno-tree-vectorize)
+endif()
+
 add_library(admiral_fast_math_flags INTERFACE)
 if(ADM_USE_FAST_MATH)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

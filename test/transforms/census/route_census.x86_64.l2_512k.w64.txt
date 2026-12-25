@@ -5,7 +5,7 @@
 # threaded_bytes nt=8 f64=262144 f32=185363
 # view l2_512k
 # large sizes
-f32 n=1048576 iterative_dif dif=8,16,32,8,32 nt=1
+f32 n=1048576 iterative_dif dif=8,8,8,8,8,32 nt=1
 f32 n=1048576 nt=2 est four_step_large split=1024x1024 nt=2
 f32 n=1048576 nt=2 fast four_step_large split=1024x1024 nt=2
 f32 n=1048576 nt=8 est four_step_large split=1024x1024 nt=8
@@ -15,16 +15,16 @@ f64 n=1048576 nt=2 est four_step_large split=1024x1024 nt=2
 f64 n=1048576 nt=2 fast four_step_large split=1024x1024 nt=2
 f64 n=1048576 nt=8 est four_step_large split=1024x1024 nt=8
 f64 n=1048576 nt=8 fast four_step_large split=1024x1024 nt=8
-f32 n=786432 iterative_dif dif=16,16,32,3,32 nt=1
-f64 n=786432 iterative_dif dif=16,16,32,3,32 nt=1
-f32 n=917504 iterative_dif dif=7,16,32,8,32 nt=1
+f32 n=786432 iterative_dif dif=8,8,16,3,8,32 nt=1
+f64 n=786432 iterative_dif dif=8,8,8,16,3,32 nt=1
+f32 n=917504 iterative_dif dif=8,8,8,7,8,32 nt=1
 f64 n=917504 four_step_large split=256x3584 nt=1
-f64 n=917504 nt=2 est iterative_dif dif=16,16,16,7,32 nt=1
-f64 n=917504 nt=2 fast iterative_dif dif=16,16,16,7,32 nt=1
-f64 n=917504 nt=8 est iterative_dif dif=16,16,16,7,32 nt=1
-f64 n=917504 nt=8 fast iterative_dif dif=16,16,16,7,32 nt=1
-f32 n=655360 iterative_dif dif=8,10,32,8,32 nt=1
-f64 n=655360 iterative_dif dif=8,16,16,10,32 nt=1
+f64 n=917504 nt=2 est iterative_dif dif=8,8,8,8,7,32 nt=1
+f64 n=917504 nt=2 fast iterative_dif dif=8,8,8,8,7,32 nt=1
+f64 n=917504 nt=8 est iterative_dif dif=8,8,8,8,7,32 nt=1
+f64 n=917504 nt=8 fast iterative_dif dif=8,8,8,8,7,32 nt=1
+f32 n=655360 iterative_dif dif=8,8,8,8,10,16 nt=1
+f64 n=655360 iterative_dif dif=4,8,8,8,10,32 nt=1
 f32 n=2097152 four_step_large split=1024x2048 nt=1
 f32 n=2097152 nt=2 est four_step_large split=1024x2048 nt=2
 f32 n=2097152 nt=2 fast four_step_large split=1024x2048 nt=2
@@ -55,12 +55,12 @@ f64 n=16777216 nt=2 est four_step_large split=4096x4096 nt=2
 f64 n=16777216 nt=2 fast four_step_large split=4096x4096 nt=2
 f64 n=16777216 nt=8 est four_step_large split=4096x4096 nt=8
 f64 n=16777216 nt=8 fast four_step_large split=4096x4096 nt=8
-f32 n=1572864 iterative_dif dif=8,16,32,3,8,16 nt=1
+f32 n=1572864 iterative_dif dif=8,8,8,8,3,8,16 nt=1
 f64 n=1572864 four_step_large split=512x3072 nt=1
-f64 n=1572864 nt=2 est iterative_dif dif=16,16,16,3,4,32 nt=1
-f64 n=1572864 nt=2 fast iterative_dif dif=16,16,16,3,4,32 nt=1
-f64 n=1572864 nt=8 est iterative_dif dif=16,16,16,3,4,32 nt=1
-f64 n=1572864 nt=8 fast iterative_dif dif=16,16,16,3,4,32 nt=1
+f64 n=1572864 nt=2 est iterative_dif dif=8,8,8,8,3,4,32 nt=1
+f64 n=1572864 nt=2 fast iterative_dif dif=8,8,8,8,3,4,32 nt=1
+f64 n=1572864 nt=8 est iterative_dif dif=8,8,8,8,3,4,32 nt=1
+f64 n=1572864 nt=8 fast iterative_dif dif=8,8,8,8,3,4,32 nt=1
 f32 n=20736 iterative_dif dif=8,9,9,32 nt=1
 f64 n=20736 iterative_dif dif=8,9,9,32 nt=1
 f64 n=20736 nt=2 est four_step_large split=144x144 nt=2
@@ -129,7 +129,7 @@ f32 n=262144 nt=2 est four_step_large split=512x512 nt=2
 f32 n=262144 nt=2 fast four_step_large split=512x512 nt=2
 f32 n=262144 nt=8 est four_step_large split=512x512 nt=8
 f32 n=262144 nt=8 fast four_step_large split=512x512 nt=8
-f64 n=262144 iterative_dif dif=16,16,32,32 nt=1
+f64 n=262144 iterative_dif dif=8,8,8,16,32 nt=1
 f64 n=262144 nt=2 est four_step_large split=512x512 nt=2
 f64 n=262144 nt=2 fast four_step_large split=512x512 nt=2
 f64 n=262144 nt=8 est four_step_large split=512x512 nt=8
@@ -155,17 +155,17 @@ f64 n=1953125 nt=2 fast four_step_large split=625x3125 nt=2
 f64 n=1953125 nt=8 est four_step_large split=625x3125 nt=8
 f64 n=1953125 nt=8 fast four_step_large split=625x3125 nt=8
 f32 n=3628800 four_step_large split=720x5040 nt=1
-f32 n=3628800 nt=2 est iterative_dif dif=5,7,8,10,9,9,16 nt=1
-f32 n=3628800 nt=2 fast iterative_dif dif=5,7,8,10,9,9,16 nt=1
-f32 n=3628800 nt=8 est iterative_dif dif=5,7,8,10,9,9,16 nt=1
-f32 n=3628800 nt=8 fast iterative_dif dif=5,7,8,10,9,9,16 nt=1
+f32 n=3628800 nt=2 est iterative_dif dif=5,7,8,9,9,10,16 nt=1
+f32 n=3628800 nt=2 fast iterative_dif dif=5,7,8,9,9,10,16 nt=1
+f32 n=3628800 nt=8 est iterative_dif dif=5,7,8,9,9,10,16 nt=1
+f32 n=3628800 nt=8 fast iterative_dif dif=5,7,8,9,9,10,16 nt=1
 f64 n=3628800 four_step_large split=720x5040 nt=1
-f64 n=3628800 nt=2 est iterative_dif dif=8,10,10,9,7,9,8 nt=1
-f64 n=3628800 nt=2 fast iterative_dif dif=8,10,10,9,7,9,8 nt=1
-f64 n=3628800 nt=8 est iterative_dif dif=8,10,10,9,7,9,8 nt=1
-f64 n=3628800 nt=8 fast iterative_dif dif=8,10,10,9,7,9,8 nt=1
-f32 n=3407872 iterative_dif dif=16,16,32,13,32 nt=1
-f64 n=3407872 iterative_dif dif=16,16,32,13,32 nt=1
+f64 n=3628800 nt=2 est iterative_dif dif=4,7,9,9,10,10,16 nt=1
+f64 n=3628800 nt=2 fast iterative_dif dif=4,7,9,9,10,10,16 nt=1
+f64 n=3628800 nt=8 est iterative_dif dif=4,7,9,9,10,10,16 nt=1
+f64 n=3628800 nt=8 fast iterative_dif dif=4,7,9,9,10,10,16 nt=1
+f32 n=3407872 iterative_dif dif=8,8,16,8,13,32 nt=1
+f64 n=3407872 iterative_dif dif=8,8,8,16,13,32 nt=1
 f32 n=2000006 bluestein pad=4014080 inner=six_step 896x4480 nt=1
 f64 n=2000006 bluestein pad=4014080 inner=six_step 896x4480 nt=1
 f32 n=1000006 bluestein pad=2007040 inner=dif nt=1

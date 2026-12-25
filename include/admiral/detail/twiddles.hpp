@@ -245,6 +245,24 @@ inline constexpr std::size_t kResidentBytes = 128u * 1024u;
     return radix >= 32 ? 1.67 : 1.28;
 }
 
+// Bytes. measured: Genoa, Icelake, 2026-12-25. At 2 MiB (f32 2^18) dif_far_mult loses 11% on
+// Icelake.
+inline constexpr std::size_t kFarBytes = 2u * 1024u * 1024u;
+
+// Cycles per byte, for each stage of an array above kFarBytes, because it moves the whole array.
+// measured: as dif_far_mult.
+inline constexpr double kFarStageCycles = 1.0 / 16.0;
+
+// The factor on a stage without a generic prime when the array is larger than kFarBytes. There the
+// time of a radix does not depend on its stride. A radix of 16 or more costs more for each row that
+// it walks, and so do rows that all start in one set of the L1 cache, whose period is 4096 bytes.
+// measured: Genoa, Icelake, 2026-12-25, 214 pools of chains at 2^17 to 2^23 points. The elected
+// chains take 1.12 of the best time, and 1.18 with dif_footprint_mult.
+[[nodiscard]] constexpr double dif_far_mult(std::size_t radix, std::size_t stride_bytes) {
+    return (radix >= 16 ? static_cast<double>(radix) / 8.0 : 1.0) *
+           (stride_bytes % 4096u == 0 ? 1.1 : 1.0);
+}
+
 // A veto on a stage with 1 < ido < W. Cycles per element. derived: a chain has at most 15 stages of
 // at most 128 cycles. The rounding of a sum with 1e5 hides dif_order_eps at 23 lengths below
 // 120000.
@@ -347,12 +365,14 @@ template<typename T>
         return dif_generic_stage_cost<T>(N, n, radix);
     const std::size_t ido = n / radix;
     constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr std::size_t elem = 2u * sizeof(T);
     const dif_cost_row row = dif_measured_cost<T>(radix);
-    const double per_elem = (ido == 1) ? row.last
-                            : (ido < W)
-                                ? row.valley
-                                : row.vec * dif_footprint_mult(radix, ido, N * 2u * sizeof(T));
-    return per_elem * dif_lane_waste<T>(N, n, radix) * dif_placement_mult<T>(N, ido, radix) *
+    const bool far = XSIMD_WITH_AVX512F && N * elem > kFarBytes;
+    const double mult =
+        far ? dif_far_mult(radix, ido * elem) : dif_footprint_mult(radix, ido, N * elem);
+    const double per_elem = (ido == 1) ? row.last : (ido < W) ? row.valley : row.vec * mult;
+    return (per_elem * dif_lane_waste<T>(N, n, radix) * dif_placement_mult<T>(N, ido, radix) +
+            (far ? kFarStageCycles * elem : 0.0)) *
                static_cast<double>(N) +
            dif_order_eps(n, radix);
 }

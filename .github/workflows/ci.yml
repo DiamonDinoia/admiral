@@ -26,10 +26,10 @@ env:
   # x64 runners have 2 physical cores and 15 GiB of memory (free -g, rounded down). The limit is
   # 75% of that, 11520 MiB. Peaks are measured per TU with a /usr/bin/time compiler launcher
   # (g++ 14.2.0 here; the arm, macOS and Windows numbers come from the runners, runs 40359790304
-  # and 40363745014, 2026-10-26). The two largest x64 TUs are asan's test_codelet (4590 MiB) and
-  # test_dag_census (2928 MiB), so any two fit at level 2. The first and last pass kernels
-  # compile in groups (inst_dif_group_*, 2026-12-06): 1518 MiB at x86-64-v4 in Release, 2441 MiB
-  # in asan g++-14, 1253 MiB in asan clang++ 19.1.7, 1067 MiB in tsan g++-14. arm64 fits at
+  # and 40363745014, 2026-10-26). The largest x64 TUs are the first and last pass kernels of asan
+  # g++-14 (inst_dif_group_*, 4849 MiB, 2026-12-25) and asan's test_codelet (4590 MiB), so any two
+  # fit at level 2. The same kernels take 1518 MiB at x86-64-v4 in Release, 1253 MiB in asan
+  # clang++ 19.1.7 and 1067 MiB in tsan g++-14 (2026-12-06). arm64 fits at
   # 2 x 2552 MiB and macOS at 2 x 1690 MiB (inst_col_*), windows clang-cl at 2 x 4005 MiB. There
   # is no inst_dif_group measurement from those runners.
   # The Debug cells of the build job still run at level 1 (test_granule: 9123 MiB).
@@ -315,7 +315,7 @@ jobs:
         env: {ADM_VALIDATE_JOBS: 2}
 
   sanitizers:
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:

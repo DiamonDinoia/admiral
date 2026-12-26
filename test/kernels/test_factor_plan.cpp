@@ -326,9 +326,10 @@ TEMPLATE_TEST_CASE("the chain of a column pass has the least column price", "[fa
     REQUIRE(sizes > 0);
     for (const std::size_t n : {std::size_t{6}, std::size_t{8192}})
         REQUIRE(dif_column_chain<TestType>(n).radices == dif_elected_chain<TestType>(n).radices);
-    const auto runs_as = [](std::size_t n, std::size_t l2_ways, const dif_factor_plan& want) {
-        CAPTURE(n, l2_ways);
-        REQUIRE(dif_column_chain<TestType>(n, l2_ways).radices == want.radices);
+    const auto runs_as = [](std::size_t n, std::size_t l2_ways, const dif_factor_plan& want,
+                            std::size_t threads = 1) {
+        CAPTURE(n, l2_ways, threads);
+        REQUIRE(dif_column_chain<TestType>(n, l2_ways, threads).radices == want.radices);
     };
     runs_as(32, 8, {8, 4});
     runs_as(32, 16, {8, 4});
@@ -340,7 +341,11 @@ TEMPLATE_TEST_CASE("the chain of a column pass has the least column price", "[fa
         runs_as(128, 8, {16, 8});
         runs_as(128, 16, {16, 8});
         runs_as(512, 8, {4, 16, 8});
+        runs_as(512, 8, {4, 16, 8}, 31);
+        runs_as(512, 8, sizeof(TestType) == 8 ? dif_factor_plan{16, 32} : dif_factor_plan{8, 8, 8},
+                32);
         runs_as(512, 9, {16, 32});
+        runs_as(512, 9, {16, 32}, 32);
     } else {
         runs_as(64, 8, {4, 4, 4});
         runs_as(64, 9, {8, 8});

@@ -95,6 +95,15 @@ struct route_census_access {
     static std::size_t nd_pool(const P& p) {
         return pool_size(p.m.pool.get());
     }
+    // The outer axis of an nd_runtime_plan or of an nd_real_plan.
+    template<typename T>
+    static const nd_axis_state<T>& outer_axis(const nd_runtime_plan<T>& p) {
+        return p.m.axes[0];
+    }
+    template<typename T>
+    static const nd_axis_state<T>& outer_axis(const nd_real_plan<T>& p, bool is_forward) {
+        return (is_forward ? p.m.fwd_axes : p.m.inv_axes)[0];
+    }
     template<typename T>
     static std::size_t r2r_pool(const r2r_plan<T>& p) {
         return pool_size(p.pool_.get());
@@ -392,6 +401,36 @@ TEST_CASE("the in-place join reads the L1D size", "[plan][census]") {
             const auto tw = build_dif_twiddle_set<double>(n, &plan);
             CHECK((tw.ip_mask >> 1 & 1u) == (16 * (n / 4) <= l1d ? 1u : 0u));
         }
+    }
+}
+
+// With 32 registers and an L2 of 8 ways, as in the view l2_512k, 512 has one chain below 32 threads
+// and another one from 32 threads on. There a plan that does not pass its pool size fails.
+TEST_CASE("a column axis takes the chain of its pool", "[plan][census][threads]") {
+    using A = route_census_access;
+    constexpr std::size_t n = 512, columns = 64;
+    const std::size_t dims[] = {n, columns}, real_dims[] = {n, 2 * columns - 2};
+    for (const std::size_t threads : {std::size_t{2}, std::size_t{32}}) {
+        CAPTURE(threads);
+        // A serial build (ADM_THREADS 0) holds a pool of width 1.
+        const dif_factor_plan want =
+            XSIMD_WITH_NEON ? dif_elected_chain<double>(n)
+                            : dif_column_chain<double>(n, cpu_cache().l2_ways,
+                                                       ADM_THREADS ? threads : std::size_t{1});
+        const auto runs_as_wanted = [&](const nd_axis_state<double>& axis) {
+            return std::equal(axis.dtw.radices.begin(), axis.dtw.radices.end(),
+                              want.radices.begin(), want.radices.begin() + want.count);
+        };
+        admiral::options opts;
+        opts.nthreads = threads;
+        CHECK(runs_as_wanted(A::outer_axis(nd_runtime_plan<double>(dims, true, threads))));
+        const nd_real_plan<double> real(real_dims, threads);
+        CHECK(runs_as_wanted(A::outer_axis(real, true)));
+        CHECK(runs_as_wanted(A::outer_axis(real, false)));
+        CHECK(runs_as_wanted(axis_body<double>(dims, 0, true, opts).st));
+        const strides_body<double> strided(n, columns, columns, 1, columns, 1, opts);
+        CHECK(runs_as_wanted(strided.lazy_dir(true)));
+        CHECK(runs_as_wanted(strided.lazy_dir(false)));
     }
 }
 

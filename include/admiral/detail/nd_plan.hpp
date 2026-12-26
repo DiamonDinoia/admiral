@@ -125,11 +125,13 @@ template<typename T>
     return whole || length <= kColCodeletRestMax || (granule && cols >= 24);
 }
 
+// nthreads runs the plan of one line, col_threads share the columns of the axis.
 template<typename T>
 [[nodiscard]] inline nd_axis_state<T>
 make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool innermost,
-                   std::size_t nthreads = 1, admiral::effort eff = admiral::effort::estimate,
-                   bool pin = false, portable_trig::turns_memo* memo = nullptr, bool col_ok = true,
+                   std::size_t nthreads = 1, std::size_t col_threads = 1,
+                   admiral::effort eff = admiral::effort::estimate, bool pin = false,
+                   portable_trig::turns_memo* memo = nullptr, bool col_ok = true,
                    pool_price pp = pool_price::by_effort, std::size_t race_rows = 1) {
     nd_axis_state<T> st;
     st.length = length;
@@ -152,8 +154,9 @@ make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool 
                          is_codelet_catalog(length) && inner <= 64;
         // NEON keeps the chain of a line. measured: Neoverse N2, 2026-12-24: the column chain loses
         // 0.3% to 1% on the mean of 352 lengths and 24% at 480.
-        dif_factor_plan chain =
-            XSIMD_WITH_NEON ? dif_elected_chain<T>(length) : dif_column_chain<T>(length);
+        dif_factor_plan chain = XSIMD_WITH_NEON
+                                    ? dif_elected_chain<T>(length)
+                                    : dif_column_chain<T>(length, cpu_cache().l2_ways, col_threads);
         if constexpr (sizeof(T) == 4) {
             constexpr std::size_t W = xsimd::batch<T>::size;
             const bool small_inner =
@@ -849,7 +852,7 @@ nd_runtime_plan<T>::nd_runtime_plan(span<const std::size_t> shape, bool is_forwa
                             cpu_cache().l2 / (m.shape[d] * sizeof(std::complex<T>)), 1, units)
                       : 1;
         m.axes[d] = make_nd_axis_state<T>(m.shape[d], inner, is_forward, innermost, axis_threads,
-                                          eff, pin, memo, true, pp, race_rows);
+                                          route_nthreads, eff, pin, memo, true, pp, race_rows);
         // Every non-innermost axis always dispatches through apply_lines_strided with this same
         // (len=m.shape[d], inner, nruns) triple on every future execute(): inner is this loop's
         // running product regardless of fuse_planes (fusing only ever changes which axes share

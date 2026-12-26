@@ -29,12 +29,13 @@ struct pin_view {
     const char* name;
     long l1d, l2, l3;
     unsigned cores; // cpus that share the L3
+    long l2_ways;
 };
 static const pin_view kViews[] = {
-    {"base", 48L << 10, 2L << 20, 45L << 20, 16},
-    {"l3_8m", 32L << 10, 1L << 20, 8L << 20, 4},
-    {"l3_32m", 48L << 10, 2L << 20, 32L << 20, 8},
-    {"l2_512k", 32L << 10, 512L << 10, 45L << 20, 16},
+    {"base", 48L << 10, 2L << 20, 45L << 20, 16, 16},
+    {"l3_8m", 32L << 10, 1L << 20, 8L << 20, 4, 16},
+    {"l3_32m", 48L << 10, 2L << 20, 32L << 20, 8, 16},
+    {"l2_512k", 32L << 10, 512L << 10, 45L << 20, 16, 8},
 };
 
 static const pin_view& view() {
@@ -58,7 +59,7 @@ PIN_EXPORT long sysconf(int name) {
         case _SC_LEVEL2_CACHE_SIZE:
             return view().l2;
         case _SC_LEVEL2_CACHE_ASSOC:
-            return 16;
+            return view().l2_ways;
         case _SC_LEVEL3_CACHE_SIZE:
             return view().l3;
 #endif

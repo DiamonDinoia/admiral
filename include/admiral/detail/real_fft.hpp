@@ -670,24 +670,6 @@ nd_real_plan<T>::nd_real_plan(span<const std::size_t> shape, std::size_t nthread
     m.rows = 1;
     for (std::size_t d = 0; d + 1 < n; ++d) m.rows *= m.shape[d];
     m.total_c = m.rows * m.Nh;
-    const std::size_t nouter = n - 1;
-    m.fwd_axes.resize(nouter);
-    m.inv_axes.resize(nouter);
-    std::size_t inner = m.Nh;
-    for (std::size_t di = 0; di < nouter; ++di) {
-        const std::size_t d = nouter - 1 - di;
-        portable_trig::turns_memo memo;
-        m.fwd_axes[d] = make_nd_axis_state<T>(m.shape[d], inner, true,
-                                              false, 1, eff, pin, &memo);
-        m.inv_axes[d] = make_nd_axis_state<T>(m.shape[d], inner, false,
-                                              false, 1, eff, pin, &memo);
-        // run_outer always calls nd_apply_axis with total=m.total_c (no plane-fusion here),
-        // so plan_nruns is plan-invariant the same way nd_runtime_plan's is.
-        const std::size_t nruns = m.total_c / (m.shape[d] * inner);
-        m.fwd_axes[d].plan_nruns = nruns;
-        m.inv_axes[d].plan_nruns = nruns;
-        inner *= m.shape[d];
-    }
     const bool cold = nthreads == 0 && eff == admiral::effort::fast;
     if (nthreads == 0) {
         if (n >= 2 && m.rows >= 2 && m.total_c >= kThreadMinElems) {
@@ -705,6 +687,24 @@ nd_real_plan<T>::nd_real_plan(span<const std::size_t> shape, std::size_t nthread
     }
     if (nthreads > 1)
         m.pool = std::make_unique<thread_pool>(nthreads, pin, cold);
+    const std::size_t nouter = n - 1;
+    m.fwd_axes.resize(nouter);
+    m.inv_axes.resize(nouter);
+    std::size_t inner = m.Nh;
+    for (std::size_t di = 0; di < nouter; ++di) {
+        const std::size_t d = nouter - 1 - di;
+        portable_trig::turns_memo memo;
+        m.fwd_axes[d] = make_nd_axis_state<T>(m.shape[d], inner, true, false, 1,
+                                              pool_size(m.pool.get()), eff, pin, &memo);
+        m.inv_axes[d] = make_nd_axis_state<T>(m.shape[d], inner, false, false, 1,
+                                              pool_size(m.pool.get()), eff, pin, &memo);
+        // run_outer always calls nd_apply_axis with total=m.total_c (no plane-fusion here),
+        // so plan_nruns is plan-invariant the same way nd_runtime_plan's is.
+        const std::size_t nruns = m.total_c / (m.shape[d] * inner);
+        m.fwd_axes[d].plan_nruns = nruns;
+        m.inv_axes[d].plan_nruns = nruns;
+        inner *= m.shape[d];
+    }
     m.fast1d = n == 1 && !m.pool;
 }
 

@@ -374,10 +374,13 @@ if(ADM_PIN_HOST)
             set_tests_properties(test_route_census.view.${view} PROPERTIES
                 ENVIRONMENT ADM_PIN_VIEW=${view} LABELS "plan;census" SKIP_RETURN_CODE 4)
         endforeach()
-        # The base view runs this case too, with an L1D of 48 KiB in place of 32 KiB.
+        # The base view runs these cases too, with an L1D of 48 KiB in place of 32 KiB and an L2 of
+        # 16 ways in place of 8.
         add_test(NAME test_route_census.l1d_32k
             COMMAND test_route_census "the in-place join reads the L1D size")
-        set_tests_properties(test_route_census.l1d_32k PROPERTIES
+        add_test(NAME test_route_census.l2_8_ways
+            COMMAND test_route_census "a column axis takes the chain of its pool")
+        set_tests_properties(test_route_census.l1d_32k test_route_census.l2_8_ways PROPERTIES
             ENVIRONMENT ADM_PIN_VIEW=l2_512k LABELS "plan;census")
     endif()
 endif()

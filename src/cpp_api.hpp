@@ -212,12 +212,11 @@ struct axis_body final : axis_state<T> {
         }
         for (std::size_t d = 0; d < shape.size(); ++d)
             if (d != axis && (innermost || d + 1 != shape.size())) bd.push_back(d);
-        st = make_nd_axis_state<T>(shape[axis], stride[axis], forward, innermost,
-                                   split_batch_threads<T>(opts.nthreads, *total,
-                                                          *total / shape[axis], shape[axis],
-                                                          pool, opts.pin_threads,
-                                                          opts.eff == admiral::effort::fast),
-                                   opts.eff, opts.pin_threads);
+        const std::size_t axis_threads =
+            split_batch_threads<T>(opts.nthreads, *total, *total / shape[axis], shape[axis], pool,
+                                   opts.pin_threads, opts.eff == admiral::effort::fast);
+        st = make_nd_axis_state<T>(shape[axis], stride[axis], forward, innermost, axis_threads,
+                                   pool_size(pool.get()), opts.eff, opts.pin_threads);
     }
 
     void execute(std::complex<T>* data, span<const std::size_t> lo, span<const std::size_t> hi,
@@ -241,9 +240,9 @@ struct strides_body final : strides_state<T> {
         const lazy_slot<nd_axis_state<T>>& sl = is_forward ? fwd : inv;
         if (const nd_axis_state<T>* p = sl.try_get()) return *p;
         return sl.get([&] {
-            nd_axis_state<T> st =
-                make_nd_axis_state<T>(len, nbatch, is_forward, false, axis_threads, eff,
-                                      pin_threads, nullptr, in_stride != 1);
+            nd_axis_state<T> st = make_nd_axis_state<T>(len, nbatch, is_forward, false,
+                                                        axis_threads, pool_size(pool.get()), eff,
+                                                        pin_threads, nullptr, in_stride != 1);
             // The lane route's chain table. st.dif stays false: no column route.
             if (lanes) {
                 const dif_factor_plan r4 = build_radix4_plan(len);

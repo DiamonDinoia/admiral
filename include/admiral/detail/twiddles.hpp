@@ -835,7 +835,8 @@ template<typename T, bool Baked = true>
 // one radix 3; of the powers of two only 1024 does so. The other radices ascend. 6 and a power of
 // two above 4096 keep the chain of a line. Six powers of two have a measured chain, four of them
 // only when the L2 has at most 8 ways: rows that are a large power of two apart share one set of
-// the L2, and a wide radix evicts its own inputs.
+// the L2, and a wide radix evicts its own inputs. `threads` is the size of the pool that shares the
+// columns: with 32 registers, 512 has another chain from 32 threads on.
 // measured: SPR, Icelake, Genoa, Rome, 2026-12-24. At 16 registers and double the ascending order
 // alone loses up to 4% on the mean and 27% at 100. At 6 and AVX-512 it loses up to 15%. At 32 the
 // chain 8 x 4 loses up to 10%, 4 x 8 up to 22% and one radix 32 up to 36%, at a wide stride.
@@ -843,9 +844,13 @@ template<typename T, bool Baked = true>
 // pages. At 512 the least price loses up to 98% on Genoa and 30% on Rome, whose L2 has 8 ways, and
 // 6% on SPR and Icelake, whose L2 has 16 and 20. It loses up to 11% at 64 on Rome and up to 13% at
 // 128 with 32 registers. The chains here lose up to 6%.
+// measured: Genoa, 2026-12-26, 512^2 and 512^3, 1 to 96 threads, 4 KiB and 2 MiB pages. From 32
+// threads on, 4 x 16 x 8 loses up to 22% in double and 31% in float, and the chains here up to 8%
+// and 25%. Below 32 threads 4 x 16 x 8 loses up to 11%.
 template<typename T>
 [[nodiscard]] inline dif_factor_plan dif_column_chain(std::size_t N,
-                                                      std::size_t l2_ways = cpu_cache().l2_ways) {
+                                                      std::size_t l2_ways = cpu_cache().l2_ways,
+                                                      std::size_t threads = 1) {
     const bool regs32 = poet::vector_register_count() >= 32;
     const bool pow2 = has_single_bit(N);
     if (N == 6 || (pow2 && N > 4096))
@@ -857,6 +862,8 @@ template<typename T>
     if (l2_ways <= 8) {
         if (N == 64 && !regs32)
             return {4, 4, 4};
+        if (N == 512 && regs32 && threads >= 32)
+            return sizeof(T) == 8 ? dif_factor_plan{16, 32} : dif_factor_plan{8, 8, 8};
         if (N == 512)
             return regs32 ? dif_factor_plan{4, 16, 8} : dif_factor_plan{4, 8, 4, 4};
         if (N == 1024 && !regs32)

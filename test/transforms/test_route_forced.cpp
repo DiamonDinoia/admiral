@@ -505,9 +505,8 @@ TEST_CASE("serial four_step_large admission follows the injected line",
     REQUIRE(large_route_serial_override(8) == 0);
     {
         // The seam: injected lines move admission exactly, on both sides of a rung.
-        // 8 MiB f64 is rejected under 12 MiB and admitted under 6 MiB -- the genoa
-        // bracket [4, 8] MiB answered by injection, so the adaptivity is pinned without
-        // keying any host.
+        // 8 MiB f64 is rejected under 12 MiB and admitted under 6 MiB, so the adaptivity is
+        // pinned without keying any host.
         const large_route_serial_override_scope pin(6 * mib, 12 * mib);
         REQUIRE(routes_large<double>(524288, 1));
         REQUIRE(routes_large<float>(2097152, 1));  // 16 MiB under a 12 MiB injected line
@@ -518,16 +517,16 @@ TEST_CASE("serial four_step_large admission follows the injected line",
         REQUIRE_FALSE(routes_large<float>(2097152, 1));  // and rejected again under 24 MiB
     }
     {
-        // The floor: no line admits at or below 2 MiB f64 (4 MiB f32), even a 1 KiB line.
+        // The floor: no line admits at or below 4 MiB, even a 1 KiB line.
         const large_route_serial_override_scope pin(1024, 1024);
-        REQUIRE_FALSE(routes_large<double>(131072, 1)); // 2 MiB
-        REQUIRE(routes_large<double>(262144, 1));       // 4 MiB
+        REQUIRE_FALSE(routes_large<double>(262144, 1)); // 4 MiB
+        REQUIRE(routes_large<double>(524288, 1));       // 8 MiB
         REQUIRE_FALSE(routes_large<float>(524288, 1));  // 4 MiB
         REQUIRE(routes_large<float>(1048576, 1));       // 8 MiB
-        // The shape: 2^18 (f64) or 2^20 (f32) divides the length, and a split exists.
-        REQUIRE(routes_large<double>(std::size_t{3} << 18, 1));
-        REQUIRE_FALSE(routes_large<double>(std::size_t{7} << 17, 1));
-        REQUIRE_FALSE(routes_large<double>(std::size_t{13} << 18, 1));
+        // The shape: 2^19 (f64) or 2^20 (f32) divides the length, and a split exists.
+        REQUIRE(routes_large<double>(std::size_t{3} << 19, 1));
+        REQUIRE_FALSE(routes_large<double>(std::size_t{7} << 18, 1));
+        REQUIRE_FALSE(routes_large<double>(std::size_t{13} << 19, 1));
         REQUIRE(routes_large<float>(std::size_t{3} << 20, 1));
         REQUIRE_FALSE(routes_large<float>(std::size_t{7} << 19, 1));
     }
@@ -540,24 +539,15 @@ TEST_CASE("large-route serial probe: ladder and line", "[route][four_step_large]
     constexpr std::size_t mib = std::size_t{1} << 20;
     // Absolute values on purpose, same discipline as the admission pins.
 
-    REQUIRE(kLargeRouteProbeLadderCount == 3);
-    REQUIRE(kLargeRouteProbeLadderF64[0] == 4 * mib);
-    REQUIRE(kLargeRouteProbeLadderF64[2] == 16 * mib);
-    REQUIRE(kLargeRouteProbeLadderF32[0] == 8 * mib);
-    REQUIRE(kLargeRouteProbeLadderF32[2] == 32 * mib);
+    REQUIRE(kLargeRouteProbeLadder == std::array<std::size_t, 3>{8 * mib, 16 * mib, 32 * mib});
     // No probed line admits below half the bottom rung, so the router never probes there.
-    REQUIRE(large_route_serial_min_bytes(16) == 2 * mib);
-    REQUIRE(large_route_serial_min_bytes(8) == 4 * mib);
+    REQUIRE(kLargeRouteSerialMinBytes == 4 * mib);
 
     // The line for each lowest rung that four_step wins. Rung 3 is off the ladder: dif holds it.
-    const auto line = [](std::size_t rung) {
-        return large_route_serial_line(kLargeRouteProbeLadderF64, rung);
-    };
-    REQUIRE(line(0) == 2965820);  // half an octave below 4 MiB
-    REQUIRE(line(1) == 5931641);  // [4, 8] MiB
-    REQUIRE(line(2) == 11863283); // [8, 16] MiB
-    REQUIRE(line(3) == std::numeric_limits<std::size_t>::max());
-    REQUIRE(large_route_serial_line(kLargeRouteProbeLadderF32, 2) == 23726566); // [16, 32] MiB
+    REQUIRE(large_route_serial_line(0) == 5931641);  // half an octave below 8 MiB
+    REQUIRE(large_route_serial_line(1) == 11863283); // [8, 16] MiB
+    REQUIRE(large_route_serial_line(2) == 23726566); // [16, 32] MiB
+    REQUIRE(large_route_serial_line(3) == std::numeric_limits<std::size_t>::max());
 
     // The rung for each verdict of the three. A win at the bottom rung alone moves nothing.
     const auto first = [](bool dif0, bool dif1, bool dif2) {
@@ -579,14 +569,14 @@ TEST_CASE("the serial large-route probe runs and answers inside its ladder envel
     const std::size_t line64 = plan_impl<double>::probe_large_route_serial();
     const std::size_t line32 = plan_impl<float>::probe_large_route_serial();
     CAPTURE(line64, line32);
-    const auto answer = [](std::size_t line, const std::size_t* ladder) {
-        for (std::size_t rung = 0; rung <= kLargeRouteProbeLadderCount; ++rung)
-            if (line == large_route_serial_line(ladder, rung))
+    const auto answer = [](std::size_t line) {
+        for (std::size_t rung = 0; rung <= kLargeRouteProbeLadder.size(); ++rung)
+            if (line == large_route_serial_line(rung))
                 return true;
         return false;
     };
-    REQUIRE(answer(line64, kLargeRouteProbeLadderF64));
-    REQUIRE(answer(line32, kLargeRouteProbeLadderF32));
+    REQUIRE(answer(line64));
+    REQUIRE(answer(line32));
 }
 
 #ifdef FE_OVERFLOW

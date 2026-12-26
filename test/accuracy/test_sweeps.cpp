@@ -152,14 +152,14 @@ TEST_CASE("Public large gate requires a large power of two or a balanced split",
     // state this case must not see (W=16 f32 and SPR-class f64 probes can reject 32 MiB).
     const admiral::detail::large_route_serial_override_scope pin(12 << 20, (16 << 20) - 1);
     REQUIRE(std::string(plan_impl<double>(787500, true).route_name()) == "iterative_dif");
-    REQUIRE(std::string(plan_impl<double>(917504, true).route_name()) == "iterative_dif");
-    REQUIRE(std::string(plan_impl<double>(1310720, true).route_name()) == "four_step_large");
+    REQUIRE(std::string(plan_impl<double>(1310720, true).route_name()) == "iterative_dif");
+    REQUIRE(std::string(plan_impl<double>(2621440, true).route_name()) == "four_step_large");
     REQUIRE(std::string(plan_impl<double>(787500, true, 16).route_name()) == "iterative_dif");
     REQUIRE(std::string(plan_impl<double>(810000, true, 16).route_name()) == "four_step_large");
     REQUIRE(std::string(plan_impl<float>(4194304, true).route_name()) == "four_step_large");
     REQUIRE(std::string(plan_impl<float>(1048576, true).route_name()) == "iterative_dif");
 
-    for (std::size_t N : {std::size_t{787500}, std::size_t{1310720}}) {
+    for (std::size_t N : {std::size_t{787500}, std::size_t{2621440}}) {
         INFO("N=" << N);
         const auto in = make_signal<double>(N);
         require_parseval<double>(in, round_trip_spectrum<double>(in), N);

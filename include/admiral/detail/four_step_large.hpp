@@ -18,6 +18,7 @@
 #include "macros.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -413,19 +414,12 @@ inline constexpr std::size_t kLargeRouteThreadKneeF32Nt = 8;
 // races forced dif and four_step_large serial plans on a short ladder and caches the crossover
 // once per process and precision.
 
-// Ladders. Two adjacent rungs cover each class bracket, and pow2 gives both forced plans for
-// free (large split and fused serial shape).
-// Bytes. derived: two adjacent rungs cover each measured bracket, [4, 16] MiB.
-inline constexpr std::size_t kLargeRouteProbeLadderF64[] = {std::size_t{4} << 20,
-                                                            std::size_t{8} << 20,
-                                                            std::size_t{16} << 20};
-// Bytes. derived: the top rung stops at 32 MiB. A larger rung changes no admittance and costs
-// probe time.
-inline constexpr std::size_t kLargeRouteProbeLadderF32[] = {std::size_t{8} << 20,
-                                                            std::size_t{16} << 20,
-                                                            std::size_t{32} << 20};
-// Rungs. derived: the length of the two ladders.
-inline constexpr std::size_t kLargeRouteProbeLadderCount = 3;
+// The ladder of both precisions. A power of two gives both forced plans for free (large split and
+// fused serial shape).
+// Bytes. measured: Icelake, Genoa, Rome, 2026-12-25, f64: dif wins at 4 MiB on each host, and on
+// Icelake four_step ties at 16 MiB and wins above. Without the 32 MiB rung a tie there decides.
+inline constexpr std::array<std::size_t, 3> kLargeRouteProbeLadder{
+    std::size_t{8} << 20, std::size_t{16} << 20, std::size_t{32} << 20};
 
 // Runs per arm of a rung, two transforms each. In a fresh process the first transform of the dif
 // arm faults the pages of its scratch, and with a malloc that moves the block the second one does
@@ -433,39 +427,36 @@ inline constexpr std::size_t kLargeRouteProbeLadderCount = 3;
 // Runs. derived: the second run has no page faults.
 inline constexpr int kLargeRouteProbeRuns = 2;
 
-// The lowest rung of the crossover, kLargeRouteProbeLadderCount when dif holds the ladder.
+// The lowest rung of the crossover, the ladder length when dif holds the ladder.
 // dif_side(rung) times one rung. The middle rung comes first, so at most two rungs run and a win of
 // four_step at the bottom rung alone does not admit the middle one. measured: SPR, 2026-12-24, f64:
 // four_step over dif is 1.07 at 4 MiB, 1.09 at 8 MiB and 0.76 at 16 MiB.
 template<typename DifSide>
 [[nodiscard]] constexpr std::size_t large_route_first_fs(DifSide&& dif_side) {
-    static_assert(kLargeRouteProbeLadderCount == 3);
+    static_assert(kLargeRouteProbeLadder.size() == 3);
     if (dif_side(std::size_t{1}))
         return dif_side(std::size_t{2}) ? 3 : 2;
     return dif_side(std::size_t{0}) ? 1 : 0;
 }
 
 // Byte line from first_fs, the lowest rung that four_step wins: half an octave below that rung, the
-// geometric mean of two rungs. When dif holds all rungs (first_fs == kLargeRouteProbeLadderCount)
-// no length is above the line. measured: Genoa, 2026-12-25: dif then holds every power of two up to
-// 512 MiB. measured: Rome, Icelake, SPR, 2026-12-25: below the lowest rung the last half octave
-// belongs to dif or ties.
-[[nodiscard]] constexpr std::size_t large_route_serial_line(const std::size_t* ladder_bytes,
-                                                            std::size_t first_fs) {
-    if (first_fs == kLargeRouteProbeLadderCount)
+// geometric mean of two rungs. When dif holds all rungs (first_fs == 3) no length is above the
+// line. measured: Genoa, 2026-12-25: dif then holds every power of two up to 512 MiB. measured:
+// Rome, Icelake, SPR, 2026-12-25: below the lowest rung the last half octave belongs to dif or
+// ties.
+[[nodiscard]] constexpr std::size_t large_route_serial_line(std::size_t first_fs) {
+    if (first_fs == kLargeRouteProbeLadder.size())
         return std::numeric_limits<std::size_t>::max();
     constexpr double kInvSqrt2 = 0.70710678118654752440; // each rung is twice the one below it
-    return static_cast<std::size_t>(static_cast<double>(ladder_bytes[first_fs]) * kInvSqrt2);
+    return static_cast<std::size_t>(static_cast<double>(kLargeRouteProbeLadder[first_fs]) *
+                                    kInvSqrt2);
 }
 
-// Bytes. derived: ladder[0] / 2, below the lowest probe answer.
+// Bytes. derived: half the bottom rung, below the lowest probe answer.
 // Below this byte count no probed line can ever admit, so the router consults the probe only
 // above it: small plans -- the digest cases, the unit sizes, CI's shape sweeps -- never pay or
 // observe the probe.
-[[nodiscard]] constexpr std::size_t large_route_serial_min_bytes(std::size_t elem_bytes) {
-    return (elem_bytes == 16 ? kLargeRouteProbeLadderF64[0] : kLargeRouteProbeLadderF32[0]) /
-           2;
-}
+inline constexpr std::size_t kLargeRouteSerialMinBytes = kLargeRouteProbeLadder[0] / 2;
 
 // --- determinism seam (tests) ---
 // The probed line is process state, so a test pin must never read it: the resolver

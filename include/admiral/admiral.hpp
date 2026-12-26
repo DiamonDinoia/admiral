@@ -36,7 +36,7 @@ template<typename T> struct r2r_state;
 // An inverse at `fct = 1/(2*N)` makes forward then inverse a round trip.
 enum class r2r_kind { dct2, dct3, dst2, dst3 };
 
-// `estimate` routes from a cost model. One exception: a serial plan of a length with a factor 2^18
+// `estimate` routes from a cost model. One exception: a serial plan of a length with a factor 2^19
 // (f64) or 2^20 (f32) runs a timing probe, once per process (`probe_large_route_serial`). The probe
 // answer picks the size where the large route starts. `fast` also prices the plan build into that
 // model, so a plan built for one run picks the cheapest build+execute route, not the cheapest

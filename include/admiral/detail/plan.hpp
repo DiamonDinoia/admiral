@@ -464,14 +464,14 @@ private:
 
     // The shapes four_step_large wins on. Serial: the power of two in the length holds at least the
     // lowest rung of the probe. Threaded: a balanced split with n1 | n2. measured: Rome, Icelake,
-    // Genoa, 2026-12-25, serial, 267 lengths from 2 to 512 MiB on a full and on an idle node: this
-    // shape and the probed line take 1.006 of the time of the better route on the mean and 1.46 at
-    // most. The mean is 1.009 with half the factor, 1.007 with twice the factor, 1.010 with powers
-    // of two alone and 1.013 with the dif chain alone.
+    // Genoa, 2026-12-25, serial, 267 lengths from 2 to 512 MiB, four loads of the node: this shape
+    // and the probed line take 1.010 of the time of the better route on the mean and 1.53 at most.
+    // The mean is 1.014 with half the factor, 1.009 with twice the factor, 1.014 with powers of two
+    // alone and 1.016 with the dif chain alone.
     static bool large_shape_ok(std::size_t size, std::size_t nthreads) {
         constexpr std::size_t elem = sizeof(std::complex<T>);
         if (nthreads <= 1)
-            return (size & (~size + 1)) * elem > detail::large_route_serial_min_bytes(elem) &&
+            return (size & (~size + 1)) * elem > detail::kLargeRouteSerialMinBytes &&
                    is_11_smooth(size);
         const large_split sp = choose_large_split(size);
         return sp.valid() && sp.n2 % sp.n1 == 0;
@@ -850,25 +850,22 @@ ADM_ALWAYS_INLINE void plan_impl<T>::race_dif_chains(std::size_t size, bool is_f
 }
 
 // The serial-line probe: finds the byte count above which serial four_step_large beats the dif
-// chain on this host. Input: none, the ladder follows sizeof(T). Output: the line in bytes.
+// chain on this host. Input: none. Output: the line in bytes.
 // Needed by large_route_serial_bytes, which runs it once per process and precision.
 // large_route_first_fs picks the rungs, at most two. Per rung: build both forced plans once, then
 // kLargeRouteProbeRuns runs per arm, min per arm. An arm that throws leaves the ladder to dif.
 template<typename T>
 std::size_t plan_impl<T>::probe_large_route_serial() {
     constexpr std::size_t elem = sizeof(std::complex<T>);
-    const std::size_t* const ladder =
-        elem == 16 ? detail::kLargeRouteProbeLadderF64 : detail::kLargeRouteProbeLadderF32;
     const auto dif_side = [&](std::size_t rung) {
-        const std::size_t n = ladder[rung] / elem;
+        const std::size_t n = detail::kLargeRouteProbeLadder[rung] / elem;
         // Each run is one transform out of place and one in place, because the input is one more
-        // array in the cache and can turn the winner. measured: Genoa, 2026-12-25, four_step over
-        // dif at 16 MiB: f64 0.92 to 1.03 out of place and 0.82 to 0.94 in place, f32 1.17 and
-        // 1.02. Out of place alone put the f64 line at 32 MiB in 32 of 42 processes. Zeros stay
-        // zero in repeated passes, so no FP flag reaches the caller. Both arrays sit 16 bytes after
-        // an aligned address, as glibc returns a large array. The offset picks the winner near the
-        // line too. measured: SPR, 2026-12-24, four_step over dif at 8 MiB: f32 0.86 aligned and
-        // 1.24 here, f64 0.98 and 1.16.
+        // array in the cache and can turn the winner. measured: Icelake, 2026-12-25, four_step over
+        // dif at 16 MiB f64: 1.09 out of place and 0.90 in place. Zeros stay zero in repeated
+        // passes, so no FP flag reaches the caller. Both arrays sit 16 bytes after an aligned
+        // address, as glibc returns a large array. The offset picks the winner near the line too.
+        // measured: SPR, 2026-12-24, four_step over dif at 8 MiB: f32 0.86 aligned and 1.24 here,
+        // f64 0.98 and 1.16.
         std::vector<std::complex<T>, xsimd::aligned_allocator<std::complex<T>, span_align<T>>>
             store(2 * n + 16 / elem);
         const std::complex<T>* const in = store.data() + 16 / elem;
@@ -890,12 +887,12 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
         // measured: Rome, 2026-12-24, f32 at 8 MiB: the probe reads 0.94 to 0.96, the plans 0.83.
         return bf >= bd;
     };
-    std::size_t first_fs = detail::kLargeRouteProbeLadderCount;
+    std::size_t first_fs = detail::kLargeRouteProbeLadder.size();
     try {
         first_fs = detail::large_route_first_fs(dif_side);
     } catch (...) {
     }
-    return detail::large_route_serial_line(ladder, first_fs);
+    return detail::large_route_serial_line(first_fs);
 }
 
 template<typename T>

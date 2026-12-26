@@ -49,7 +49,7 @@ struct offset_buffer {
 
 constexpr std::size_t kBelowFuse = 1048576;
 constexpr std::size_t kRect2M    = 2097152;
-constexpr std::size_t kNonPow2 = 1310720;   // 5 * 2^18
+constexpr std::size_t kNonPow2 = 2621440;   // 5 * 2^19
 constexpr std::size_t kAboveFuse = 7864320; // 15 * 2^19
 }
 

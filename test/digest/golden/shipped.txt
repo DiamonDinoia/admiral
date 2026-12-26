@@ -656,8 +656,8 @@
  655 f32 192x64xI                     bc234bfc1918d168
  656 f32 8x8x8xF                      090a1ac822302452
  657 f32 8x8x8xI                      2994bfef8f61bc81
- 658 f32 16x16x16xF                   44a717b845f2aacf
- 659 f32 16x16x16xI                   8878c3172d1a3e67
+ 658 f32 16x16x16xF                   de865f295a9a1e72
+ 659 f32 16x16x16xI                   786f95a31cdb59a3
  660 f32 12x10x9xF                    afe3366fe77b3f8a
  661 f32 12x10x9xI                    21c4ffac58bc4534
  662 f32 64x4x4xF                     d20dcb748c12c876

@@ -69,6 +69,7 @@ inline void for_each_sysfs_cpu(const char* path, F&& visit) {
 // that use it were measured on hosts with SMT off.
 struct cache_bytes {
     std::size_t l2, l3, l3_phys_cores, l1d;
+    std::size_t l2_ways = 16; // derived: the L2 of SPR
 };
 [[nodiscard]] inline const cache_bytes& cpu_cache() {
     static const cache_bytes c = [] {
@@ -79,6 +80,7 @@ struct cache_bytes {
         d.l2  = pos(::sysconf(_SC_LEVEL2_CACHE_SIZE),  d.l2);
         d.l3  = pos(::sysconf(_SC_LEVEL3_CACHE_SIZE),  d.l3);
         d.l1d = pos(::sysconf(_SC_LEVEL1_DCACHE_SIZE), d.l1d);
+        d.l2_ways = pos(::sysconf(_SC_LEVEL2_CACHE_ASSOC), d.l2_ways);
 #endif
         // shortcut: musl has no cache sysconf names, so its sizes stay at the fallbacks. Read
         // /sys/devices/system/cpu/cpu0/cache/index*/size when musl needs the host sizes.

@@ -31,6 +31,7 @@ TEST_CASE("cpu_cache: every populated field is nonzero") {
     const admiral::detail::cache_bytes& cc = admiral::detail::cpu_cache();
     CHECK(cc.l1d > 0);
     CHECK(cc.l2 > 0);
+    CHECK(cc.l2_ways > 0);
 #if defined(__linux__)
     CHECK(cc.l3 > 0);
     CHECK(cc.l3_phys_cores > 0);

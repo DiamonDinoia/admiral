@@ -57,6 +57,8 @@ PIN_EXPORT long sysconf(int name) {
             return view().l1d;
         case _SC_LEVEL2_CACHE_SIZE:
             return view().l2;
+        case _SC_LEVEL2_CACHE_ASSOC:
+            return 16;
         case _SC_LEVEL3_CACHE_SIZE:
             return view().l3;
 #endif

@@ -832,20 +832,44 @@ template<typename T, bool Baked = true>
 
 // The chain of a column pass over an 11-smooth length: the factorization of least price. One radix
 // 15 runs last, where it is cheap. With 16 registers a double chain ends in one radix 4, else in
-// one radix 3. The other radices ascend. A power of two and 6 keep the chain of a line.
+// one radix 3; of the powers of two only 1024 does so. The other radices ascend. 6 and a power of
+// two above 4096 keep the chain of a line. Six powers of two have a measured chain, four of them
+// only when the L2 has at most 8 ways: rows that are a large power of two apart share one set of
+// the L2, and a wide radix evicts its own inputs.
 // measured: SPR, Icelake, Genoa, Rome, 2026-12-24. At 16 registers and double the ascending order
-// alone loses up to 4% on the mean and 27% at 100. SPR: at a power of two the column price wins 17%
-// at 512 and loses 13% at 128. At 6 and AVX-512 the ascending order loses up to 15%.
+// alone loses up to 4% on the mean and 27% at 100. At 6 and AVX-512 it loses up to 15%. At 32 the
+// chain 8 x 4 loses up to 10%, 4 x 8 up to 22% and one radix 32 up to 36%, at a wide stride.
+// measured: SPR, Icelake, Genoa, Rome, 2026-12-26, N^2 and N^3 transforms with 4 KiB and 2 MiB
+// pages. At 512 the least price loses up to 98% on Genoa and 30% on Rome, whose L2 has 8 ways, and
+// 6% on SPR and Icelake, whose L2 has 16 and 20. It loses up to 11% at 64 on Rome and up to 13% at
+// 128 with 32 registers. The chains here lose up to 6%.
 template<typename T>
-[[nodiscard]] inline dif_factor_plan dif_column_chain(std::size_t N) {
-    if (has_single_bit(N) || N == 6)
+[[nodiscard]] inline dif_factor_plan dif_column_chain(std::size_t N,
+                                                      std::size_t l2_ways = cpu_cache().l2_ways) {
+    const bool regs32 = poet::vector_register_count() >= 32;
+    const bool pow2 = has_single_bit(N);
+    if (N == 6 || (pow2 && N > 4096))
         return dif_elected_chain<T>(N);
+    if (N == 32)
+        return {8, 4};
+    if (N == 128 && regs32)
+        return {16, 8};
+    if (l2_ways <= 8) {
+        if (N == 64 && !regs32)
+            return {4, 4, 4};
+        if (N == 512)
+            return regs32 ? dif_factor_plan{4, 16, 8} : dif_factor_plan{4, 8, 4, 4};
+        if (N == 1024 && !regs32)
+            return {4, 4, 4, 4, 4};
+        if (N == 4096)
+            return {8, 8, 8, 8};
+    }
+    dif_factor_plan chain, best;
     std::array<std::size_t, dif_candidate_radices.size()> radices{};
     const std::size_t nrad = dif_radices_dividing(
         N, dif_radix_set{}, radices.data(), [N](std::size_t r) { return dif_radix_admissible(N, r); });
     // Large radices first: the first chains are short, so their price bounds the search.
     std::sort(radices.begin(), radices.end(), std::greater<>{});
-    dif_factor_plan chain, best;
     double least = (std::numeric_limits<double>::max)();
     const auto search = [&](auto&& self, std::size_t n, std::size_t first, double price) -> void {
         // Radix 2 has the least price, and a rest above the largest radix needs two stages.
@@ -870,7 +894,7 @@ template<typename T>
     const auto begin = best.radices.begin();
     const auto end = begin + static_cast<std::ptrdiff_t>(best.count);
     std::reverse(begin, end);
-    const bool small_last = sizeof(T) == 8 && poet::vector_register_count() < 32;
+    const bool small_last = sizeof(T) == 8 && !regs32 && (!pow2 || N == 1024);
     auto last = std::find(begin, end, std::size_t{small_last ? 4u : 15u});
     if (small_last && last == end)
         last = std::find(begin, end, std::size_t{3});

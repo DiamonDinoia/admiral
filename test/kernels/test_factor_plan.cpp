@@ -290,8 +290,9 @@ TEMPLATE_TEST_CASE("the chain of a column pass has the least column price", "[fa
                     least[with25][n] =
                         std::min(least[with25][n], least[with25][n / r] + dif_column_price(r));
     }
+    constexpr bool regs32 = poet::vector_register_count() >= 32;
     for (std::size_t n = 2; n <= 4096; ++n) {
-        if (!is_11_smooth(n) || has_single_bit(n) || n == 6)
+        if (!is_11_smooth(n) || n == 6 || n == 32 || (regs32 && n == 128))
             continue;
         CAPTURE(n);
         double best = least[is_pentanomial(n)][n];
@@ -301,7 +302,7 @@ TEMPLATE_TEST_CASE("the chain of a column pass has the least column price", "[fa
             best = std::min(best, fifteens + least[is_pentanomial(n)][m / 15]);
         }
         ++sizes;
-        const dif_factor_plan chain = dif_column_chain<TestType>(n);
+        const dif_factor_plan chain = dif_column_chain<TestType>(n, 16);
         std::size_t product = 1;
         double price = 0.0;
         for (std::size_t k = 0; k < chain.count; ++k) {
@@ -317,16 +318,34 @@ TEMPLATE_TEST_CASE("the chain of a column pass has the least column price", "[fa
         const auto last = first + static_cast<std::ptrdiff_t>(chain.count) - 1;
         REQUIRE(std::is_sorted(first, last));
         const auto runs = [&](std::size_t r) { return std::find(first, last + 1, r) != last + 1; };
-        const bool small_last = sizeof(TestType) == 8 && poet::vector_register_count() < 32;
+        const bool small_last =
+            sizeof(TestType) == 8 && !regs32 && (!has_single_bit(n) || n == 1024);
         const std::size_t end = !small_last ? 15 : runs(4) ? 4 : 3;
         REQUIRE(*last == (runs(end) ? end : *std::max_element(first, last + 1)));
     }
     REQUIRE(sizes > 0);
-    for (const std::size_t n : {std::size_t{6}, std::size_t{512}})
+    for (const std::size_t n : {std::size_t{6}, std::size_t{8192}})
         REQUIRE(dif_column_chain<TestType>(n).radices == dif_elected_chain<TestType>(n).radices);
-    if constexpr (poet::vector_register_count() == 32) {
+    const auto runs_as = [](std::size_t n, std::size_t l2_ways, const dif_factor_plan& want) {
+        CAPTURE(n, l2_ways);
+        REQUIRE(dif_column_chain<TestType>(n, l2_ways).radices == want.radices);
+    };
+    runs_as(32, 8, {8, 4});
+    runs_as(32, 16, {8, 4});
+    runs_as(4096, 8, {8, 8, 8, 8});
+    if constexpr (regs32) {
         const dif_factor_plan chain = dif_column_chain<TestType>(100);
         REQUIRE(chain.count == 2);
         REQUIRE(chain[0] == 10);
+        runs_as(128, 8, {16, 8});
+        runs_as(128, 16, {16, 8});
+        runs_as(512, 8, {4, 16, 8});
+        runs_as(512, 9, {16, 32});
+    } else {
+        runs_as(64, 8, {4, 4, 4});
+        runs_as(64, 9, {8, 8});
+        runs_as(512, 8, {4, 8, 4, 4});
+        runs_as(512, 9, {8, 8, 8});
+        runs_as(1024, 8, {4, 4, 4, 4, 4});
     }
 }

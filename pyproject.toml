@@ -25,3 +25,8 @@ ADM_BUILD_PYTHON = "ON"
 ADM_BUILD_TESTS = "OFF"
 ADM_BUILD_BENCHMARKS = "OFF"
 ADM_BUILD_EXAMPLES = "OFF"
+
+[tool.cibuildwheel]
+skip = "*-musllinux_*"
+test-requires = "pytest"
+test-command = "pytest {project}/python"

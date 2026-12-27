@@ -542,7 +542,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-tidy cppcheck libfftw3-dev pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-tidy cppcheck libfftw3-dev pkg-config python3-dev python3-numpy
       - uses: hendrikmuhs/ccache-action@v1.2.24
         with: {key: build-options}
       - run: scripts/options.sh
@@ -659,6 +659,27 @@ jobs:
             -DCMAKE_CXX_COMPILER=g++-14 -DADM_TARGET_ARCH=x86-64-v2 -DADM_ENABLE_THREADS=OFF
           cmake --build build
           ctest --test-dir build --timeout 900 --output-on-failure --no-tests=error
+
+  python:
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.14t"]
+    name: python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y g++-14 ninja-build
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: hendrikmuhs/ccache-action@v1.2.24
+        with: {key: python}
+      - run: pip install . pytest -C cmake.define.ADM_TARGET_ARCH=x86-64-v2
+        env: {CXX: g++-14}
+      - run: python -m pytest python/test_admiral.py
+      - run: for f in examples/python/*.py; do python "$f"; done
 
   bench-verify:
     timeout-minutes: 30

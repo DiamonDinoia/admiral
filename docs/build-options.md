@@ -33,6 +33,15 @@ Default: `ON` as top-level project. Builds the programs in `examples/` and regis
 :end-before: [doc:opt-ADM_BUILD_EXAMPLES-end]
 ```
 
+### `ADM_BUILD_PYTHON`
+
+Default: `OFF`. Builds the Python module. Needs the development files of Python and numpy. `pip install .` sets it. See [Python API](python-api.md).
+
+```{literalinclude} ../scripts/options.sh
+:start-after: [doc:opt-ADM_BUILD_PYTHON]
+:end-before: [doc:opt-ADM_BUILD_PYTHON-end]
+```
+
 ### `ADM_CXX_STANDARD`
 
 Default: `20`. C++ standard of the library and its public headers. The builds are not link-compatible. Values: `17`, `20`, `23`.

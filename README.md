@@ -4,7 +4,7 @@
 [![Docs](https://github.com/DiamonDinoia/admiral/actions/workflows/docs.yml/badge.svg?branch=master)](https://diamondinoia.com/admiral/)
 [![codecov](https://codecov.io/gh/DiamonDinoia/admiral/graph/badge.svg)](https://codecov.io/gh/DiamonDinoia/admiral)
 
-A C++20 FFT library, buildable at C++17. It has complex and real transforms of any size, in 1-D and N-D, for `float`, `double` and `long double`, with optional multithreading. One compiled engine serves three interfaces: C++, C and a drop-in FFTW subset.
+A C++20 FFT library, buildable at C++17. It has complex and real transforms of any size, in 1-D and N-D, for `float`, `double` and `long double`, with optional multithreading. One compiled engine serves four interfaces: C++, C, Python and a drop-in FFTW subset.
 
 - Any size and rank. Compiled codelets cover sizes 2 to 64, and 65, 85, 100, 120, 143 and 360. Sanitizer builds compile only 2 to 16 and 45. Primes and awkward composites use the same engine as powers of two.
 - Each plan picks its route. `effort::estimate` uses a cost model. A serial plan above 2 MiB of complex f64 data (4 MiB for f32) also runs a timing probe, once per process. The probe answer picks the large route up to 32 MiB (64 MiB for f32). `effort::measure` also times the close candidates at plan time. There are no wisdom files.
@@ -37,6 +37,20 @@ ctest --test-dir build/release   # runs the examples
 ```
 
 The `dev` preset builds the tests instead of the benchmarks. `ctest --preset dev` runs them.
+From Python, `pip install .` builds a module that transforms numpy arrays in their own memory:
+
+```python
+import admiral
+import numpy as np
+
+x = np.ones((100, 1024), np.complex64)
+plan = admiral.Plan(x.shape, x.dtype, axes=1)
+plan.forward(x, x)       # in place
+y = admiral.ifft(x)      # one-shot, into a new array
+```
+
+[docs/python-api.md](docs/python-api.md) lists the Python API.
+
 Data is contiguous row-major, last axis fastest. In C++, `forward` and `inverse` multiply the result by `fct`, which is 1 by default. For a round trip, give `1.0 / n` to the inverse. The C API inverse divides by the element count.
 
 [examples/](examples/) has runnable programs for real transforms, DCT and DST, per-axis and strided transforms, C and the FFTW drop-in. [docs/cpp-api.md](docs/cpp-api.md) lists the C++ API and [docs/fftw.md](docs/fftw.md) lists what the FFTW shim implements. <https://diamondinoia.com/admiral/> renders the docs.
@@ -93,6 +107,7 @@ Against ducc0 (`c4dda23`), over 11 N-D shapes per precision:
 | C++ | `<admiral/admiral.hpp>` | `admiral::admiral` or `admiral::admiral_static` |
 | C | `<admiral/admiral.h>` | `admiral::admiral_c` or `admiral::admiral_c_static` |
 | FFTW | `<admiral/fftw3.h>` | `admiral::fftw` or `admiral::fftw_static` |
+| Python | `import admiral` | `pip install .` |
 
 [docs/install.md](docs/install.md) shows how to install the library and link it from CMake.
 

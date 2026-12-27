@@ -1,0 +1,27 @@
+[build-system]
+requires = ["scikit-build-core>=1.0", "numpy>=2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "pyadmiral"
+version = "0.0.1"
+description = "Fast Fourier transforms in the memory of numpy arrays"
+readme = "python/README.md"
+license = "BSD-3-Clause-Attribution"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.25"]
+
+[project.urls]
+Documentation = "https://diamondinoia.com/admiral/python-api.html"
+Repository = "https://github.com/DiamonDinoia/admiral"
+
+[tool.scikit-build]
+build.targets = ["admiral_python"]
+install.components = ["python"]
+
+[tool.scikit-build.cmake.define]
+ADM_BUILD_PYTHON = "ON"
+ADM_BUILD_TESTS = "OFF"
+ADM_BUILD_BENCHMARKS = "OFF"
+ADM_BUILD_EXAMPLES = "OFF"

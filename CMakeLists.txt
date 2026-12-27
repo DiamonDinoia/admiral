@@ -19,6 +19,7 @@ endforeach()
 option(ADM_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(ADM_BUILD_BENCHMARKS "Build benchmarks" ${PROJECT_IS_TOP_LEVEL})
 option(ADM_BUILD_EXAMPLES "Build the runnable examples" ${PROJECT_IS_TOP_LEVEL})
+option(ADM_BUILD_PYTHON "Build the Python module" OFF)
 option(ADM_ENABLE_THREADS "Multi-threaded plan execution (links Threads); OFF = serial no-op pool" ON)
 
 set(ADM_CXX_STANDARD 20 CACHE STRING "C++ standard for library and public headers: 17, 20 or 23")
@@ -43,6 +44,10 @@ include(StaticAnalysis)
 include(AdmiralTargets)
 
 add_subdirectory(src)
+
+if(ADM_BUILD_PYTHON)
+    add_subdirectory(python)
+endif()
 
 if(ADM_BUILD_BENCHMARKS)
     add_subdirectory(benchmark)

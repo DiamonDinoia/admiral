@@ -1,0 +1,122 @@
+# Python API
+
+The module `admiral` transforms numpy arrays. The engine reads and writes the memory of the arrays.
+The section "Copies" lists the cases that need extra memory.
+
+## Install
+
+The wheels need Python 3.10 or newer on Linux (x86-64, arm64) or macOS (arm64). The Linux wheels select the engine for the CPU at run time.
+
+```bash
+pip install pyadmiral
+```
+
+This command builds the module from the source tree. It needs a compiler from [Install and use](install.md).
+
+```bash
+pip install .
+```
+
+That module targets the CPU of the build machine.
+This command makes a module that selects the engine for the CPU at run time:
+
+```bash
+pip install . -C cmake.define.ADM_TARGET_ARCH=x86-64 -C cmake.define.ADM_DISPATCH=ON
+```
+
+## Plan
+
+A plan holds one transform. Use it when a shape repeats.
+
+```{literalinclude} ../examples/python/api.py
+:start-after: [doc:plan]
+:end-before: [doc:plan-end]
+:language: python
+```
+
+`admiral.Plan(shape, dtype, *, axes=None, nthreads=0, effort='estimate', pin_threads=False)`
+
+| Argument | Meaning |
+|----------|---------|
+| `shape` | Shape of the array before `forward`, with the batch dimensions. |
+| `dtype` | dtype of the array before `forward`: `float32`, `float64`, `longdouble` or the complex type of one of them. A real dtype gives a real transform. |
+| `axes` | The axes to transform. The default is all axes. The spectrum of a real transform has `n // 2 + 1` points on the last one in this list. |
+| `nthreads` | `0` selects the threads from the size. `1` runs serially. |
+| `effort` | `'fast'` makes the plan in the shortest time. `'measure'` also times the close candidates. |
+| `pin_threads` | Binds each thread to a CPU. |
+
+| Method | Meaning |
+|--------|---------|
+| `forward(x, out=None, fct=None)` | Transforms `x` into `out` and returns `out`. `fct` multiplies the result. Its default is 1. |
+| `inverse(x, out=None, fct=None, *, overwrite_x=False)` | Inverse transform. The default `fct` is 1 divided by the number of points, so `inverse(forward(x))` gives `x`. |
+
+A plan has the attributes `shape`, `dtype`, `axes`, `spectrum_shape` and `spectrum_dtype`.
+A plan accepts arrays of any strides. The first call with new strides takes more time than the next ones. A plan keeps the last two layouts.
+Without `out`, the result is a new array. With `out=x`, a complex transform runs in place.
+
+## Real transforms
+
+```{literalinclude} ../examples/python/api.py
+:start-after: [doc:real]
+:end-before: [doc:real-end]
+:language: python
+```
+
+A real transform also runs in place. The real array and the spectrum must start at the same address.
+The last transformed axis must be contiguous in both arrays. The strides of the other axes must be equal.
+
+```{literalinclude} ../examples/python/api.py
+:start-after: [doc:real-in-place]
+:end-before: [doc:real-in-place-end]
+:language: python
+```
+
+## Functions
+
+`fft`, `ifft`, `rfft` and `irfft` transform one `axis`, the last one by default.
+`fftn`, `ifftn`, `rfftn` and `irfftn` transform the `axes`, all by default.
+
+```{literalinclude} ../examples/python/api.py
+:start-after: [doc:functions]
+:end-before: [doc:functions-end]
+:language: python
+```
+
+Each function also takes `out`, `norm` and `nthreads`. `norm` is as in `numpy.fft`.
+`irfft` and `irfftn` take `overwrite_x` and `n`, the real length of the last axis.
+Each call makes a plan and frees it. A `Plan` is faster when a shape repeats.
+
+The dtype of the result follows the input: `complex64` stays `complex64`.
+The functions do not pad, cut or convert `x`. They raise an error for a list, an integer array or an unaligned array.
+
+## Examples
+
+These programs are in [examples/python](https://github.com/DiamonDinoia/admiral/tree/master/examples/python).
+
+| Program | Shows |
+|---------|-------|
+| `spectrogram.py` | Real transforms of overlapping frames, without a copy of a frame |
+| `blur.py` | A filter on images, in one buffer |
+| `poisson.py` | A 3-D partial differential equation |
+| `threads.py` | One plan in several Python threads |
+| `api.py` | The code on this page |
+
+```{literalinclude} ../examples/python/poisson.py
+:language: python
+```
+
+## Copies
+
+A complex transform copies no array. These transforms use extra memory:
+
+- A real inverse of two axes or more works inside the spectrum. It makes one copy of `x`, unless `overwrite_x` is true or the transform runs in place. A `longdouble` inverse of one axis does the same.
+- A real transform of an axis that is not contiguous goes through a buffer of about 128 KiB for each thread. A real transform in place does the same.
+- An axis goes through a buffer of one line if its stride is negative or not a multiple of the item size. Strided `longdouble` lines do the same.
+
+## Threads
+
+Threads start at 2^15 points. One real line runs on one thread, and so do complex lines of some lengths.
+A call releases the GIL for arrays of 1024 elements or more.
+Several Python threads can use one plan at the same time.
+The module also runs on free-threaded Python and does not enable the GIL there.
+A plan works in the child after `os.fork()`.

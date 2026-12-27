@@ -39,6 +39,12 @@ test "$(cmake --build build --target help | grep -c '^example_quickstart:')" -eq
 # [doc:opt-ADM_BUILD_EXAMPLES-end]
 
 rm -rf build
+# [doc:opt-ADM_BUILD_PYTHON]
+cmake -S . -B build -DADM_BUILD_PYTHON=ON
+test "$(cmake --build build --target help | grep -c '^admiral_python:')" -eq 1
+# [doc:opt-ADM_BUILD_PYTHON-end]
+
+rm -rf build
 # [doc:opt-ADM_CXX_STANDARD]
 cmake -S . -B build -DADM_CXX_STANDARD=17
 scripts/check_flags.sh build want:-std=c++17 not:-std=c++20

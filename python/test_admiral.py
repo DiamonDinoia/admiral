@@ -3,6 +3,7 @@ import itertools
 import os
 import sys
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -467,6 +468,49 @@ def test_threads_share_a_plan():
     assert not errors
 
 
+def test_one_off_calls_in_threads():
+    x = noise((256, 256), np.complex128)
+    want, real = np.fft.fft(long(x)), np.fft.rfftn(long(x.real))
+    errors = []
+
+    def work(nthreads):
+        try:
+            for _ in range(20):
+                assert_close(admiral.fft(x, nthreads=nthreads), want, x.size)
+                assert_close(admiral.rfftn(x.real, nthreads=nthreads), real, x.size)
+        except BaseException as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in (2, 3, 3, 4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+def test_one_off_calls_keep_their_threads():
+    x = noise((256, 256), np.float64)
+
+    def threads_after(*widths):
+        for n in widths:
+            admiral.rfftn(x, nthreads=n)
+        time.sleep(0.05)  # a thread that ended can stay in /proc for a moment
+        return set(os.listdir("/proc/self/task"))
+
+    three = threads_after(*[3] * 8)
+    assert threads_after(*[3] * 5) == three
+    assert threads_after(*[4, 3] * 10) == three
+    four = threads_after(*[4] * 8)
+    assert len(four) == len(three) + 1
+    pinned = admiral.Plan(x.shape, x.dtype, nthreads=4, effort="fast", pin_threads=True)
+    pinned.forward(x)
+    assert len(threads_after() - four) == 3
+    del pinned
+    assert threads_after(4) == four
+
+
 def test_releases_the_gil():
     x = noise(1 << 20, np.complex128)
     plan = admiral.Plan(x.size, x.dtype, nthreads=1)
@@ -500,13 +544,16 @@ def test_plan_after_fork():
     x = noise(1 << 20, np.complex128)
     plan = admiral.Plan(x.size, x.dtype, nthreads=3)
     want = plan.forward(x)
-    admiral.fft(x, nthreads=3)
+    lines = x.reshape(1024, 1024)
+    for _ in range(8):  # the pool of another width stays for seven calls
+        want_lines = admiral.fft(lines, nthreads=3)
     child = os.fork()
     if child == 0:
         import signal
 
         signal.alarm(20)
-        same = np.array_equal(plan.forward(x), want) and admiral.fft(x, nthreads=3).size == x.size
+        same = np.array_equal(plan.forward(x), want)
+        same = same and np.array_equal(admiral.fft(lines, nthreads=3), want_lines)
         os._exit(0 if same else 1)
     assert os.waitpid(child, 0)[1] == 0
     assert np.array_equal(plan.forward(x), want)

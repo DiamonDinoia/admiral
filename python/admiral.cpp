@@ -112,6 +112,42 @@ void copy_lines(const char* src, npy_intp src_line, npy_intp src_elem, char* dst
                 *reinterpret_cast<const E*>(src + i * src_line + j * src_elem);
 }
 
+using admiral::detail::thread_pool;
+
+// The pool of the last one-off call or fast plan that ended, for the next one: the start of the
+// threads and the page faults of their first scratch memory can take longer than the transform.
+std::atomic<thread_pool*> idle_pool{nullptr};
+// The pools of another width in a row. Each eighth replaces the idle pool: that adds about 70 us to
+// a call, and calls that alternate between widths would do it each time.
+std::atomic<int> misses{0};
+
+struct release_pool {
+    bool keep = false;
+    void operator()(thread_pool* p) const {
+        if (keep) {
+            thread_pool* old = idle_pool.exchange(nullptr);
+            if (old && ++misses % 8 != 0)
+                std::swap(p, old);
+            p->rest(); // else its workers spin and slow the next work of the caller
+            delete idle_pool.exchange(p);
+            p = old;
+        }
+        delete p;
+    }
+};
+using pool_ptr = std::unique_ptr<thread_pool, release_pool>;
+
+pool_ptr make_pool(std::size_t width, const admiral::options& opts) {
+    const bool fast = opts.eff == admiral::effort::fast;
+    const release_pool release{fast && !opts.pin_threads};
+    if (release.keep)
+        if (pool_ptr p{idle_pool.exchange(nullptr), release}; p && p->size() == width) {
+            misses = 0;
+            return p;
+        }
+    return {new thread_pool(width, opts.pin_threads, fast), release};
+}
+
 // The engine plans that transform arrays of one memory layout. Each pass is an engine plan inside
 // loops over the dimensions that the plan does not hold.
 template<typename T>
@@ -126,7 +162,7 @@ class passes {
         std::function<void(char* a, char* b, npy_intp m, bool forward, T fct)> run;
         dims loops;
         npy_intp lines, block;
-        admiral::detail::thread_pool* pool;
+        thread_pool* pool;
 
         void operator()(char* a, char* b, bool forward, T fct) const {
             const std::size_t count = u(repeats(loops));
@@ -228,8 +264,7 @@ private:
         const bool threaded = width_ > 1 && loops * lines.n >= width_;
         if (threaded) {
             if (!pool_)
-                pool_ = std::make_unique<admiral::detail::thread_pool>(u(width_), opts.pin_threads,
-                                                                       cold());
+                pool_ = make_pool(u(width_), opts_);
             const npy_intp parts = (width_ + loops - 1) / loops,
                            share = (lines.n + parts - 1) / parts;
             npy_intp group = kLineGroup;
@@ -390,7 +425,7 @@ private:
     admiral::options opts_;
     bool real_;
     npy_intp width_ = 1;
-    std::unique_ptr<admiral::detail::thread_pool> pool_;
+    pool_ptr pool_;
     std::vector<pass> list_;
 };
 
@@ -986,8 +1021,10 @@ int module_exec(PyObject* m) {
     if (PyArray_ImportNumPyAPI() < 0)
         return -1;
 #if !defined(_WIN32)
-    static const int hooked =
-        pthread_atfork(nullptr, nullptr, [] { forks.fetch_add(1, std::memory_order_relaxed); });
+    static const int hooked = pthread_atfork(nullptr, nullptr, [] {
+        forks.fetch_add(1, std::memory_order_relaxed);
+        idle_pool.store(nullptr);
+    });
     if (hooked != 0) {
         PyErr_NoMemory();
         return -1;

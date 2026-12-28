@@ -117,6 +117,8 @@ A complex transform copies no array. These transforms use extra memory:
 
 Threads start at 2^15 points. One real line runs on one thread, and so do complex lines of some lengths.
 A call releases the GIL for arrays of 1024 elements or more.
+The threads of a one-off call can stay in the process. They sleep until the next one-off call.
+A later `os.sched_setaffinity` does not move them.
 Several Python threads can use one plan at the same time.
 The module also runs on free-threaded Python and does not enable the GIL there.
 A plan works in the child after `os.fork()`.

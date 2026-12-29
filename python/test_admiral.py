@@ -3,6 +3,7 @@ import importlib.util
 import itertools
 import os
 import sys
+import sysconfig
 import threading
 import time
 
@@ -594,6 +595,9 @@ def test_the_module_object_owns_the_plans():
 
 
 def test_releases_the_gil():
+    if sysconfig.get_config_var("Py_GIL_DISABLED"):
+        assert not sys._is_gil_enabled()  # an import can turn it on
+        return
     x = noise(1 << 20, np.complex128)
     plan = admiral.Plan(x.size, x.dtype, nthreads=1)
     steps = []

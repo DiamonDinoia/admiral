@@ -10,7 +10,7 @@
 #include <admiral/detail/thread_pool.hpp>
 
 #include <algorithm>
-#include <atomic>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdlib>
@@ -25,7 +25,7 @@
 #include <vector>
 
 #if !defined(_WIN32)
-    #include <pthread.h>
+    #include <unistd.h>
 #endif
 
 namespace {
@@ -112,42 +112,6 @@ void copy_lines(const char* src, npy_intp src_line, npy_intp src_elem, char* dst
                 *reinterpret_cast<const E*>(src + i * src_line + j * src_elem);
 }
 
-using admiral::detail::thread_pool;
-
-// The pool of the last one-off call or fast plan that ended, for the next one: the start of the
-// threads and the page faults of their first scratch memory can take longer than the transform.
-std::atomic<thread_pool*> idle_pool{nullptr};
-// The pools of another width in a row. Each eighth replaces the idle pool: that adds about 70 us to
-// a call, and calls that alternate between widths would do it each time.
-std::atomic<int> misses{0};
-
-struct release_pool {
-    bool keep = false;
-    void operator()(thread_pool* p) const {
-        if (keep) {
-            thread_pool* old = idle_pool.exchange(nullptr);
-            if (old && ++misses % 8 != 0)
-                std::swap(p, old);
-            p->rest(); // else its workers spin and slow the next work of the caller
-            delete idle_pool.exchange(p);
-            p = old;
-        }
-        delete p;
-    }
-};
-using pool_ptr = std::unique_ptr<thread_pool, release_pool>;
-
-pool_ptr make_pool(std::size_t width, const admiral::options& opts) {
-    const bool fast = opts.eff == admiral::effort::fast;
-    const release_pool release{fast && !opts.pin_threads};
-    if (release.keep)
-        if (pool_ptr p{idle_pool.exchange(nullptr), release}; p && p->size() == width) {
-            misses = 0;
-            return p;
-        }
-    return {new thread_pool(width, opts.pin_threads, fast), release};
-}
-
 // The engine plans that transform arrays of one memory layout. Each pass is an engine plan inside
 // loops over the dimensions that the plan does not hold.
 template<typename T>
@@ -162,7 +126,7 @@ class passes {
         std::function<void(char* a, char* b, npy_intp m, bool forward, T fct)> run;
         dims loops;
         npy_intp lines, block;
-        thread_pool* pool;
+        admiral::detail::thread_pool* pool;
 
         void operator()(char* a, char* b, bool forward, T fct) const {
             const std::size_t count = u(repeats(loops));
@@ -264,7 +228,8 @@ private:
         const bool threaded = width_ > 1 && loops * lines.n >= width_;
         if (threaded) {
             if (!pool_)
-                pool_ = make_pool(u(width_), opts_);
+                pool_ = std::make_unique<admiral::detail::thread_pool>(u(width_), opts.pin_threads,
+                                                                       cold());
             const npy_intp parts = (width_ + loops - 1) / loops,
                            share = (lines.n + parts - 1) / parts;
             npy_intp group = kLineGroup;
@@ -425,7 +390,7 @@ private:
     admiral::options opts_;
     bool real_;
     npy_intp width_ = 1;
-    pool_ptr pool_;
+    std::unique_ptr<admiral::detail::thread_pool> pool_;
     std::vector<pass> list_;
 };
 
@@ -440,9 +405,20 @@ route make_route(dims ds, int halved, bool shared, const admiral::options& opts)
     };
 }
 
-// Counts the forks above this process. A forked child has no pool threads, so it must not run or
-// destroy a route that its parent made.
-std::atomic<unsigned> forks{0};
+// This process, or 0 on Windows, which has no fork.
+int process_id() {
+#if defined(_WIN32)
+    return 0;
+#else
+    return getpid();
+#endif
+}
+
+// A forked child has no pool threads, so it must not run or destroy a route that its parent made.
+// pid: the process that made the route, 0 for a route without threads.
+bool usable(int pid) {
+    return pid == 0 || pid == process_id();
+}
 
 enum class precision { f, d, ld };
 
@@ -467,29 +443,30 @@ struct transform {
     // The route for the byte strides of both sides. The last two layouts stay in the cache.
     std::shared_ptr<const route> find(const npy_intp* a, const npy_intp* b, bool shared) {
         const std::size_t nd = shape.size();
-        const unsigned now = forks.load(std::memory_order_relaxed);
         const auto hit = [&](const entry& e) {
-            return e.run && e.shared == shared && e.forks == now &&
+            return e.run && e.shared == shared && usable(e.pid) &&
                    std::equal(a, a + nd, e.strides.begin()) &&
                    std::equal(b, b + nd, e.strides.begin() + static_cast<std::ptrdiff_t>(nd));
         };
         if (hit(cache_[0]))
             return cache_[0].run;
         if (!hit(cache_[1])) {
-            entry e{{a, a + nd}, shared, now, nullptr};
+            entry e{{a, a + nd}, shared, 0, nullptr};
             e.strides.insert(e.strides.end(), b, b + nd);
             dims ds(nd);
             for (std::size_t i = 0; i < nd; ++i)
                 ds[i] = {shape[i], a[i], b[i], false};
             for (const npy_intp ax : axes)
                 ds[static_cast<std::size_t>(ax)].fft = true;
+            if (static_cast<std::size_t>(repeats(ds)) >= admiral::detail::kThreadMinElems)
+                e.pid = process_id();
             const auto make = prec == precision::f   ? make_route<float>
                               : prec == precision::d ? make_route<double>
                                                      : make_route<long double>;
             e.run = std::shared_ptr<const route>(
                 new route(make(std::move(ds), real ? int(axes.back()) : -1, shared, opts)),
-                [now](const route* p) {
-                    if (forks.load(std::memory_order_relaxed) == now)
+                [pid = e.pid](const route* p) {
+                    if (usable(pid))
                         delete p;
                 });
             cache_[1] = std::move(e);
@@ -502,7 +479,7 @@ private:
     struct entry {
         std::vector<npy_intp> strides;
         bool shared = false;
-        unsigned forks = 0;
+        int pid = 0;
         std::shared_ptr<const route> run;
     };
     entry cache_[2];
@@ -915,8 +892,68 @@ PyType_Spec plan_spec = {"admiral.Plan", sizeof(plan_object), 0,
 
 enum class kind { c2c_forward, c2c_inverse, r2c, c2r };
 
+// The tables of a plan can take twice the memory of its array, and a new plan costs a larger
+// transform 10% to 30%.
+constexpr npy_intp kStoredBytes = npy_intp{1} << 25;
+
+// The state of the module object.
+struct module_state {
+    std::array<std::unique_ptr<transform>, 4> plans; // of one-off calls, the newest last
+    int running = 0;                                 // the one-off calls that can have threads
+};
+
+module_state& state_of(PyObject* module) {
+    return **static_cast<module_state**>(PyModule_GetState(module));
+}
+
+// The plan of a one-off call for the transform `t`. The call takes it out of the module, so no
+// other call runs it at the same time.
+class one_off_plan {
+public:
+    one_off_plan(PyObject* module, transform&& t, PyArrayObject* x)
+        : module_(module),
+          threads_(PyArray_SIZE(x) >= static_cast<npy_intp>(admiral::detail::kThreadMinElems)) {
+        const object_lock lock(module);
+        module_state& state = state_of(module);
+        // Next to another call, a new plan with nthreads=0 takes fewer threads than a stored one.
+        const bool alone = state.running == 0;
+        store_ = PyArray_NBYTES(x) <= kStoredBytes && (alone || !threads_ || t.opts.nthreads != 0);
+        const auto it = std::find_if(state.plans.begin(), state.plans.end(), [&](const auto& p) {
+            return p && p->shape == t.shape && p->axes == t.axes && p->real == t.real &&
+                   p->prec == t.prec && p->opts.nthreads == t.opts.nthreads;
+        });
+        if (store_ && it != state.plans.end()) {
+            plan_ = std::move(*it);
+            std::rotate(state.plans.begin(), it, it + 1);
+        } else {
+            plan_ = std::make_unique<transform>(std::move(t));
+        }
+        state.running += threads_;
+    }
+    one_off_plan(const one_off_plan&) = delete;
+    one_off_plan& operator=(const one_off_plan&) = delete;
+    ~one_off_plan() {
+        if (threads_) // else its workers spin for 1 ms and slow the next work of the caller
+            admiral::detail::rest_pools_of_caller();
+        const object_lock lock(module_);
+        module_state& state = state_of(module_);
+        state.running -= threads_;
+        if (store_) {
+            std::rotate(state.plans.begin(), state.plans.begin() + 1, state.plans.end());
+            std::swap(state.plans.back(), plan_); // the oldest ends its threads after the lock
+        }
+    }
+
+    [[nodiscard]] transform& operator*() const { return *plan_; }
+
+private:
+    PyObject* module_;
+    bool threads_, store_;
+    std::unique_ptr<transform> plan_;
+};
+
 template<kind K, bool many>
-PyObject* one_shot(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* keywords) {
+PyObject* one_shot(PyObject* module, PyObject* const* args, Py_ssize_t nargs, PyObject* keywords) {
     return guarded([&] {
         static constexpr bool forward = K == kind::c2c_forward || K == kind::r2c;
         static constexpr const char* function = K == kind::c2c_forward   ? (many ? "fftn" : "fft")
@@ -981,14 +1018,15 @@ PyObject* one_shot(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject*
                 fail(PyExc_ValueError, "norm must be 'backward', 'ortho' or 'forward', not %R",
                      v[3]);
         }
-        return execute(t, v[0], v[0], v[2], forward, fct, truth(v[6]));
+        const one_off_plan plan(module, std::move(t), x);
+        return execute(*plan, v[0], v[0], v[2], forward, fct, truth(v[6]));
     });
 }
 
 #define ADM_FFT_DOC(name, axis, more, text)                                                        \
     name "(x, *, " axis ", out=None, norm=None, nthreads=0" more ")\n--\n\n" text                  \
          "\n\nThe result goes to out, or to a new array. norm is as in numpy.fft.\n"               \
-         "Each call makes a plan and frees it. An admiral.Plan is faster when a shape repeats."
+         "The module keeps the last four plans. An admiral.Plan is faster still."
 #define ADM_C2R_DOC                                                                                \
     "\n\nn is the real length of the last axis, 2 * (points - 1) by default. A transform of two\n" \
     "axes or more works on a copy of x unless overwrite_x is true."
@@ -1017,19 +1055,19 @@ PyMethodDef functions[] = {
                  "Inverse of rfftn, with a real result." ADM_C2R_DOC)},
     {}};
 
+void module_free(void* m) {
+    delete *static_cast<module_state**>(PyModule_GetState(static_cast<PyObject*>(m)));
+}
+
 int module_exec(PyObject* m) {
     if (PyArray_ImportNumPyAPI() < 0)
         return -1;
-#if !defined(_WIN32)
-    static const int hooked = pthread_atfork(nullptr, nullptr, [] {
-        forks.fetch_add(1, std::memory_order_relaxed);
-        idle_pool.store(nullptr);
-    });
-    if (hooked != 0) {
+    auto* const state = new (std::nothrow) module_state;
+    if (state == nullptr) {
         PyErr_NoMemory();
         return -1;
     }
-#endif
+    *static_cast<module_state**>(PyModule_GetState(m)) = state;
     PyObject* const type = PyType_FromModuleAndSpec(m, &plan_spec, nullptr);
     const int status = PyModule_AddObjectRef(m, "Plan", type);
     Py_XDECREF(type);
@@ -1049,12 +1087,12 @@ PyModuleDef_Slot module_slots[] = {
 PyModuleDef module_def = {PyModuleDef_HEAD_INIT,
                           "admiral",
                           "Fast Fourier transforms in the memory of numpy arrays.",
-                          0,
+                          sizeof(module_state*),
                           functions,
                           module_slots,
                           nullptr,
                           nullptr,
-                          nullptr};
+                          module_free};
 
 } // namespace
 

@@ -737,6 +737,11 @@ struct last_dispatch {
     }
 };
 
+// The idle workers of the pools of this thread sleep now, not at the end of their spin.
+inline void rest_pools_of_caller() noexcept {
+    last_dispatch::of_caller().pool.store(last_dispatch::crowds, std::memory_order_relaxed);
+}
+
 class thread_pool {
 public:
     // `pin` (options::pin_threads) pins each spawned worker to one physical core. Else a pool
@@ -950,6 +955,7 @@ private:
 
 #else
 
+inline void rest_pools_of_caller() noexcept {}
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t) noexcept { return 1; }
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t, std::size_t, std::size_t, double,
                                                   unsigned, std::size_t, double = 0.0, double = 0.0,

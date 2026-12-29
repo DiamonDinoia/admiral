@@ -1,4 +1,5 @@
 import gc
+import importlib.util
 import itertools
 import os
 import sys
@@ -468,6 +469,96 @@ def test_threads_share_a_plan():
     assert not errors
 
 
+def threads():
+    time.sleep(0.05)  # a thread that ended can stay in /proc for a moment
+    return set(os.listdir("/proc/self/task"))
+
+
+reads_proc = pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+
+
+@reads_proc
+@pytest.mark.parametrize("function", [admiral.fft, admiral.fftn, admiral.rfftn])
+def test_one_off_calls_keep_their_plans(function):
+    dtype = np.float64 if function is admiral.rfftn else np.complex128
+    for n in range(4):  # no other test has these plans
+        function(noise((64, 1024 + n), dtype), nthreads=1)
+    base = threads()
+    kept = []
+    for n in range(6):
+        function(noise((256, 256 + n), dtype), nthreads=3)
+        kept.append(threads() - base)
+        function(noise((256, 256 + n), dtype), nthreads=3)
+        assert threads() - base == kept[-1]
+    assert [len(k) for k in kept] == [2, 4, 6, 8, 8, 8]
+    function(noise((256, 258), dtype), nthreads=3)  # the oldest one, now the newest
+    function(noise((256, 270), dtype), nthreads=3)
+    assert kept[2] - kept[1] <= threads()
+    assert not (kept[3] - kept[2]) & threads()
+    before = threads()
+    function(noise((2048, 2049), dtype), nthreads=3)
+    assert threads() == before  # too large
+    with pytest.raises(ValueError):
+        function(noise((256, 270), dtype), out=np.empty(3, np.complex128), nthreads=3)
+    assert threads() == before
+    function(noise((256, 270), dtype), nthreads=4)
+    assert len(threads() - before) == 3
+
+
+def test_one_off_calls_take_the_right_plan():
+    x = noise((8, 8, 8), np.complex128)
+    y = noise((8, 8, 5), np.complex128)
+    y[..., 0] = y[..., 0].real
+    calls = [
+        lambda: (admiral.fftn(x), np.fft.fftn(x)),
+        lambda: (admiral.fftn(x, axes=(0, 1)), np.fft.fftn(x, axes=(0, 1))),
+        lambda: (admiral.fftn(x[:4]), np.fft.fftn(x[:4])),
+        lambda: (admiral.rfftn(x.real), np.fft.rfftn(x.real)),
+        lambda: (admiral.fftn(x.astype(np.complex64)), np.fft.fftn(x.astype(np.complex64))),
+        lambda: (admiral.ifftn(x), np.fft.ifftn(x)),
+        lambda: (admiral.irfft(y, n=8), np.fft.irfft(y, n=8)),
+        lambda: (admiral.irfft(y, n=9), np.fft.irfft(y, n=9)),
+        lambda: (admiral.fftn(x[::2]), np.fft.fftn(x[::2])),
+    ]
+    for a, b in itertools.product(calls, repeat=2):
+        for call in (a, b, a):
+            got, want = call()
+            assert got.shape == want.shape
+            assert np.abs(got - want).max() < (1e-4 if got.dtype.char in "fF" else 1e-12)
+
+
+def test_one_off_calls_give_the_cpus_back():
+    x = noise((256, 256), np.complex128)
+    spent = 0
+    for _ in range(20):
+        admiral.fftn(x, nthreads=3)
+        start = time.process_time()
+        time.sleep(0.003)
+        spent += time.process_time() - start
+    assert spent < 0.01  # two workers that spin for 1 ms take 0.04
+
+
+@reads_proc
+def test_automatic_calls_keep_no_threads_next_to_another():
+    if len(os.sched_getaffinity(0)) < 4:
+        pytest.skip("needs four cpus")
+    x, y = noise((1000, 1024), np.complex128), noise((256, 256), np.complex128)
+    kept = []
+
+    class Flag:
+        def __bool__(self):  # irfftn has its plan when it reads overwrite_x
+            before = threads()
+            admiral.fftn(x)
+            kept.append(threads() - before)
+            return False
+
+    admiral.irfftn(y, nthreads=1, overwrite_x=Flag())
+    assert kept == [set()]
+    before = threads()
+    admiral.fftn(x)
+    assert threads() - before
+
+
 def test_one_off_calls_in_threads():
     x = noise((256, 256), np.complex128)
     want, real = np.fft.fft(long(x)), np.fft.rfftn(long(x.real))
@@ -481,34 +572,25 @@ def test_one_off_calls_in_threads():
         except BaseException as e:
             errors.append(e)
 
-    threads = [threading.Thread(target=work, args=(n,)) for n in (2, 3, 3, 4)]
-    for t in threads:
+    workers = [threading.Thread(target=work, args=(n,)) for n in (0, 2, 3, 3, 4)]
+    for t in workers:
         t.start()
-    for t in threads:
+    for t in workers:
         t.join()
     assert not errors
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
-def test_one_off_calls_keep_their_threads():
-    x = noise((256, 256), np.float64)
-
-    def threads_after(*widths):
-        for n in widths:
-            admiral.rfftn(x, nthreads=n)
-        time.sleep(0.05)  # a thread that ended can stay in /proc for a moment
-        return set(os.listdir("/proc/self/task"))
-
-    three = threads_after(*[3] * 8)
-    assert threads_after(*[3] * 5) == three
-    assert threads_after(*[4, 3] * 10) == three
-    four = threads_after(*[4] * 8)
-    assert len(four) == len(three) + 1
-    pinned = admiral.Plan(x.shape, x.dtype, nthreads=4, effort="fast", pin_threads=True)
-    pinned.forward(x)
-    assert len(threads_after() - four) == 3
-    del pinned
-    assert threads_after(4) == four
+@reads_proc
+def test_the_module_object_owns_the_plans():
+    base = threads()
+    spec = importlib.util.spec_from_file_location("admiral", admiral.__file__)
+    other = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(other)
+    other.fftn(noise((256, 256), np.complex128), nthreads=3)
+    assert len(threads() - base) == 2
+    del spec, other
+    gc.collect()
+    assert threads() <= base
 
 
 def test_releases_the_gil():
@@ -544,16 +626,18 @@ def test_plan_after_fork():
     x = noise(1 << 20, np.complex128)
     plan = admiral.Plan(x.size, x.dtype, nthreads=3)
     want = plan.forward(x)
-    lines = x.reshape(1024, 1024)
-    for _ in range(8):  # the pool of another width stays for seven calls
-        want_lines = admiral.fft(lines, nthreads=3)
+    lines = noise((256, 256), np.complex128)
+    want_lines = admiral.fftn(lines, nthreads=3)
     child = os.fork()
     if child == 0:
         import signal
 
         signal.alarm(20)
         same = np.array_equal(plan.forward(x), want)
-        same = same and np.array_equal(admiral.fft(lines, nthreads=3), want_lines)
+        for n in range(5):  # the last calls free the plans of the parent
+            same = same and np.array_equal(admiral.fftn(lines, nthreads=3), want_lines)
+            admiral.fftn(lines[n:], nthreads=3)
+        del plan
         os._exit(0 if same else 1)
     assert os.waitpid(child, 0)[1] == 0
     assert np.array_equal(plan.forward(x), want)

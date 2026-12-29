@@ -611,6 +611,8 @@ def test_releases_the_gil():
             steps.clear()
             worker = threading.Thread(target=work)
             worker.start()
+            while not steps:
+                time.sleep(0)
             seen = list(steps)
             worker.join()
             if seen == ["start"]:

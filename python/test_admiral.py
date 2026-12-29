@@ -530,6 +530,7 @@ def test_one_off_calls_take_the_right_plan():
 
 def test_one_off_calls_give_the_cpus_back():
     x = noise((256, 256), np.complex128)
+    time.sleep(0.2)  # the BLAS threads of numpy spin for 30 ms after the import
     spent = 0
     for _ in range(20):
         admiral.fftn(x, nthreads=2)

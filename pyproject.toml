@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pyadmiral"
-version = "0.0.2"
+version = "0.0.3"
 description = "Fast Fourier transforms in the memory of numpy arrays"
 readme = "python/README.md"
 license = "BSD-3-Clause-Attribution"

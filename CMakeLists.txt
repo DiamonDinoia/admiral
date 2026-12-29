@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     admiral
-    VERSION 0.0.2
+    VERSION 0.0.3
     DESCRIPTION "Admiral: high-performance FFT library with C and C++ APIs"
     LANGUAGES C CXX
 )

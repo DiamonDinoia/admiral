@@ -846,6 +846,16 @@ TEST_CASE("rest puts the idle workers to sleep at once, and a dispatch ends the 
                 best_us, spinning, static_cast<int>(lag.count()));
 }
 
+TEST_CASE("the pools of a plan and of this image share the state of the idle workers",
+          "[threads]") {
+    // With ADM_DISPATCH the plan runs in a tier, which has its own copy of each header static.
+    auto& caller = admiral::detail::last_dispatch::of_caller().pool;
+    caller.store(0);
+    auto x = make_input<double>(64 * 512, 0xB175u);
+    admiral::plan<double>({64, 512}, admiral::options{2}).forward(x.data());
+    REQUIRE(caller.load() != 0);
+}
+
 TEST_CASE("the workers of a pool sleep when their caller goes to a pool that needs their cpus",
           "[threads][spin]") {
     // Two pools of `cpus` threads, as a caller with one plan per axis has. The chunks of the

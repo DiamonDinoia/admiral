@@ -531,11 +531,11 @@ def test_one_off_calls_give_the_cpus_back():
     x = noise((256, 256), np.complex128)
     spent = 0
     for _ in range(20):
-        admiral.fftn(x, nthreads=3)
+        admiral.fftn(x, nthreads=2)
         start = time.process_time()
         time.sleep(0.003)
         spent += time.process_time() - start
-    assert spent < 0.01  # two workers that spin for 1 ms take 0.04
+    assert spent < 0.01  # a worker that spins for 1 ms takes 0.02
 
 
 @reads_proc

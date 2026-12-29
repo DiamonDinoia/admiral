@@ -713,13 +713,9 @@ inline constexpr std::chrono::microseconds kCrowdedSpinTime{40};
 
 // The pool workers awake in the process, over all pools: spinning, or in a chunk. A worker asleep
 // on its condition variable takes no cpu and leaves the count, so an idle pool, such as the cold
-// form that a staged plan keeps, does not crowd a busy one. Each image that hides this function (a
-// shared library, a consumer built with -fvisibility=hidden) has its own copy: a pool counts on
-// the copy of the image that built it, also where another image joins it.
-[[nodiscard]] inline std::atomic<std::size_t>& awake_pool_workers() noexcept {
-    static std::atomic<std::size_t> n{0};
-    return n;
-}
+// form that a staged plan keeps, does not crowd a busy one. In src/pool_state.cpp: each image
+// that holds the engine has one count.
+[[nodiscard]] std::atomic<std::size_t>& awake_pool_workers() noexcept;
 
 // The pool that the calling thread dispatched last, for the idle workers of its other pools. A
 // caller that runs one plan per axis goes from pool to pool, and the workers of the last pool
@@ -729,12 +725,7 @@ inline constexpr std::chrono::microseconds kCrowdedSpinTime{40};
 struct last_dispatch {
     static constexpr std::uintptr_t crowds = 1;
     alignas(kCacheLine) std::atomic<std::uintptr_t> pool{0};
-    [[nodiscard]] static last_dispatch& of_caller() noexcept {
-        static last_dispatch slots[64];
-        // The hash of libc++ is the address of the thread, whose low bits are the same.
-        const std::uint64_t h = std::hash<std::thread::id>{}(std::this_thread::get_id());
-        return slots[(h * 0x9E3779B97F4A7C15u) >> 58];
-    }
+    [[nodiscard]] static last_dispatch& of_caller() noexcept; // src/pool_state.cpp
 };
 
 // The idle workers of the pools of this thread sleep now, not at the end of their spin.

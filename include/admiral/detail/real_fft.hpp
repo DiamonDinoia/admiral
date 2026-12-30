@@ -174,9 +174,9 @@ private:
         const bool par = !even_ || (pool && ntiles >= 2 * pool->size());
         parallel_for(par ? pool : nullptr, ntiles, total_elems,
                      [&](std::size_t b, std::size_t e, std::size_t) {
-                         auto sc = detail::make_unique_for_overwrite<V[]>(4 * tile_extent());
+                         const auto sc = make_aligned_buffer<T>(4 * tile_extent() * W);
                          for (std::size_t t = b; t < e; ++t)
-                             body(t, sc.get());
+                             body(t, reinterpret_cast<V*>(sc.get()));
                      });
     }
 

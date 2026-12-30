@@ -184,7 +184,7 @@ private:
 
     void r2c_odd_tile(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
                       std::size_t rows, V* scratch) const {
-        const vp::lane_planes<V> planes(scratch, tile_extent());
+        const vp::lane_planes<V> planes(scratch, scratch + 2 * tile_extent());
         load_real_rows<T>(in, idist, rows, N_, planes.re);
         real_lanes_->run(planes);
         store_rows<T>(out, odist, rows, Nh_, planes.re2, planes.im2, T(1));
@@ -192,7 +192,7 @@ private:
 
     void c2r_odd_tile(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
                       std::size_t rows, T fct, V* scratch) const {
-        const vp::lane_planes<V> planes(scratch, tile_extent());
+        const vp::lane_planes<V> planes(scratch, scratch + 2 * tile_extent());
         load_rows<T>(in, idist, rows, Nh_, planes.re2, planes.im2);
         real_lanes_->run_inverse(planes);
         store_real_rows<T>(out, odist, rows, N_, planes.re, fct);
@@ -215,9 +215,8 @@ private:
     void r2c_even_tile(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
                        V* scratch) const {
         const std::size_t M = M_, half = N_ / 2;
-        const vp::lane_planes<V> planes(scratch, lanes_->extent());
-        V* const cur_re = planes.re;
-        V* const cur_im = planes.im;
+        const vp::lane_planes<V> planes(scratch, scratch + 2 * tile_extent());
+        const vp::plane<V> cur_re = planes.re, cur_im = planes.im;
 
         constexpr std::size_t H = W / 2;
         std::size_t j = 0;
@@ -237,8 +236,7 @@ private:
             cur_im[j] = V::load_aligned(zi);
         }
         const auto G = lanes_->run(planes);
-        const V* Gre = G.first;
-        const V* Gim = G.second;
+        const vp::plane<V> Gre = G.first, Gim = G.second;
 
         const V hv(T(0.5));
         std::size_t k = 0;
@@ -276,9 +274,8 @@ private:
     void c2r_even_tile(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
                        T fct, V* scratch) const {
         const std::size_t M = M_;
-        const vp::lane_planes<V> planes(scratch, lanes_->extent());
-        V* const cur_re = planes.re;
-        V* const cur_im = planes.im;
+        const vp::lane_planes<V> planes(scratch, scratch + 2 * tile_extent());
+        const vp::plane<V> cur_re = planes.re, cur_im = planes.im;
 
         // The recombine applies fct, as c2r_even_recombine does.
         const V hv(fct);
@@ -323,8 +320,7 @@ private:
             cur_im[k] = Zi;
         }
         const auto G = lanes_->run_inverse(planes);
-        const V* Gre = G.first;
-        const V* Gim = G.second;
+        const vp::plane<V> Gre = G.first, Gim = G.second;
 
         std::size_t j = 0;
         for (; j + H <= M; j += H) {

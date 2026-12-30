@@ -35,7 +35,7 @@ void check_lanes(const lane_dft<T>& dft, std::size_t stride, std::size_t dist, s
     const std::complex<T> guard(T(-7), T(9));
     std::vector<std::complex<T>> out(total + 1, guard);
     const auto sc = std::make_unique<V[]>(4 * dft.extent());
-    const vp::lane_planes<V> p(sc.get(), dft.extent());
+    const vp::lane_planes<V> p(sc.get(), sc.get() + 2 * dft.extent());
     admiral::detail::load_lines<T>(in.data(), stride, dist, count, n, p.re, p.im);
     const auto r = forward ? dft.run(p) : dft.run_inverse(p);
     admiral::detail::store_lines<T>(out.data(), stride, dist, count, n, r.first, r.second, T(0.5));
@@ -102,7 +102,7 @@ TEMPLATE_TEST_CASE("real lane DFT matches a direct DFT of each line",
         REQUIRE(dft.bins() == n / 2 + 1);
         const std::vector<T> in = make_real_input<T>(n * W, 0x5ea1);
         const auto sc = std::make_unique<V[]>(4 * dft.extent());
-        const vp::lane_planes<V> p(sc.get(), dft.extent());
+        const vp::lane_planes<V> p(sc.get(), sc.get() + 2 * dft.extent());
         for (std::size_t j = 0; j < n; ++j)
             p.re[j] = V::load_unaligned(in.data() + j * W);
         dft.run(p);

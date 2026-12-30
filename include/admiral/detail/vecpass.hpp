@@ -19,7 +19,7 @@
 
 namespace admiral {
 namespace detail {
-// One forward DFT of N per lane on split planes, out of place (src/codelet_dispatch.cpp.in).
+// One forward DFT of N per lane, out of place, on vp::plane arrays (src/codelet_dispatch.cpp.in).
 // N must be a catalog size of at most kColCodeletMax; any other N transforms nothing.
 template<typename T>
 void tile_codelet_dispatch(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
@@ -29,14 +29,25 @@ void tile_codelet_dispatch(const xsimd::batch<T>* xre, const xsimd::batch<T>* xi
 
 namespace vp {
 
+// Every second vector from p on. The re and the im plane of a pair share one array, so a pass has
+// one stream for each input and output in place of two.
+template<typename V>
+struct plane {
+    V* p;
+
+    V& operator[](std::size_t i) const { return p[2 * i]; }
+    plane operator+(std::size_t n) const { return {p + 2 * n}; }
+};
+
 // Two pairs of re and im planes. Each plane has room for multipass_tables::extent() vectors.
 template<typename V>
 struct lane_planes {
-    V *re, *im, *re2, *im2;
+    plane<V> re, im, re2, im2;
 
-    lane_planes(V* re_, V* im_, V* re2_, V* im2_) : re(re_), im(im_), re2(re2_), im2(im2_) {}
-    lane_planes(V* base, std::size_t stride)
-        : lane_planes(base, base + stride, base + 2 * stride, base + 3 * stride) {}
+    lane_planes(plane<V> re_, plane<V> im_, plane<V> re2_, plane<V> im2_)
+        : re(re_), im(im_), re2(re2_), im2(im2_) {}
+    // Each array has room for two planes.
+    lane_planes(V* first, V* second) : lane_planes({first}, {first + 1}, {second}, {second + 1}) {}
     [[nodiscard]] lane_planes past(std::size_t n) const {
         return {re + n, im + n, re2 + n, im2 + n};
     }
@@ -45,7 +56,7 @@ struct lane_planes {
 // The inputs of a butterfly: input j at re[j * step] and im[j * step].
 template<typename V>
 struct strided_planes {
-    const V *re, *im;
+    plane<V> re, im;
     std::size_t step;
 };
 
@@ -176,7 +187,7 @@ struct multipass_tables {
 };
 
 template<typename T, typename V>
-std::pair<V*, V*> multipass_run(const multipass_tables<T>& tab, lane_planes<V> p);
+std::pair<plane<V>, plane<V>> multipass_run(const multipass_tables<T>& tab, lane_planes<V> p);
 
 // Rader, Proc. IEEE 56 (1968) 1107: a DFT of prime p as a cyclic convolution of length p - 1.
 template<typename T>
@@ -195,10 +206,11 @@ struct rader_tables {
             p, true, L, [&](std::size_t q) { return gpow[(L - q) % L]; }, w.data());
         const auto sc = admiral::detail::make_unique_for_overwrite<V[]>(4 * L);
         for (std::size_t q = 0; q < L; ++q) {
-            sc[q] = V(w[q].real() / static_cast<T>(L));
-            sc[L + q] = V(w[q].imag() / static_cast<T>(L));
+            sc[2 * q] = V(w[q].real() / static_cast<T>(L));
+            sc[2 * q + 1] = V(w[q].imag() / static_cast<T>(L));
         }
-        const auto [re, im] = multipass_run<T, V>(inner, lane_planes<V>(sc.get(), L));
+        const auto [re, im] =
+            multipass_run<T, V>(inner, lane_planes<V>(sc.get(), sc.get() + 2 * L));
         for (std::size_t q = 0; q < L; ++q) {
             kr[q] = re[q].get(0);
             ki[q] = im[q].get(0);
@@ -276,7 +288,7 @@ ADM_ALWAYS_INLINE void direct_real_sums(std::size_t h, const T* cs, V x0, const 
 
 // Bins 0..h of the p real values x[j * step], with half of the work of direct_butterfly.
 template<typename T, typename V, typename Out>
-ADM_ALWAYS_INLINE void direct_real_forward(std::size_t p, const T* cs, const V* x, std::size_t step,
+ADM_ALWAYS_INLINE void direct_real_forward(std::size_t p, const T* cs, plane<V> x, std::size_t step,
                                            const Out& out) {
     V s[kDirectPrimeMax / 2], d[kDirectPrimeMax / 2];
     const std::size_t h = (p - 1) / 2;
@@ -335,7 +347,7 @@ ADM_ALWAYS_INLINE void rader_butterfly(const rader_tables<T>& rt, const lane_pla
     fr[0] += xr;
     fi[0] += xi;
     // The inverse DFT is the forward one on swapped planes.
-    const bool first = fr == c.re;
+    const bool first = fr.p == c.re.p;
     const auto [gi, gr] =
         multipass_run<T, V>(rt.inner, {fi, fr, first ? c.re2 : c.re, first ? c.im2 : c.im});
     for (std::size_t q = 0; q < L; ++q)
@@ -378,7 +390,7 @@ void with_butterfly(const multipass_tables<T>& tab, const pass_info& pi, const l
 // The forward DFT of tab.M in each lane, from the planes re and im. Returns the pair of planes that
 // holds the result. The inverse is the same call with the planes of re and im swapped.
 template<typename T, typename V>
-std::pair<V*, V*> multipass_run(const multipass_tables<T>& tab, lane_planes<V> p) {
+std::pair<plane<V>, plane<V>> multipass_run(const multipass_tables<T>& tab, lane_planes<V> p) {
     for (const pass_info& pi : tab.passes) {
         // A butterfly of the first pass writes where it reads.
         const lane_planes<V> q = pi.l1 == 1 ? lane_planes<V>(p.re, p.im, p.re, p.im) : p;
@@ -389,8 +401,7 @@ std::pair<V*, V*> multipass_run(const multipass_tables<T>& tab, lane_planes<V> p
                 for (std::size_t a = 0; a < ido; ++a, w += 2 * (ip - 1)) {
                     const std::size_t i0 = ido * ip * b + a, o0 = ido * b + a;
                     const strided_planes<V> x{q.re + i0, q.im + i0, ido};
-                    V* const yr = q.re2 + o0;
-                    V* const yi = q.im2 + o0;
+                    const plane<V> yr = q.re2 + o0, yi = q.im2 + o0;
                     if (a == 0) {
                         butterfly(x, [&](std::size_t k, V r, V i) {
                             yr[os * k] = r;
@@ -449,13 +460,13 @@ public:
     }
 
     // As multipass_run.
-    std::pair<const V*, const V*> run(const vp::lane_planes<V>& p) const {
+    std::pair<vp::plane<V>, vp::plane<V>> run(const vp::lane_planes<V>& p) const {
         if (!codelet_)
             return vp::multipass_run<T, V>(tab_, p);
-        tile_codelet_dispatch<T>(p.re, p.im, p.re2, p.im2, n_);
+        tile_codelet_dispatch<T>(p.re.p, p.im.p, p.re2.p, p.im2.p, n_);
         return {p.re2, p.im2};
     }
-    std::pair<const V*, const V*> run_inverse(const vp::lane_planes<V>& p) const {
+    std::pair<vp::plane<V>, vp::plane<V>> run_inverse(const vp::lane_planes<V>& p) const {
         const auto [im, re] = run({p.im, p.re, p.im2, p.re2});
         return {re, im};
     }
@@ -537,7 +548,8 @@ public:
             }
             step *= f.p;
         }
-        std::fill_n(q.im, rest_n_, V(T(0)));
+        for (std::size_t a = 0; a < rest_n_; ++a)
+            q.im[a] = V(T(0));
         const auto [re, im] = rest_->run(line(q, 0));
         each_bin(rest_n_ / 2 + 1, 0, step, [&](std::size_t j, std::size_t bin, V) {
             q.re2[bin] = re[j];
@@ -557,7 +569,7 @@ public:
         std::size_t step = n_ / rest_n_;
         load_line(0, rest_n_, 0, step);
         q.im[0] = V(T(0));
-        const V* const r0 = rest_->run_inverse(line(q, 0)).first;
+        const vp::plane<V> r0 = rest_->run_inverse(line(q, 0)).first;
         for (std::size_t a = 0; a < rest_n_; ++a)
             q.re[a] = r0[a];
         for (std::size_t n = passes_.size(); n-- > 0;) {
@@ -604,7 +616,7 @@ private:
 // Neighbour lines, element p at line + p * stride.
 template<typename T>
 void load_columns(const std::complex<T>* line, std::size_t stride, std::size_t cols, std::size_t n,
-                  xsimd::batch<T>* re, xsimd::batch<T>* im) {
+                  vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im) {
     constexpr std::size_t W = xsimd::batch<T>::size;
     if (cols == W) {
         for (std::size_t p = 0; p < n; ++p)
@@ -621,7 +633,7 @@ void load_columns(const std::complex<T>* line, std::size_t stride, std::size_t c
 
 template<typename T>
 void store_columns(std::complex<T>* line, std::size_t stride, std::size_t cols, std::size_t n,
-                   const xsimd::batch<T>* re, const xsimd::batch<T>* im, T scale) {
+                   vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im, T scale) {
     using V = xsimd::batch<T>;
     const V f(scale);
     if (cols == V::size) {
@@ -641,7 +653,7 @@ void store_columns(std::complex<T>* line, std::size_t stride, std::size_t cols, 
 // of the block before it again.
 template<typename T>
 void load_rows(const std::complex<T>* rows, std::size_t dist, std::size_t count, std::size_t n,
-               xsimd::batch<T>* re, xsimd::batch<T>* im) {
+               vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im) {
     using V = xsimd::batch<T>;
     constexpr std::size_t W = V::size, H = W / 2;
     for (std::size_t b = 0; b < n; b += H) {
@@ -660,7 +672,7 @@ void load_rows(const std::complex<T>* rows, std::size_t dist, std::size_t count,
 
 template<typename T>
 void store_rows(std::complex<T>* rows, std::size_t dist, std::size_t count, std::size_t n,
-                const xsimd::batch<T>* re, const xsimd::batch<T>* im, T scale) {
+                vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im, T scale) {
     using V = xsimd::batch<T>;
     constexpr std::size_t W = V::size, H = W / 2;
     const V f(scale);
@@ -680,7 +692,7 @@ void store_rows(std::complex<T>* rows, std::size_t dist, std::size_t count, std:
 // Contiguous real lines at a distance `dist`, n >= W, as load_rows and store_rows.
 template<typename T>
 void load_real_rows(const T* rows, std::size_t dist, std::size_t count, std::size_t n,
-                    xsimd::batch<T>* re) {
+                    vp::plane<xsimd::batch<T>> re) {
     using V = xsimd::batch<T>;
     constexpr std::size_t W = V::size;
     for (std::size_t b = 0; b < n; b += W) {
@@ -695,7 +707,7 @@ void load_real_rows(const T* rows, std::size_t dist, std::size_t count, std::siz
 
 template<typename T>
 void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n,
-                     const xsimd::batch<T>* re, T scale) {
+                     vp::plane<xsimd::batch<T>> re, T scale) {
     using V = xsimd::batch<T>;
     constexpr std::size_t W = V::size;
     const V f(scale);
@@ -730,7 +742,7 @@ ADM_ALWAYS_INLINE xsimd::batch<T> load_spread(const std::complex<T>* x, std::siz
 // neither the elements nor the lines are neighbours.
 template<typename T>
 void load_lines(const std::complex<T>* src, std::size_t stride, std::size_t dist, std::size_t count,
-                std::size_t n, xsimd::batch<T>* re, xsimd::batch<T>* im) {
+                std::size_t n, vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im) {
     using V = xsimd::batch<T>;
     if (dist == 1)
         return load_columns<T>(src, stride, count, n, re, im);
@@ -756,7 +768,8 @@ void load_lines(const std::complex<T>* src, std::size_t stride, std::size_t dist
 
 template<typename T>
 void store_lines(std::complex<T>* dst, std::size_t stride, std::size_t dist, std::size_t count,
-                 std::size_t n, const xsimd::batch<T>* re, const xsimd::batch<T>* im, T scale) {
+                 std::size_t n, vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im,
+                 T scale) {
     using V = xsimd::batch<T>;
     if (dist == 1)
         return store_columns<T>(dst, stride, count, n, re, im, scale);

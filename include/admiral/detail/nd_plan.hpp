@@ -300,8 +300,8 @@ template<typename T>
 [[nodiscard]] inline std::size_t nd_ws_need(const nd_axis_state<T>& st) noexcept {
     std::size_t n;
     if (st.lanes) {
-        n = st.lanes->extent() * xsimd::batch<T>::size;
-        return n > SBO_MAX ? soa_scratch<T, 4>::heap_elems(n) : 0;
+        n = 2 * st.lanes->extent() * xsimd::batch<T>::size;
+        return n > SBO_MAX ? soa_scratch<T, 2>::heap_elems(n) : 0;
     }
     if (!st.route_cached) return 0;
     if (st.route == line_route::col_dif) {
@@ -472,10 +472,10 @@ void apply_lines_lane_dft(const nd_axis_state<T>& st, const std::complex<T>* src
     const std::size_t ws_elems = ws ? nd_ws_need(st) : 0;
     parallel_for(
         pool, nruns * ntiles, total_elems, [&](std::size_t b, std::size_t e, std::size_t tid) {
-            soa_scratch<T, 4> sc(st.lanes->extent() * W, ws_elems ? ws + tid * ws_elems : nullptr,
-                                 ws_elems);
-            const auto plane = [&](std::size_t k) { return reinterpret_cast<V*>(sc.buf(k)); };
-            const vp::lane_planes<V> planes(plane(0), plane(1), plane(2), plane(3));
+            soa_scratch<T, 2> sc(2 * st.lanes->extent() * W,
+                                 ws_elems ? ws + tid * ws_elems : nullptr, ws_elems);
+            const vp::lane_planes<V> planes(reinterpret_cast<V*>(sc.buf(0)),
+                                            reinterpret_cast<V*>(sc.buf(1)));
             for (std::size_t u = b; u < e; ++u) {
                 const std::size_t c0 = (u % ntiles) * W, cols = std::min(W, run_len - c0);
                 const std::complex<T>* const s = src + src_base(u / ntiles) + c0 * src_batch;

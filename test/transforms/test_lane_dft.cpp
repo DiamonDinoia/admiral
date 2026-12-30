@@ -72,11 +72,12 @@ TEMPLATE_TEST_CASE("lane DFT matches a direct DFT of each line", "[transforms][l
         REQUIRE(dft.supported());
         for (const bool forward : {true, false}) {
             for (const std::size_t count : {std::size_t{1}, W / 2, W - 1, W})
-                if (count != 0)
+                if (count != 0) {
                     check_lanes<T>(dft, W + 1, 1, count, forward);
+                    check_lanes<T>(dft, 2 * W, 2, count, forward);
+                }
             if (n >= W / 2)
                 check_lanes<T>(dft, 1, n + 3, W, forward);
-            check_lanes<T>(dft, 2 * W, 2, W, forward);
         }
     }
 }

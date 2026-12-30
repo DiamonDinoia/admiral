@@ -5,6 +5,7 @@
 #include <admiral/detail/portable_trig.hpp>
 #include <algorithm>
 #include <complex>
+#include <cstring>
 #include <optional>
 #include <tuple>
 #include <utility>
@@ -708,6 +709,23 @@ void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n
     }
 }
 
+// The values x[g * dist] for g < W / 2, interleaved. Vector inserts, because a vector load of what
+// scalar stores wrote just before waits for the stores.
+template<typename T, std::size_t... I>
+ADM_ALWAYS_INLINE xsimd::batch<T> load_spread(const std::complex<T>* x, std::size_t dist,
+                                              std::index_sequence<I...>) {
+    if constexpr (sizeof(T) == 4) {
+        const auto bits = [](const std::complex<T>& v) {
+            double d;
+            std::memcpy(&d, &v, sizeof(d));
+            return d;
+        };
+        return xsimd::bitwise_cast<T>(xsimd::batch<double>(bits(x[I * dist])...));
+    } else {
+        return xsimd::batch<T>(reinterpret_cast<const T*>(x + I / 2 * dist)[I % 2]...);
+    }
+}
+
 // Lines with a distance `stride` between elements and `dist` between lines. No stride 1 means that
 // neither the elements nor the lines are neighbours.
 template<typename T>
@@ -718,14 +736,21 @@ void load_lines(const std::complex<T>* src, std::size_t stride, std::size_t dist
         return load_columns<T>(src, stride, count, n, re, im);
     if (stride == 1)
         return load_rows<T>(src, dist, count, n, re, im);
-    for (std::size_t p = 0; p < n; ++p) {
-        alignas(V::arch_type::alignment()) T r[V::size]{}, i[V::size]{};
-        for (std::size_t g = 0; g < count; ++g) {
-            r[g] = src[p * stride + g * dist].real();
-            i[g] = src[p * stride + g * dist].imag();
+    if (count == V::size) {
+        constexpr std::make_index_sequence<xsimd::batch<double>::size> each{};
+        for (std::size_t p = 0; p < n; ++p) {
+            const std::complex<T>* const x = src + p * stride;
+            const V lo = load_spread(x, dist, each);
+            const V hi = load_spread(x + V::size / 2 * dist, dist, each);
+            aos_split(lo, hi, re[p], im[p]);
         }
-        re[p] = V::load_aligned(r);
-        im[p] = V::load_aligned(i);
+        return;
+    }
+    for (std::size_t p = 0; p < n; ++p) {
+        alignas(V::arch_type::alignment()) std::complex<T> t[V::size]{};
+        for (std::size_t g = 0; g < count; ++g)
+            t[g] = src[p * stride + g * dist];
+        aos_deinterleave<T>(reinterpret_cast<const T*>(t), re[p], im[p]);
     }
 }
 
@@ -738,11 +763,10 @@ void store_lines(std::complex<T>* dst, std::size_t stride, std::size_t dist, std
     if (stride == 1)
         return store_rows<T>(dst, dist, count, n, re, im, scale);
     for (std::size_t p = 0; p < n; ++p) {
-        alignas(V::arch_type::alignment()) T r[V::size], i[V::size];
-        (re[p] * V(scale)).store_aligned(r);
-        (im[p] * V(scale)).store_aligned(i);
+        alignas(V::arch_type::alignment()) std::complex<T> t[V::size];
+        aos_interleave<T>(reinterpret_cast<T*>(t), re[p] * V(scale), im[p] * V(scale));
         for (std::size_t g = 0; g < count; ++g)
-            dst[p * stride + g * dist] = {r[g], i[g]};
+            dst[p * stride + g * dist] = t[g];
     }
 }
 

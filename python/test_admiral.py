@@ -851,15 +851,40 @@ def test_one_off_calls_take_the_right_plan():
             assert np.abs(got - want).max() < (1e-4 if got.dtype.char in "fF" else 1e-12)
 
 
+def cpu_clock():
+    """The CPU seconds of the process."""
+    # Windows samples process_time at ticks of 16 ms: 200 calls with one thread read 125 ms of
+    # idle CPU, the cycle counter 12 ms.
+    if sys.platform != "win32":
+        return time.process_time
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.QueryProcessCycleTime.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64)]
+
+    def cycles():
+        n = ctypes.c_uint64()
+        assert kernel32.QueryProcessCycleTime(kernel32.GetCurrentProcess(), ctypes.byref(n))
+        return n.value
+
+    start, until = cycles(), time.perf_counter() + 0.1
+    while time.perf_counter() < until:
+        pass
+    per_second = (cycles() - start) * 10
+    return lambda: cycles() / per_second
+
+
 def test_one_off_calls_give_the_cpus_back():
     x = noise((256, 256), np.complex128)
     time.sleep(0.2)  # the BLAS threads of numpy spin for 30 ms after the import
+    clock = cpu_clock()
     spent = 0
     for _ in range(20):
         admiral.fftn(x, nthreads=2)
-        start = time.process_time()
+        start = clock()
         time.sleep(0.003)
-        spent += time.process_time() - start
+        spent += clock() - start
     assert spent < 0.01  # a worker that spins for 1 ms takes 0.02
 
 

@@ -107,7 +107,7 @@ inline constexpr std::size_t kPageOffset = 512;
 // A free block waits in its thread for the next call, which then faults no page. The first word of
 // a mapping is its length.
 struct spare_blocks {
-    std::size_t* block[4];
+    std::size_t* block[4]; // the newest first
     bool closed;
 };
 // No destructor: a plan of static storage frees its tables after the thread_local objects of the
@@ -123,18 +123,27 @@ struct spare_unmapper {
     }
 };
 
+// Bytes of spare blocks that a thread keeps. Four blocks alone can hold 128 MiB. measured: Xeon
+// w5-3435X, f64, serial, one plan per call, 2026-12-30, time against no limit: 1.17 at the prime
+// 1000003, whose tables and scratch are 30 MiB each, 1.04 at 1500000, 1.00 at the other lengths.
+inline constexpr std::size_t kSpareBytes = std::size_t{64} << 20;
+
 void unmap_or_keep(std::size_t* m) noexcept {
     static thread_local spare_unmapper at_thread_exit;
     if (!t_spare.closed) {
-        // The new block goes first and the oldest one leaves, so sizes that no call asks for
+        // The new block goes first and the oldest ones leave, so sizes that no call asks for
         // any more do not stay.
+        std::size_t kept = 0;
         for (std::size_t*& spare : t_spare.block) {
             std::swap(m, spare);
-            if (m == nullptr)
-                return;
+            if (spare != nullptr && (kept += *spare) > kSpareBytes) {
+                std::size_t* const old = std::exchange(spare, nullptr);
+                ::munmap(old, *old);
+            }
         }
     }
-    ::munmap(m, *m);
+    if (m != nullptr)
+        ::munmap(m, *m);
 }
 
 // A spare block of len to 2 * len bytes, else a new mapping.

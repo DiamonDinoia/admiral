@@ -293,16 +293,40 @@ TEST_CASE("a mapped scratch block keeps the freed arrays of the caller in the he
 }
 #endif
 
+namespace {
+long resident_kib() {
+    std::ifstream status("/proc/self/status");
+    for (std::string line; std::getline(status, line);)
+        if (line.rfind("VmRSS:", 0) == 0)
+            return std::stol(line.substr(6));
+    return 0;
+}
+} // namespace
+
 #if ADM_THREADS
+// Four blocks near the largest mapped size hold 120 MiB, and the limit lets two of them stay. The
+// thread of the test holds spare blocks of the cases before this one, and a new thread holds none.
+// The upper bound is halfway to three blocks: huge pages of the thread's heap add some MiB.
+TEST_CASE("a thread keeps at most 64 MiB of spare scratch blocks", "[alloc][scratch][threads]") {
+    long kept = 0;
+    std::thread([&] {
+        constexpr std::size_t block = std::size_t{30} << 20;
+        const long before = resident_kib();
+        void* blocks[4];
+        for (void*& p : blocks) {
+            p = admiral::detail::scratch_alloc(block, 64);
+            std::memset(p, 1, block);
+        }
+        for (void* const p : blocks)
+            admiral::detail::scratch_free(p, 64);
+        kept = resident_kib() - before;
+    }).join();
+    CHECK(kept < 75 << 10);
+    CHECK(kept > 55 << 10);
+}
+
 // The pool of a plan ends with the plan, so blocks that outlive their thread would pile up.
 TEST_CASE("a thread that ends unmaps its spare scratch blocks", "[alloc][scratch][threads]") {
-    const auto resident_kib = [] {
-        std::ifstream status("/proc/self/status");
-        for (std::string line; std::getline(status, line);)
-            if (line.rfind("VmRSS:", 0) == 0)
-                return std::stol(line.substr(6));
-        return 0L;
-    };
     constexpr std::size_t block = std::size_t{8} << 20;
     long before = 0;
     for (int t = 0; t < 21; ++t) {

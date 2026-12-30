@@ -415,16 +415,20 @@ private:
     // The engine takes real lines at unit stride only, so blocks of lines go through a buffer. A
     // block is read whole before a write, so both sides can share their memory.
     void add_real_strided(dims others, const dim& t) {
-        // The extra cache line keeps the same element of all lines out of one cache set.
-        const npy_intp nc = t.n / 2 + 1, da = t.n + kCacheLine / rs, db = nc + kCacheLine / cs;
+        // Each line starts on a cache line. An odd number of cache lines keeps the same element of
+        // all lines out of one cache set.
+        const auto dist = [](npy_intp n, npy_intp elem) {
+            return ((n * elem + kCacheLine - 1) / kCacheLine | 1) * kCacheLine / elem;
+        };
+        const npy_intp nc = t.n / 2 + 1, da = dist(t.n, rs), db = dist(nc, cs);
         const dim v = take_batch(others, [](const dim&) { return true; });
         const bool across = std::abs(v.b) < std::abs(t.b);
         const npy_intp most = std::max(kBlockBytes / (db * cs), kCacheLine / rs);
         add_pass(std::move(others), v, most, [&](npy_intp m, const admiral::options& opts) {
             auto p = std::make_shared<admiral::plan_r2c<T>>(u(t.n), u(m), u(da), u(db), opts);
             return [=](char* a, char* b, bool forward, T fct) {
-                const auto real = std::make_unique<T[]>(u(m * da));
-                const auto spec = std::make_unique<C[]>(u(m * db));
+                const auto real = admiral::detail::make_aligned_buffer<T>(u(m * da));
+                const auto spec = admiral::detail::make_aligned_buffer<C>(u(m * db));
                 char* const re = reinterpret_cast<char*>(real.get());
                 char* const sp = reinterpret_cast<char*>(spec.get());
                 if (forward) {
@@ -483,7 +487,8 @@ private:
         add_pass(std::move(others), v, most, [&](npy_intp m, const admiral::options& opts) {
             auto p = std::make_shared<admiral::plan_r2r<T>>(u(t.n), id, u(m), opts);
             return [=](char* a, char* b, bool forward, T fct) {
-                const auto buffer = in_b ? nullptr : std::make_unique<T[]>(u(m * t.n));
+                const auto buffer =
+                    in_b ? nullptr : admiral::detail::make_aligned_buffer<T>(u(m * t.n));
                 T* const lines = in_b ? r(b) : buffer.get();
                 char* const l = reinterpret_cast<char*>(lines);
                 const auto [before, after] = kind.ends(forward);

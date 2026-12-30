@@ -1,5 +1,6 @@
 #include <admiral/admiral.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>

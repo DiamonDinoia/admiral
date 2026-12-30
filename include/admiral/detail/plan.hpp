@@ -925,6 +925,7 @@ std::size_t plan_impl<T>::probe_large_route_serial() {
     try {
         first_fs = detail::large_route_first_fs(dif_side);
     } catch (...) {
+        // No memory for the probe: dif keeps all lengths.
     }
     return detail::large_route_serial_line(first_fs);
 }

@@ -122,6 +122,7 @@ public:
                     return make(pool_price::warm);
                 });
             } catch (...) {
+                // The plan keeps the cold form.
             }
         last.store(form, std::memory_order_release);
         return *form;

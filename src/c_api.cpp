@@ -135,6 +135,7 @@ ADM_NOINLINE ADM_COLD adm_status plan_error(adm_plan* out, adm_status status,
     try {
         *out = new adm_plan_s(status, detail);
     } catch (...) {
+        // No memory: the caller gets a null plan and the status.
     }
     return status;
 }

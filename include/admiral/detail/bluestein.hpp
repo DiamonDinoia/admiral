@@ -31,7 +31,7 @@ class bluestein_plan {
         bool is_forward;
         std::size_t padded_size;
         std::vector<std::complex<T>> chirp;
-        std::vector<std::complex<T>> kernel_fft;
+        std::vector<std::complex<T>> kernel_fft; // times 1 / padded_size
         dif_twiddle_set<T> bl_dif;
         std::optional<four_step_large_plan<T>> six_fwd, six_inv;
     } m;
@@ -69,6 +69,7 @@ public:
         }
 
         pad_fft<true>(span(kernel));
+        scale_inplace(kernel.data(), m.padded_size, T(1) / T(m.padded_size));
         m.kernel_fft = std::move(kernel);
     }
 
@@ -103,18 +104,13 @@ private:
     template<bool Forward>
     void pad_fft(span<std::complex<T>> buf) const {
         const std::size_t pad = m.padded_size;
-        if (is_codelet_catalog(pad)) {
-            codelet_dispatch<T, Forward>(buf.data(), buf.data(), pad);
-            if constexpr (!Forward) scale_inplace(buf.data(), pad, T(1) / T(pad));
-            return;
-        }
         const auto& six = Forward ? m.six_fwd : m.six_inv;
-        if (six) {
-            six->execute(buf.data(), buf.data(), Forward ? T(1) : T(1) / T(pad));
-            return;
-        }
-        dif_execute_in_place<T>(Forward, buf.data(), buf.data(), pad, m.bl_dif,
-                                Forward ? T(1) : T(1) / T(pad));
+        if (is_codelet_catalog(pad))
+            codelet_dispatch<T, Forward>(buf.data(), buf.data(), pad);
+        else if (six)
+            six->execute(buf.data(), buf.data(), T(1));
+        else
+            dif_execute_in_place<T>(Forward, buf.data(), buf.data(), pad, m.bl_dif, T(1));
     }
 };
 

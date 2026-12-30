@@ -196,11 +196,9 @@ TEMPLATE_TEST_CASE("real transforms stay finite and accurate with a bin near the
     using R = typename P::route_kind;
     // The odd c2r gets 1 / n from the loads of its inner c2c on the codelet and good-thomas
     // routes. An iterative DIF, Rader or Bluestein c2c applies it after the transform and
-    // still overflows, so the c2r case skips an odd n with such a route. The odd r2r runs a
-    // forward c2c of n. A Rader or Bluestein c2c applies 1 / L after its inner inverse c2c of
-    // length L, also in the forward direction, so the r2r case skips such an n. The route of
-    // an odd n changes with the SIMD width and the codelet catalog. 11 elects the codelet in
-    // the trimmed catalog of a sanitizer build, also where 15 and 45 elect the DIF.
+    // still overflows, so the c2r case skips an odd n with such a route. The route of an odd n
+    // changes with the SIMD width and the codelet catalog. 11 elects the codelet in the trimmed
+    // catalog of a sanitizer build, also where 15 and 45 elect the DIF.
     std::size_t odd_c2r = 0;
     for (const std::size_t n : {128u, 256u, 1024u, 11u, 15u, 17u, 45u}) {
         const std::size_t m = n / 2 + 1;
@@ -240,10 +238,9 @@ TEMPLATE_TEST_CASE("real transforms stay finite and accurate with a bin near the
             INFO("rel_err " << e);
             REQUIRE(e <= tol);
         }
-        const R inv = P(n, false).route(), fwd = P(n, true).route();
+        const R inv = P(n, false).route();
         const bool c2r =
             n % 2 == 0 || (kRouteKnown && (inv == R::codelet || inv == R::good_thomas));
-        const bool r2r = n % 2 == 0 || (kRouteKnown && fwd != R::rader && fwd != R::bluestein);
         if (n % 2 == 1 && c2r) ++odd_c2r;
         if (c2r) SECTION("c2r n=" + std::to_string(n)) {
             // c2r: bin 1 has modulus 0.85 of the maximum at phase -pi / 4, where the unscaled
@@ -274,7 +271,7 @@ TEMPLATE_TEST_CASE("real transforms stay finite and accurate with a bin near the
                 require_real_close(out.data(), rre, shift, tol);
             }
         }
-        if (r2r) SECTION("r2r inverse n=" + std::to_string(n)) {
+        SECTION("r2r inverse n=" + std::to_string(n)) {
             // The inverse of a DCT-III or DST-III is the DCT-II or DST-II times 1 / (2 n).
             // Every input is near 0.6 of the maximum, so the unscaled sums overflow.
             const std::vector<std::complex<double>> w = root_table(4 * n, false);

@@ -129,7 +129,15 @@ template<typename T>
     }
     if (smooth == 1)
         return fp;
-    const auto rest = admiral::detail::dif_elected_chain<T>(smooth);
+    auto rest = admiral::detail::dif_elected_chain<T>(smooth);
+    // 16 registers do not hold a radix 8 of two planes, so a power of two has at most one.
+    if (poet::vector_register_count() < 32 && admiral::detail::has_single_bit(smooth)) {
+        rest = {};
+        std::size_t left = smooth;
+        for (; left > 8; left /= 4)
+            rest.push(4);
+        rest.push(left);
+    }
     if (rest.count == 0)
         return {};
     for (std::size_t k = 0; k < rest.count; ++k) {

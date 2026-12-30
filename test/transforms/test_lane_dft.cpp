@@ -19,9 +19,9 @@ using admiral::detail::lane_dft;
 namespace {
 
 constexpr std::size_t kLengths[] = {
-    4,   60,   256,                  // codelets and a smooth chain
-    13,  37,   59,   61,   74,  289, // direct primes, alone and in a chain
-    67,  71,   127,  241,  257, 134, // Rader primes, with a smooth and a rough p - 1
+    4,   60,   256,  512,  2048,      // codelets and smooth chains
+    13,  37,   59,   61,   74,   289, // direct primes, alone and in a chain
+    67,  71,   127,  241,  257,  134, // Rader primes, with a smooth and a rough p - 1
     129, 2047, 4095, 4097,
 };
 
@@ -93,6 +93,21 @@ TEST_CASE("lane DFT refuses a prime that has no pass", "[transforms][lanes]") {
     // 1019 - 1 = 2 * 509 and 509 is above the direct primes.
     CHECK_FALSE(lane_dft<double>(1019).supported());
     CHECK_FALSE(lane_dft<double>(2 * 1019).supported());
+}
+
+TEMPLATE_TEST_CASE("16 registers take one radix 8 at most for a power of two",
+                   "[transforms][lanes]", float, double) {
+    for (std::size_t M = 4; M <= 1u << 20; M *= 2) {
+        const auto chain = vp::lane_chain<TestType>(M);
+        std::size_t product = 1, eights = 0;
+        for (std::size_t k = 0; k < chain.count; ++k) {
+            product *= chain[k];
+            eights += chain[k] == 8;
+        }
+        CAPTURE(M, eights);
+        CHECK(product == M);
+        CHECK((poet::vector_register_count() >= 32 || eights <= 1));
+    }
 }
 
 // The bins 0..n / 2 of n real values in each lane against a direct DFT, and back with a c2r.

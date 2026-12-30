@@ -676,9 +676,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - uses: hendrikmuhs/ccache-action@v1.2.24
         with: {key: python}
-      - run: pip install . pytest -C cmake.define.ADM_TARGET_ARCH=x86-64-v2
+      - run: pip install . pytest mypy -C cmake.define.ADM_TARGET_ARCH=x86-64-v2
         env: {CXX: g++-14}
       - run: python -m pytest python/test_admiral.py
+      - run: python -m mypy.stubtest admiral
       - run: for f in examples/python/*.py; do python "$f"; done
 
   bench-verify:

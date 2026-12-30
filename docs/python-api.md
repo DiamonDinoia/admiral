@@ -73,8 +73,15 @@ The last transformed axis must be contiguous in both arrays. The strides of the 
 
 ## Functions
 
-`fft`, `ifft`, `rfft` and `irfft` transform one `axis`, the last one by default.
-`fftn`, `ifftn`, `rfftn` and `irfftn` transform the `axes`, all by default.
+The Fourier transforms have the names and the first arguments of `numpy.fft`. The cosine and sine transforms have those of `scipy.fft`.
+
+| Functions | Arguments | Transform |
+|-----------|-----------|-----------|
+| `fft`, `ifft`, `rfft`, `irfft`, `hfft`, `ihfft` | `x, n=None, axis=-1, norm=None` | One axis |
+| `fft2`, `ifft2`, `rfft2`, `irfft2` | `x, s=None, axes=(-2, -1), norm=None` | Two axes |
+| `fftn`, `ifftn`, `rfftn`, `irfftn` | `x, s=None, axes=None, norm=None` | The `axes`, or all |
+| `dct`, `idct`, `dst`, `idst` | `x, type=2, n=None, axis=-1, norm=None` | One axis |
+| `dctn`, `idctn`, `dstn`, `idstn` | `x, type=2, s=None, axes=None, norm=None` | The `axes`, or all |
 
 ```{literalinclude} ../examples/python/api.py
 :start-after: [doc:functions]
@@ -82,13 +89,19 @@ The last transformed axis must be contiguous in both arrays. The strides of the 
 :language: python
 ```
 
-Each function also takes `out`, `norm` and `nthreads`. `norm` is as in `numpy.fft`.
-`irfft` and `irfftn` take `overwrite_x` and `n`, the real length of the last axis.
-The module keeps the last four plans of these calls and their threads, for the next call with the same shape, dtype,
-axes and `nthreads`. It does not keep the plan of an array above 32 MiB. A `Plan` has no such limits.
+Each function also takes the keywords `out`, `nthreads` and `overwrite_x`.
+`n` or `s` gives the length of each transformed axis. The function cuts a longer axis and pads a shorter one with zeros.
+`next_fast_len(target)` gives the next length that has a fast transform. Set `real=True` for the length of a real transform.
 
-The dtype of the result follows the input: `complex64` stays `complex64`.
-The functions do not pad, cut or convert `x`. They raise an error for a list, an integer array or an unaligned array.
+The cosine and sine transforms have the types 1 to 4, for real arrays in single or double precision. They have no `Plan`.
+`norm="ortho"` makes each of them orthogonal.
+
+`complex64` and `float32` stay in single precision. `float16` gives single precision, and integers give double precision.
+`x` can be a list or any other object that `numpy.asarray` accepts. A `Plan` takes only arrays of its own dtype and shape.
+
+The module keeps the last plans of these calls and their threads, for the next call with the same shape, dtype,
+axes and `nthreads`. It keeps four plans at most, for 32 MiB of arrays in total. A `Plan` has no such limits.
+Each thread also keeps up to 64 MiB of work memory for its next transform. The thread frees it when it ends.
 
 ## Examples
 
@@ -110,8 +123,11 @@ These programs are in [examples/python](https://github.com/DiamonDinoia/admiral/
 
 A complex transform copies no array. These transforms use extra memory:
 
+- A function copies `x` if it pads or converts `x`: `fft`, `ifft` and their variants copy a complex `x` into the result, and the other transforms use a temporary array. `hfft` always does.
+- `fft`, `ifft` and their variants do not convert a real `x` to complex. They run the real transform in the result and fill the other half.
 - A real inverse of two axes or more works inside the spectrum. It makes one copy of `x`, unless `overwrite_x` is true or the transform runs in place. A `longdouble` inverse of one axis does the same.
 - A real transform of an axis that is not contiguous goes through a buffer of about 128 KiB for each thread. A real transform in place does the same.
+- A cosine or sine transform works in the result. An axis that is not contiguous goes through a buffer of about 128 KiB for each thread.
 - An axis goes through a buffer of one line if its stride is negative or not a multiple of the item size. Strided `longdouble` lines do the same.
 
 ## Threads
@@ -123,4 +139,4 @@ Several Python threads can use one plan at the same time.
 One-off calls and separate plans in several Python threads do not divide the CPUs among them.
 With `k` such threads, set `nthreads` to the number of CPUs divided by `k`.
 The module also runs on free-threaded Python and does not enable the GIL there.
-A plan works in the child after `os.fork()`.
+A plan works in the child after `os.fork()`. `pickle` and `copy` make a new plan with the same arguments.

@@ -1,7 +1,12 @@
+import copy
 import gc
 import importlib.util
 import itertools
 import os
+import pathlib
+import pickle
+import re
+import subprocess
 import sys
 import sysconfig
 import threading
@@ -278,6 +283,11 @@ def test_numpy_functions(norm, dtype):
     for name, x, options in [
         ("fft", c, {}),
         ("fft", c, {"axis": 0}),
+        ("fft2", c, {}),
+        ("ifft2", c, {"axes": (0, 1)}),
+        ("rfft2", r, {}),
+        ("ihfft", r, {}),
+        ("ihfft", r, {"axis": 0}),
         ("ifft", c, {"axis": 1}),
         ("rfft", r, {}),
         ("rfft", r, {"axis": -2}),
@@ -296,6 +306,11 @@ def test_numpy_functions(norm, dtype):
         assert np.array_equal(out, got)
     y = np.fft.rfft(r, norm=norm)
     assert_close(admiral.irfft(y, norm=norm), r, r.size**2)
+    assert_close(admiral.irfft2(np.fft.rfft2(r, norm=norm), norm=norm), r, r.size**2)
+    y = np.fft.ihfft(r, norm=norm)
+    kept = y.copy()
+    assert_close(admiral.hfft(y, norm=norm), r, r.size**2)
+    assert np.array_equal(y, kept)
     y = np.fft.rfftn(r, norm=norm)
     kept = y.copy()
     assert_close(admiral.irfftn(y, norm=norm), r, r.size**2)
@@ -307,7 +322,266 @@ def test_numpy_functions(norm, dtype):
 def test_irfft_length(n):
     x = noise((3, n), np.float64)
     assert_close(admiral.irfft(admiral.rfft(x), n=n), x, max(n, 2) ** 2)
-    assert_close(admiral.irfftn(admiral.rfftn(x), n=n), x, max(3 * n, 2) ** 2)
+    assert_close(admiral.hfft(admiral.ihfft(x), n=n), x, max(n, 2) ** 2)
+    assert_close(admiral.irfftn(admiral.rfftn(x), s=(3, n)), x, max(3 * n, 2) ** 2)
+
+
+FUNCTIONS = "fft ifft rfft irfft hfft ihfft fft2 ifft2 rfft2 irfft2 fftn ifftn rfftn irfftn".split()
+NEEDS_REAL = ("rfft", "ihfft", "rfft2", "rfftn")
+
+
+def check_against_numpy(name, x, *args, **options):
+    """Compares a call with numpy, with a new array and with `out`, for each function."""
+    kept = np.array(x, copy=True)
+    want = getattr(np.fft, name)(long(np.asarray(x)), *args, **options)
+    got = getattr(admiral, name)(x, *args, **options)
+    assert got.shape == want.shape
+    assert_close(got, want, max(want.size, 2) ** 2)
+    out = np.full_like(got, np.nan)
+    assert getattr(admiral, name)(x, *args, out=out, **options) is out
+    assert np.array_equal(out, got)
+    assert np.array_equal(x, kept)
+    return got
+
+
+@pytest.mark.parametrize("name", FUNCTIONS)
+@pytest.mark.parametrize("layout", [c_order, f_order, stepped, reversed_])
+def test_lengths(name, layout):
+    x = fill(layout, noise((4, 5, 6), np.float32 if name in NEEDS_REAL else np.complex64))
+    if name in ("fft", "ifft", "rfft", "irfft", "hfft", "ihfft"):
+        for n, axis in itertools.product((1, 2, 3, 4, 5, 6, 7, 11, 16), (0, 1, -1)):
+            check_against_numpy(name, x, n, axis)
+        check_against_numpy(name, x, 8, 0, "ortho")
+        return
+    for lengths in [(4, 6), (3, 9), (9, 3), (7, 8), (2, 2), (-1, 6)]:
+        check_against_numpy(name, x, lengths, (0, 2))
+        check_against_numpy(name, x, lengths, (-1, 0), "forward")
+    call = getattr(admiral, name)
+    assert np.array_equal(call(x, (3, 7)), call(x, (3, 7), (1, 2)))  # as scipy.fft
+
+
+def test_padding_in_the_memory_of_out():
+    x = noise(12, np.complex128)
+    buffer = np.full(20, 7 + 7j)
+    buffer[3:15] = x
+    want = np.fft.fft(long(x), 20)
+    assert_close(admiral.fft(buffer[3:15], 20, out=buffer), want, 20)
+
+
+@pytest.mark.parametrize(
+    "dtype,result",
+    [("?", "D"), ("i1", "D"), ("i8", "D"), ("u4", "D"), ("e", "F"), ("f", "F"), ("d", "D")]
+    + [("g", "G"), ("F", "F"), ("D", "D"), ("G", "G"), (">f4", "F"), (">c16", "D"), (">i2", "D")],
+)
+@pytest.mark.parametrize("name", FUNCTIONS)
+def test_converted_input(name, dtype, result):
+    """The dtype of the result is that of scipy.fft. numpy.fft gives float16 from irfft."""
+    x = 5 * RNG.random((4, 6))
+    x = (x + 1j * x[::-1] if np.dtype(dtype).kind == "c" else x).astype(dtype)
+    if np.iscomplexobj(x) and name in NEEDS_REAL:
+        with pytest.raises(TypeError, match="needs a real array"):
+            getattr(admiral, name)(x)
+        return
+    got = check_against_numpy(name, x)
+    real = name in ("irfft", "hfft", "irfft2", "irfftn")
+    assert got.dtype == (result.lower() if real else result)
+    record = np.zeros(x.shape, np.dtype([("pad", "u1"), ("x", dtype)]))["x"]  # unaligned
+    record[...] = x
+    check_against_numpy(name, record)
+
+
+@pytest.mark.parametrize("dtype", REAL)
+@pytest.mark.parametrize("shape,axes", CASES)
+@pytest.mark.parametrize("name", ["fftn", "ifftn"])
+def test_real_input_of_the_complex_functions(name, shape, axes, dtype):
+    call = getattr(admiral, name)
+    x = noise(shape, dtype)
+    want = getattr(np.fft, name)(long(x), axes=axes)
+    for layout, out_layout in itertools.product(LAYOUTS, LAYOUTS):
+        out = out_layout(shape, want.astype(np.result_type(dtype, 1j)).dtype)
+        assert call(fill(layout, x), axes=axes, out=out) is out
+        assert_close(out, want, max(want.size, 2) ** 2)
+    both = np.zeros(shape, out.dtype)
+    both.real = x
+    call(both.real, axes=axes, out=both)
+    assert_close(both, want, max(want.size, 2) ** 2)
+
+
+def cos_sin(sine, k, j, half_period):
+    """cos or sin of pi * k * j / half_period, from an exact reduction to one period."""
+    turns = np.outer(k, j) % (2 * half_period)
+    angle = 4 * np.arctan(np.longdouble(1)) * turns / np.longdouble(half_period)
+    return np.sin(angle) if sine else np.cos(angle)
+
+
+def trigonometric_matrix(sine, type, n, ortho):
+    """The DCT or DST from its definition, in long double."""
+    i = np.arange(n)
+    whole, half = (i + 1 if sine else i), 2 * i + 1
+    # The points with half the weight of the others.
+    ends = [n - 1] if sine else [0]
+    if type == 1:
+        period = 2 * (n + 1 if sine else n - 1)
+        m = cos_sin(sine, whole, whole, period // 2)
+        ends = [] if sine else [0, n - 1]
+    elif type == 4:
+        period = 2 * n
+        m = cos_sin(sine, half, half, 4 * n)
+        ends = []
+    else:
+        period = 2 * n
+        m = cos_sin(sine, whole, half, 2 * n)
+    root = np.sqrt(np.longdouble(0.5))
+    if ortho:
+        m = m * 2 / np.sqrt(np.longdouble(period))
+        m[ends] *= root
+        if type == 1:
+            m[:, ends] *= root
+        return m.T if type == 3 else m
+    m = 2 * m
+    if type == 3:
+        m[ends] /= 2
+        return m.T
+    if type == 1:
+        m[:, ends] /= 2
+    return m
+
+
+def trigonometric(name, x, type, axes, norm):
+    """The result of `name` from the matrices."""
+    inverse, sine = name.startswith("i"), "dst" in name
+    for axis in axes:
+        n = x.shape[axis]
+        period = 2 * (n if type != 1 else n + 1 if sine else n - 1)
+        used = {2: 3, 3: 2}.get(type, type) if inverse else type
+        m = trigonometric_matrix(sine, used, n, norm == "ortho")
+        if norm != "ortho" and inverse != (norm == "forward"):
+            m = m / period
+        x = np.moveaxis(np.tensordot(m, long(x), (1, axis)), 0, axis)
+    return x
+
+
+@pytest.mark.parametrize("sine", [False, True])
+@pytest.mark.parametrize("type", [1, 2, 3, 4])
+def test_trigonometric_matrices(sine, type):
+    """The reference: the ortho matrices are orthogonal, and the inverse matrix is the inverse."""
+    n = 12
+    atol = n * np.finfo(np.longdouble).eps  # long double is double on Windows and macOS arm64
+    m = trigonometric_matrix(sine, type, n, True)
+    assert np.allclose(m @ m.T, np.eye(n), atol=atol, rtol=0)
+    name = "dst" if sine else "dct"
+    x = np.eye(n, dtype=np.longdouble)
+    there = trigonometric(name, x, type, (0,), None)
+    assert np.allclose(trigonometric("i" + name, there, type, (0,), None), x, atol=atol, rtol=0)
+
+
+@pytest.mark.parametrize("norm", [None, "backward", "ortho", "forward"])
+@pytest.mark.parametrize("type", [1, 2, 3, 4])
+@pytest.mark.parametrize("name", ["dct", "idct", "dst", "idst"])
+def test_trigonometric_functions(name, type, norm):
+    function, each = getattr(admiral, name), getattr(admiral, name + "n")
+    for dtype in (np.float32, np.float64):
+        for n in (2, 3, 5, 8, 16, 17, 60, 97, 256):
+            x = noise(n, dtype)
+            got = function(x, type, norm=norm)
+            assert got.dtype == dtype
+            assert_close(got, trigonometric(name, x, type, (0,), norm), n)
+        x = noise((3, 40, 5), dtype)
+        got = function(x, type, axis=1, norm=norm)
+        assert_close(got, trigonometric(name, x, type, (1,), norm), 40)
+        assert_close(each(x, type, norm=norm), trigonometric(name, x, type, (0, 1, 2), norm), 600)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("shape,axes", CASES)
+def test_trigonometric_layouts(shape, axes, dtype):
+    x = noise(shape, dtype)
+    points = np.prod([shape[a] for a in axes])
+    for name, type in [("dctn", 2), ("idctn", 2), ("dstn", 1), ("idstn", 4)]:
+        function = getattr(admiral, name)
+        want = trigonometric(name, x, type, axes, "ortho")
+        options = {"axes": axes, "norm": "ortho"}
+        for source, target in itertools.product(LAYOUTS, LAYOUTS):
+            a, b = fill(source, x), target(shape, dtype)
+            assert function(a, type, out=b, **options) is b
+            assert_close(b, want, points)
+            assert np.array_equal(a, x)
+        for layout in LAYOUTS:
+            a = fill(layout, x)
+            assert function(a, type, out=a, **options) is a
+            assert_close(a, want, points)
+
+
+def test_trigonometric_arguments():
+    x = noise((4, 9), np.float64)
+    for n in (5, 9, 14):
+        cut = np.zeros((4, n))
+        cut[:, :9] = x[:, :n]
+        assert np.array_equal(admiral.dct(x, 2, n), admiral.dct(cut))
+        assert np.array_equal(admiral.dctn(x, s=(4, n), axes=(0, 1)), admiral.dctn(cut))
+    assert np.array_equal(admiral.dst(x, axis=0, type=3), admiral.dst(x, 3, None, 0))
+    whole = np.arange(9)
+    assert np.array_equal(admiral.dct(whole), admiral.dct(whole.astype(float)))
+    assert admiral.dct(whole.astype(np.float16)).dtype == np.float32
+    assert np.array_equal(admiral.dct(x.astype(">f8")), admiral.dct(x))
+    # One shape and dtype, so the stored plans must also differ by the kind and the norm.
+    want = {(f, t, norm): trigonometric(f, x, t, (1,), norm)
+            for f in ("dct", "dst") for t in (1, 2) for norm in (None, "ortho")}
+    for _ in range(2):
+        for (f, t, norm), y in want.items():
+            assert_close(getattr(admiral, f)(x, t, norm=norm), y, 9)
+        assert_close(admiral.rfft(x), np.fft.rfft(long(x)), 9)
+
+
+def test_array_like_input():
+    assert np.allclose(admiral.fft([1, 2, 3]), np.fft.fft([1, 2, 3]))
+    assert np.allclose(admiral.rfft2([[1, 2], [3, 4]]), np.fft.rfft2([[1, 2], [3, 4]]))
+    assert type(admiral.fft(np.eye(2).view(np.recarray))) is np.ndarray
+    assert admiral.fftn(3.0) == 3
+
+
+@pytest.mark.parametrize("layout", [c_order, f_order, stepped, reversed_])
+def test_no_axes(layout):
+    x = fill(layout, noise((4, 6), np.complex128))
+    y = admiral.fftn(x, axes=())
+    assert y is not x and np.array_equal(y, x)
+    out = np.empty_like(x)
+    assert admiral.Plan(x.shape, x.dtype, axes=()).forward(x, out, 2) is out
+    assert np.array_equal(out, 2 * x)
+
+
+def test_next_fast_len():
+    def smooth(n):
+        for p in (2, 3, 5, 7, 11):
+            while n % p == 0:
+                n //= p
+        return n == 1
+
+    for target, real in itertools.product([*range(1, 700), 10007, 2**20 + 1], [False, True]):
+        step = 32 if target >= 512 else 2 if real else 1
+        n = admiral.next_fast_len(target, real=real)
+        assert n == next(m for m in itertools.count(target) if m % step == 0 and smooth(m))
+    assert admiral.next_fast_len(2**60) == 2**60
+    for bad in (0, -1, 2**60 + 1):
+        with pytest.raises(ValueError, match="from 1 to"):
+            admiral.next_fast_len(bad)
+
+
+def test_plan_pickle_and_copy():
+    plan = admiral.Plan((4, 6), "f4", axes=(1, 0), nthreads=2, effort="fast", pin_threads=True)
+    x = noise((4, 6), np.float32)
+    for other in (pickle.loads(pickle.dumps(plan)), copy.copy(plan), copy.deepcopy(plan)):
+        assert other.__getnewargs_ex__() == plan.__getnewargs_ex__()
+        assert np.array_equal(other.forward(x), plan.forward(x))
+    assert plan.__getnewargs_ex__() == (
+        ((4, 6), np.dtype("f4")),
+        {"axes": (1, 0), "nthreads": 2, "effort": "fast", "pin_threads": True},
+    )
+
+
+def test_version():
+    project = pathlib.Path(__file__).parents[1] / "pyproject.toml"
+    assert admiral.__version__ == re.search('^version = "(.*)"', project.read_text(), re.M)[1]
 
 
 def test_fct():
@@ -390,22 +664,38 @@ REAL_PLAN = admiral.Plan((4, 6), np.float64)
         (lambda: admiral.Plan((4, 6), ">c16"), TypeError, "not dtype"),
         (lambda: admiral.Plan((4, 6), complex, axes=2), ValueError, "axis 2 is out of range"),
         (lambda: admiral.Plan((4, 6), complex, axes=(0, -2)), ValueError, "axis 0 occurs twice"),
-        (lambda: admiral.Plan((4, 6), complex, axes=()), ValueError, "one axis or more"),
-        (lambda: admiral.Plan((), complex), ValueError, "one axis or more"),
+        (lambda: admiral.Plan((4, 6), float, axes=()), ValueError, "one axis or more"),
+        (lambda: admiral.Plan((), float), ValueError, "one axis or more"),
         (lambda: admiral.Plan((4, 0), complex), ValueError, "axis 1 has 0 points"),
         (lambda: admiral.Plan((4, -1), complex), ValueError, "negative"),
         (lambda: admiral.Plan(4, complex, nthreads=-1), ValueError, "nthreads"),
         (lambda: admiral.Plan(4, complex, effort="best"), ValueError, "effort"),
-        (lambda: admiral.fft(R), TypeError, r"fft\(\) needs a complex array"),
         (lambda: admiral.rfftn(C), TypeError, r"rfftn\(\) needs a real array"),
-        (lambda: admiral.fft(C, 1), TypeError, "takes 1 positional"),
+        (lambda: admiral.fft(C, None, 1, None, C), TypeError, "takes 4 positional"),
+        (lambda: admiral.fft("text"), TypeError, "needs numbers"),
+        (lambda: admiral.fft(np.array([1, None])), TypeError, "needs numbers"),
+        (lambda: admiral.fft(C, 1.5), TypeError, "integer"),
+        (lambda: admiral.fft(C, (4, 6)), TypeError, "n must be one integer"),
+        (lambda: admiral.fft(C, 0), ValueError, "axis 1 has 0 points"),
+        (lambda: admiral.fft(C, -1), ValueError, "axis 1 has -1 points"),
+        (lambda: admiral.fftn(C, (4, 6), 0), ValueError, "s has 2 lengths for 1 axes"),
+        (lambda: admiral.fftn(C, (4, 6, 2)), ValueError, "axis -3 is out of range"),
+        (lambda: admiral.fft2(C[0]), ValueError, "axis -2 is out of range"),
+        (lambda: admiral.fft(R, out=R), TypeError, "out has dtype float64, expected complex128"),
+        (lambda: admiral.fft(C, 8, out=C), ValueError, "out has shape"),
         (lambda: admiral.fft(C, axis=(0, 1)), TypeError, "axis must be one integer"),
         (lambda: admiral.fft(C, axis=2), ValueError, "axis 2 is out of range"),
         (lambda: admiral.fft(C, norm="other"), ValueError, "norm must be"),
-        (lambda: admiral.fft(C, n=4), TypeError, "'n'"),
-        (lambda: admiral.irfft(C, n=9), ValueError, "n=9 does not fit"),
+        (lambda: admiral.fft(C, s=4), TypeError, "'s'"),
         (lambda: admiral.irfft(C[:, :1]), ValueError, "axis 1 has 0 points"),
         (lambda: admiral.fft(np.zeros((), complex)), ValueError, "out of range"),
+        (lambda: admiral.dct(C), TypeError, r"dct\(\) needs a real array"),
+        (lambda: admiral.dst(R.astype(np.longdouble)), TypeError, "no longdouble"),
+        (lambda: admiral.dct(R, 5), ValueError, "types 1 to 4"),
+        (lambda: admiral.dct(R, (1, 2)), ValueError, "types 1 to 4"),
+        (lambda: admiral.dct(R[:, :1], 1), ValueError, "two points"),
+        (lambda: admiral.dctn(R, out=C), TypeError, "out has dtype complex128, expected float64"),
+        (lambda: admiral.dct(R, 2, None, 1, None, R), TypeError, "takes 5 positional"),
     ],
 )
 def test_errors(call, error, text):
@@ -497,13 +787,25 @@ def test_one_off_calls_keep_their_plans(function):
     assert kept[2] - kept[1] <= threads()
     assert not (kept[3] - kept[2]) & threads()
     before = threads()
-    function(noise((2048, 2049), dtype), nthreads=3)
+    function(noise((2048, 2 * 2049), dtype), nthreads=3)
     assert threads() == before  # too large
     with pytest.raises(ValueError):
         function(noise((256, 270), dtype), out=np.empty(3, np.complex128), nthreads=3)
     assert threads() == before
     function(noise((256, 270), dtype), nthreads=4)
     assert len(threads() - before) == 3
+
+
+@reads_proc
+def test_stored_plans_have_a_total_size():
+    for n in range(4):  # no other test has these plans
+        admiral.fft(noise((64, 1024 + n), np.complex128), nthreads=1)
+    base = threads()
+    counts = []
+    for n in range(4):
+        admiral.fft(noise((1024, 512 + n), np.complex128), nthreads=3)  # 8 MiB and more
+        counts.append(len(threads() - base))
+    assert counts == [2, 4, 6, 6]
 
 
 def test_one_off_calls_take_the_right_plan():
@@ -541,20 +843,20 @@ def test_one_off_calls_give_the_cpus_back():
 
 
 @reads_proc
-def test_automatic_calls_keep_no_threads_next_to_another():
+def test_automatic_calls_keep_no_threads_next_to_another(monkeypatch):
     if len(os.sched_getaffinity(0)) < 4:
         pytest.skip("needs four cpus")
-    x, y = noise((1000, 1024), np.complex128), noise((256, 256), np.complex128)
+    x, y = noise((1000, 1024), np.complex128), noise((256, 512), np.complex128)
     kept = []
 
-    class Flag:
-        def __bool__(self):  # irfftn has its plan when it reads overwrite_x
-            before = threads()
-            admiral.fftn(x)
-            kept.append(threads() - before)
-            return False
+    def shares_memory(a, b):  # fftn has its plan when it calls this for the odd and even columns
+        before = threads()
+        admiral.fftn(x)
+        kept.append(threads() - before)
+        return False
 
-    admiral.irfftn(y, nthreads=1, overwrite_x=Flag())
+    monkeypatch.setattr(np, "shares_memory", shares_memory)
+    admiral.fftn(y[:, ::2], out=y[:, 1::2], nthreads=1)
     assert kept == [set()]
     before = threads()
     admiral.fftn(x)
@@ -650,6 +952,31 @@ def test_plan_after_fork():
     assert np.array_equal(plan.forward(x), want)
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+# A new plan, a small plan that the child shares, and a length that measures the two large routes.
+@pytest.mark.parametrize("shape", [(512, 512), (128, 128), (1 << 19,)])
+def test_fork_during_the_first_transform(shape):
+    """The child must not wait for work that another thread of the parent began."""
+    code = f"""
+import os, signal, threading
+import numpy as np, admiral
+x = np.ones({shape}, complex)
+plan = admiral.Plan(x.shape, x.dtype, nthreads=1)
+worker = threading.Thread(target=plan.forward, args=(x,))
+worker.start()
+child = os.fork()
+if child == 0:
+    signal.alarm(10)
+    plan.forward(x)
+    os._exit(0)
+worker.join()
+os._exit(os.waitpid(child, 0)[1] != 0)
+"""
+    command = [sys.executable, "-W", "ignore", "-c", code]
+    for _ in range(20):
+        assert subprocess.run(command, check=False).returncode == 0
+
+
 def test_no_leak():
     x = noise((4, 6), np.complex128)
     plan = admiral.Plan(x.shape, x.dtype)
@@ -660,6 +987,10 @@ def test_no_leak():
             plan.forward(x, x)
             admiral.fft(x)
             admiral.irfftn(x)
+            admiral.fft(x, 3)
+            admiral.fft(x.real, 8)
+            admiral.hfft(x, 5)
+            admiral.ihfft(x.real)
             assert plan.shape == (4, 6) and plan.dtype == dtype
             with pytest.raises(TypeError):
                 plan.forward(x.real)

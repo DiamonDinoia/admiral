@@ -41,6 +41,12 @@ y = admiral.fft(x)                      # last axis
 y = admiral.fftn(x, axes=(0, 1))
 admiral.ifftn(y, out=x, norm="ortho")
 r = admiral.irfft(admiral.rfft(x.real), n=512)
+
+n = admiral.next_fast_len(1009)         # 1024, not a prime
+y = admiral.fft([1, 2, 3], n)           # with zeros after the data
+c = admiral.dct(x.real, norm="ortho")   # type 2, as scipy.fft.dct
 # [doc:functions-end]
 assert np.allclose(r, x.real)
+assert np.allclose(y, np.fft.fft([1, 2, 3], n))
+assert np.allclose(admiral.idct(c, norm="ortho"), x.real)
 print("admiral: all results are correct")

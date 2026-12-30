@@ -1,6 +1,6 @@
 # Use admiral as FFTW
 
-The library `admiral_fftw` exports the complex-to-complex API of FFTW3.
+The library `admiral_fftw` exports a subset of the FFTW3 API.
 An FFTW program uses it at build time or at run time.
 
 ## Link at build time
@@ -23,7 +23,7 @@ Some distributions default to `lib64`.
 :end-before: [doc:ld-preload-end]
 ```
 
-CI runs this line on a program that calls 24 FFTW functions.
+CI runs this line on a program that calls 54 FFTW functions.
 It checks that each call binds to the shim and that the output matches real FFTW.
 
 ## What the shim covers
@@ -37,10 +37,9 @@ The shared library exports every symbol that matches these patterns.
 ```
 
 The header declares the symbols.
-It covers the complex-to-complex subset only.
 
 ```{literalinclude} ../include/admiral/fftw3.h
-:start-at: // Complex-to-complex DFT subset
+:start-at: // Subset of FFTW
 :end-before: typedef double fftw_complex
 :language: c
 ```
@@ -49,7 +48,31 @@ The header shows the `fftw_` calls. The same calls exist with the prefix `fftwf_
 The comments give the limits of the shim.
 
 ```{literalinclude} ../include/admiral/fftw3.h
-:start-at: // Only FFTW_ESTIMATE is read
+:start-at: // FFTW_ESTIMATE routes from the cost model
 :end-before: FFTW_C_API fftwf_plan fftwf_plan_dft_1d
 :language: c
+```
+
+## Real transforms, DCT and DST
+
+```{literalinclude} ../include/admiral/fftw3.h
+:start-at: // Real transforms, with FFTW's layouts
+:end-before: FFTW_C_API fftw_plan fftw_plan_dft_r2c_1d
+:language: c
+```
+
+| FFTW kind | Transform | Logical size N of `n` points |
+|-----------|-----------|------------------------------|
+| `FFTW_REDFT00` | DCT-I, `n >= 2` | `2(n-1)` |
+| `FFTW_REDFT10`, `FFTW_REDFT01`, `FFTW_REDFT11` | DCT-II, DCT-III, DCT-IV | `2n` |
+| `FFTW_RODFT00` | DST-I | `2(n+1)` |
+| `FFTW_RODFT10`, `FFTW_RODFT01`, `FFTW_RODFT11` | DST-II, DST-III, DST-IV | `2n` |
+
+This part of `examples/fftw_dropin.c` does a DCT-I and its inverse in place.
+
+```{literalinclude} ../examples/fftw_dropin.c
+:start-after: [doc:r2r]
+:end-before: [doc:r2r-end]
+:language: c
+:dedent:
 ```

@@ -1,6 +1,6 @@
 /* Stand-in FFTW. run.sh builds it under a soname that no FFTW uses, as auditwheel renames the
  * FFTW in a Python wheel, and links plugin.c to it. It has the calls that plugin.c makes. The shim
- * has no r2c planner, so the plans come from this library. Its r2c execute computes only the DC
+ * has no guru planner, so the plans come from this library. Its r2c execute computes only the DC
  * term, which is the term that plugin.c checks.
  * With SEND_BACK=1, execute calls the first fftw_execute in the global scope instead. Under
  * LD_PRELOAD that is the shim, so the plan goes back to the shim, as from a second shim copy.
@@ -29,9 +29,11 @@ int standin_cleanups(void) { return cleanups; }
     TYPE* PFX##_alloc_real(size_t n) { return malloc(n * sizeof(TYPE)); }                     \
     PFX##_complex* PFX##_alloc_complex(size_t n) { return malloc(n * sizeof(PFX##_complex)); } \
     void PFX##_free(void* p) { free(p); }                                                     \
-    PFX##_plan PFX##_plan_dft_r2c_1d(int n, TYPE* in, PFX##_complex* out, unsigned flags) {   \
+    PFX##_plan PFX##_plan_guru_dft_r2c(int rank, const PFX##_iodim* dims, int howmany_rank,   \
+                                       const PFX##_iodim* howmany, TYPE* in,                  \
+                                       PFX##_complex* out, unsigned flags) {                  \
         PFX##_plan p = malloc(sizeof *p);                                                     \
-        if (p) *p = (struct PFX##_plan_s){in, out, n};                                        \
+        if (p) *p = (struct PFX##_plan_s){in, out, dims[0].n};                                \
         return p;                                                                             \
     }                                                                                         \
     static void* PFX##_send_back(void* p) {                                                   \

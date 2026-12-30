@@ -26,6 +26,21 @@ int main(void) {
         const double d = fabs(in[i][0] / N - sin(0.01 * (double)i)) + fabs(in[i][1]);
         if (d > err) err = d;
     }
+    /* [doc:r2r] */
+    double* x = fftw_alloc_real(9);
+    for (int i = 0; i < 9; ++i)
+        x[i] = i;
+    fftw_plan dct = fftw_plan_r2r_1d(9, x, x, FFTW_REDFT00, FFTW_ESTIMATE);
+    fftw_execute(dct); /* DCT-I */
+    fftw_execute(dct); /* its own inverse, scaled by 2 * (9 - 1) */
+    for (int i = 0; i < 9; ++i)
+        x[i] /= 16.0;
+    fftw_destroy_plan(dct);
+    /* [doc:r2r-end] */
+    for (int i = 0; i < 9; ++i)
+        err = fmax(err, fabs(x[i] - i));
+    fftw_free(x);
+
     fftw_free(in);
     fftw_free(out);
     fftw_cleanup();

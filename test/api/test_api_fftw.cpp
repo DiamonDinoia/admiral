@@ -1,8 +1,11 @@
+#include <algorithm>
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <climits>
-#include <cstdint>
 #include <cmath>
 #include <complex>
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 #if !defined(_WIN32)
@@ -34,6 +37,7 @@
 #endif
 
 #include <admiral/admiral.hpp>
+#include <admiral/detail/math.hpp>
 #include <admiral/detail/scratch.hpp>
 #include <admiral/fftw3.h>
 
@@ -292,6 +296,402 @@ TEST_CASE("fftw shim: FFTW_MEASURE plans run and stay correct", "[fftw]") {
     fftw_free(in);
     fftw_free(out);
     fftw_free(alt);
+}
+
+namespace {
+
+// FFTW's function and type names by precision, so one test body covers fftw_ and fftwf_.
+template<typename T>
+struct api;
+#define ADM_TEST_API(T, P)                                                                         \
+    template<>                                                                                     \
+    struct api<T> {                                                                                \
+        using complex = P##_complex;                                                               \
+        using kind = P##_r2r_kind;                                                                 \
+        static constexpr auto r2c_1d = P##_plan_dft_r2c_1d;                                        \
+        static constexpr auto r2c_2d = P##_plan_dft_r2c_2d;                                        \
+        static constexpr auto r2c_3d = P##_plan_dft_r2c_3d;                                        \
+        static constexpr auto r2c = P##_plan_dft_r2c;                                              \
+        static constexpr auto many_r2c = P##_plan_many_dft_r2c;                                    \
+        static constexpr auto c2r_1d = P##_plan_dft_c2r_1d;                                        \
+        static constexpr auto c2r_2d = P##_plan_dft_c2r_2d;                                        \
+        static constexpr auto c2r_3d = P##_plan_dft_c2r_3d;                                        \
+        static constexpr auto c2r = P##_plan_dft_c2r;                                              \
+        static constexpr auto many_c2r = P##_plan_many_dft_c2r;                                    \
+        static constexpr auto r2r_1d = P##_plan_r2r_1d;                                            \
+        static constexpr auto many_r2r = P##_plan_many_r2r;                                        \
+        static constexpr auto execute = P##_execute;                                               \
+        static constexpr auto execute_r2c = P##_execute_dft_r2c;                                   \
+        static constexpr auto execute_c2r = P##_execute_dft_c2r;                                   \
+        static constexpr auto execute_r2r = P##_execute_r2r;                                       \
+        static constexpr auto destroy = P##_destroy_plan;                                          \
+    }
+ADM_TEST_API(double, fftw);
+ADM_TEST_API(float, fftwf);
+
+template<typename T>
+typename api<T>::complex* as_fftw(std::complex<T>* p) {
+    return reinterpret_cast<typename api<T>::complex*>(p);
+}
+
+// FFTW's advanced layout, written independently of the shim: the element of transform t with the
+// row-major index k of the logical shape `n` inside `embed`.
+std::size_t at(const std::vector<int>& n, const std::vector<int>& embed, int stride, int dist,
+               std::size_t t, std::size_t k) {
+    std::size_t off = 0, mult = 1;
+    for (std::size_t a = n.size(); a-- > 0;) {
+        off += (k % std::size_t(n[a])) * mult;
+        k /= std::size_t(n[a]);
+        mult *= std::size_t(embed[a]);
+    }
+    return t * std::size_t(dist) + off * std::size_t(stride);
+}
+
+std::size_t product(const std::vector<int>& n) {
+    std::size_t p = 1;
+    for (const int e : n)
+        p *= std::size_t(e);
+    return p;
+}
+
+// The direct half spectrum of one row-major real array of shape n.
+std::vector<std::complex<long double>> direct_r2c(const std::vector<int>& n,
+                                                  const std::vector<long double>& x) {
+    std::vector<int> half = n;
+    half.back() = n.back() / 2 + 1;
+    const long double two_pi = 2 * admiral::detail::numbers::pi_v<long double>;
+    std::vector<std::complex<long double>> y(product(half));
+    for (std::size_t k = 0; k < y.size(); ++k)
+        for (std::size_t j = 0; j < x.size(); ++j) {
+            std::size_t kr = k, jr = j;
+            long double turns = 0;
+            for (std::size_t a = n.size(); a-- > 0;) {
+                const std::size_t na = std::size_t(n[a]);
+                turns += static_cast<long double>((kr % std::size_t(half[a])) * (jr % na) % na) /
+                         static_cast<long double>(na);
+                kr /= std::size_t(half[a]);
+                jr /= na;
+            }
+            y[k] += x[j] * std::polar(1.0L, -two_pi * turns);
+        }
+    return y;
+}
+
+// One r2c or c2r case in FFTW's advanced layout. An empty embed passes NULL.
+struct real_case {
+    std::vector<int> n;
+    int howmany, rstride, rdist, cstride, cdist;
+    std::vector<int> rembed, cembed;
+    bool inplace;
+};
+
+// Runs the r2c and the c2r of one layout against direct sums. Every element outside the layout
+// must keep its sentinel.
+template<typename T>
+void check_real(const real_case& c, unsigned flags = FFTW_ESTIMATE) {
+    const int rank = static_cast<int>(c.n.size());
+    std::vector<int> half = c.n, rdef = c.n, cdef = c.n;
+    half.back() = cdef.back() = c.n.back() / 2 + 1;
+    if (c.inplace)
+        rdef.back() = 2 * half.back();
+    const std::vector<int> re = c.rembed.empty() ? rdef : c.rembed;
+    const std::vector<int> ce = c.cembed.empty() ? cdef : c.cembed;
+    const int* rep = c.rembed.empty() ? nullptr : re.data();
+    const int* cep = c.cembed.empty() ? nullptr : ce.data();
+
+    const std::size_t nr = product(c.n), nc = product(half), H = std::size_t(c.howmany);
+    const std::size_t rlen = at(c.n, re, c.rstride, c.rdist, H - 1, nr - 1) + 1;
+    const std::size_t clen = at(half, ce, c.cstride, c.cdist, H - 1, nc - 1) + 1;
+    const std::size_t words = std::max(rlen, 2 * clen);
+    const T sentinel = T(-7);
+
+    // In place, the complex view aliases the real one.
+    std::vector<T> rbuf(c.inplace ? words : rlen, sentinel);
+    std::vector<std::complex<T>> cbuf(c.inplace ? 0 : clen, {sentinel, sentinel});
+    T* r = rbuf.data();
+    auto* z = c.inplace ? reinterpret_cast<std::complex<T>*>(r) : cbuf.data();
+
+    const auto fwd = api<T>::many_r2c(rank, c.n.data(), c.howmany, r, rep, c.rstride, c.rdist,
+                                      as_fftw<T>(z), cep, c.cstride, c.cdist, flags);
+    const auto bwd = api<T>::many_c2r(rank, c.n.data(), c.howmany, as_fftw<T>(z), cep, c.cstride,
+                                      c.cdist, r, rep, c.rstride, c.rdist, flags);
+    REQUIRE(fwd != nullptr);
+    REQUIRE(bwd != nullptr);
+
+    std::vector<std::vector<long double>> x(H, std::vector<long double>(nr));
+    std::vector<bool> used(rbuf.size(), false);
+    for (std::size_t t = 0; t < H; ++t)
+        for (std::size_t j = 0; j < nr; ++j) {
+            const std::size_t i = at(c.n, re, c.rstride, c.rdist, t, j);
+            r[i] = static_cast<T>(std::sin(0.37 * double(j + 1) + double(t)));
+            x[t][j] = static_cast<long double>(r[i]);
+            used[i] = true;
+        }
+    api<T>::execute(fwd);
+
+    std::vector<std::complex<long double>> got, want;
+    for (std::size_t t = 0; t < H; ++t) {
+        const auto ref = direct_r2c(c.n, x[t]);
+        for (std::size_t k = 0; k < nc; ++k) {
+            got.emplace_back(z[at(half, ce, c.cstride, c.cdist, t, k)]);
+            want.push_back(ref[k]);
+        }
+    }
+    require_close(got, want, fft_tol<T>(8));
+    if (!c.inplace) {
+        std::vector<bool> cused(clen, false);
+        for (std::size_t t = 0; t < H; ++t)
+            for (std::size_t k = 0; k < nc; ++k)
+                cused[at(half, ce, c.cstride, c.cdist, t, k)] = true;
+        for (std::size_t i = 0; i < clen; ++i)
+            if (!cused[i])
+                CHECK(cbuf[i] == std::complex<T>(sentinel, sentinel));
+        std::fill(rbuf.begin(), rbuf.end(), sentinel);
+    }
+
+    api<T>::execute(bwd);
+    std::vector<long double> back, expect;
+    for (std::size_t t = 0; t < H; ++t)
+        for (std::size_t j = 0; j < nr; ++j) {
+            back.push_back(static_cast<long double>(r[at(c.n, re, c.rstride, c.rdist, t, j)]));
+            expect.push_back(x[t][j] * static_cast<long double>(nr));
+        }
+    require_close(back, expect, fft_tol<T>(8));
+    if (!c.inplace)
+        for (std::size_t i = 0; i < rlen; ++i)
+            if (!used[i])
+                CHECK(rbuf[i] == sentinel);
+
+    api<T>::destroy(fwd);
+    api<T>::destroy(bwd);
+}
+
+} // namespace
+
+TEMPLATE_TEST_CASE("fftw shim: r2c and c2r match direct sums in every layout", "[fftw]", float,
+                   double) {
+    for (const bool inplace : {false, true}) {
+        CAPTURE(inplace);
+        // Default layouts, as the basic planners make them.
+        for (const std::vector<int>& n : {std::vector<int>{1},
+                                          {2},
+                                          {16},
+                                          {17},
+                                          {30},
+                                          {101},
+                                          {4, 6},
+                                          {5, 7},
+                                          {3, 4, 5},
+                                          {4, 3, 8},
+                                          {2, 3, 4, 5}}) {
+            CAPTURE(n);
+            const int h = n.back() / 2 + 1;
+            const int lines = static_cast<int>(product(n)) / n.back();
+            const int rdist = lines * (inplace ? 2 * h : n.back());
+            const int cdist = lines * h;
+            check_real<TestType>({n, 1, 1, 0, 1, 0, {}, {}, inplace});
+            check_real<TestType>({n, 3, 1, rdist, 1, cdist, {}, {}, inplace});
+        }
+    }
+    // Strides, gaps between transforms, padded embeds.
+    check_real<TestType>({{8}, 3, 2, 17, 3, 20, {}, {}, false});
+    check_real<TestType>({{9}, 4, 4, 1, 4, 1, {}, {}, false}); // interleaved batch
+    check_real<TestType>({{4, 6}, 2, 2, 100, 3, 90, {5, 8}, {6, 5}, false});
+    check_real<TestType>({{3, 4, 5}, 2, 1, 200, 1, 80, {3, 5, 7}, {4, 4, 3}, false});
+    // In place with strides: the real stride in bytes equals the complex one.
+    check_real<TestType>({{8}, 3, 2, 24, 2, 12, {}, {}, true});
+    check_real<TestType>({{4, 6}, 2, 1, 80, 1, 40, {4, 10}, {4, 5}, true});
+    check_real<TestType>({{8}, 2, 1, 10, 1, 5, {}, {}, false});
+    check_real<TestType>({{12}, 2, 1, 12, 1, 7, {}, {}, false}, FFTW_MEASURE);
+}
+
+TEMPLATE_TEST_CASE("fftw shim: basic r2c and c2r planners and new-array execute", "[fftw]", float,
+                   double) {
+    using T = TestType;
+    using A = api<T>;
+    for (int rank = 1; rank <= 3; ++rank) {
+        const std::vector<int> all = {4, 3, 10};
+        const std::vector<int> n(all.end() - rank, all.end());
+        const std::size_t nr = product(n),
+                          nc = nr / std::size_t(n.back()) * std::size_t(n.back() / 2 + 1);
+        std::vector<T> x(nr), x2(nr), back(nr), back2(nr);
+        std::vector<std::complex<T>> y(nc), y2(nc), yg(nc);
+        auto* z = as_fftw<T>(y.data());
+        const auto fwd = rank == 1   ? A::r2c_1d(n[0], x.data(), z, FFTW_ESTIMATE)
+                         : rank == 2 ? A::r2c_2d(n[0], n[1], x.data(), z, FFTW_ESTIMATE)
+                                     : A::r2c_3d(n[0], n[1], n[2], x.data(), z, FFTW_ESTIMATE);
+        const auto gen = A::r2c(rank, n.data(), x.data(), as_fftw<T>(yg.data()), FFTW_ESTIMATE);
+        const auto bwd = rank == 1   ? A::c2r_1d(n[0], z, back.data(), FFTW_ESTIMATE)
+                         : rank == 2 ? A::c2r_2d(n[0], n[1], z, back.data(), FFTW_ESTIMATE)
+                                     : A::c2r_3d(n[0], n[1], n[2], z, back.data(), FFTW_ESTIMATE);
+        const auto bgen = A::c2r(rank, n.data(), z, back2.data(), FFTW_ESTIMATE);
+        REQUIRE((fwd && gen && bwd && bgen));
+        std::vector<long double> xl(nr);
+        for (std::size_t j = 0; j < nr; ++j) {
+            x[j] = static_cast<T>(std::cos(0.21 * double(j)));
+            x2[j] = static_cast<T>(std::sin(0.13 * double(j)) + 1);
+            xl[j] = static_cast<long double>(x2[j]);
+        }
+        CAPTURE(rank);
+        A::execute(fwd);
+        A::execute(gen);
+        require_close(y, yg, fft_tol<T>());
+        A::execute_r2c(fwd, x2.data(), as_fftw<T>(y2.data()));
+        require_close(y2, direct_r2c(n, xl), fft_tol<T>(8));
+        for (auto& v : xl)
+            v *= static_cast<long double>(nr);
+        std::vector<std::complex<T>> spec = y2; // a c2r can overwrite its input
+        A::execute_c2r(bwd, as_fftw<T>(spec.data()), back.data());
+        require_close(back, xl, fft_tol<T>(8));
+        spec = y2;
+        A::execute_c2r(bgen, as_fftw<T>(spec.data()), back2.data());
+        require_close(back2, xl, fft_tol<T>(8));
+        for (const auto p : {fwd, gen, bwd, bgen})
+            A::destroy(p);
+    }
+}
+
+TEMPLATE_TEST_CASE("fftw shim: FFTW_PRESERVE_INPUT", "[fftw]", float, double) {
+    using T = TestType;
+    using A = api<T>;
+    for (const int n : {12, 15}) {
+        std::vector<std::complex<T>> spec(std::size_t(n / 2 + 1), {T(1), T(0)});
+        const auto keep = spec;
+        std::vector<T> out(static_cast<std::size_t>(n));
+        const auto p =
+            A::c2r_1d(n, as_fftw<T>(spec.data()), out.data(), FFTW_ESTIMATE | FFTW_PRESERVE_INPUT);
+        REQUIRE(p != nullptr);
+        A::execute(p);
+        CHECK(spec == keep);
+        A::destroy(p);
+    }
+    std::vector<std::complex<T>> spec(32);
+    std::vector<T> out(64);
+    const unsigned keep = FFTW_ESTIMATE | FFTW_PRESERVE_INPUT;
+    CHECK(A::c2r_2d(4, 6, as_fftw<T>(spec.data()), out.data(), keep) == nullptr);
+    CHECK(A::c2r_3d(2, 2, 4, as_fftw<T>(spec.data()), out.data(), keep) == nullptr);
+    // In place the flag has no effect, and r2c ignores it.
+    auto* alias = reinterpret_cast<T*>(spec.data());
+    const auto ip = A::c2r_2d(4, 6, as_fftw<T>(spec.data()), alias, keep);
+    const auto fwd = A::r2c_2d(4, 6, out.data(), as_fftw<T>(spec.data()), keep);
+    CHECK((ip != nullptr && fwd != nullptr));
+    A::destroy(ip);
+    A::destroy(fwd);
+}
+
+TEMPLATE_TEST_CASE("fftw shim: r2r kinds match plan_r2r in every layout", "[fftw]", float, double) {
+    using T = TestType;
+    using A = api<T>;
+    using K = admiral::r2r_kind;
+    const std::pair<typename A::kind, K> kinds[] = {
+        {FFTW_REDFT00, K::dct1}, {FFTW_REDFT10, K::dct2}, {FFTW_REDFT01, K::dct3},
+        {FFTW_REDFT11, K::dct4}, {FFTW_RODFT00, K::dst1}, {FFTW_RODFT10, K::dst2},
+        {FFTW_RODFT01, K::dst3}, {FFTW_RODFT11, K::dst4}};
+    struct lay {
+        int howmany, istride, idist, ostride, odist;
+        bool inplace;
+    };
+    for (const int n : {2, 7, 16, 45}) {
+        const lay lays[] = {{1, 1, 0, 1, 0, false},         {1, 1, 0, 1, 0, true},
+                            {3, 1, n, 1, n, false},         {3, 1, n, 1, n, true},
+                            {3, 1, n + 2, 1, n + 3, false}, {3, 2, 2 * n + 1, 3, 3 * n + 2, false},
+                            {4, 4, 1, 4, 1, true},          {2, 2, 2 * n, 2, 2 * n, true}};
+        for (const auto& [fk, ak] : kinds)
+            for (const lay& l : lays) {
+                CAPTURE(n, static_cast<int>(ak), l.howmany, l.istride, l.ostride, l.inplace);
+                const std::vector<int> shape{n};
+                const auto last = std::size_t(l.howmany - 1);
+                const std::size_t ilen =
+                    at(shape, shape, l.istride, l.idist, last, std::size_t(n - 1)) + 1;
+                const std::size_t olen =
+                    at(shape, shape, l.ostride, l.odist, last, std::size_t(n - 1)) + 1;
+                std::vector<T> in(ilen, T(-7)), other(l.inplace ? 0 : olen, T(-7));
+                T* out = l.inplace ? in.data() : other.data();
+                const auto p = A::many_r2r(1, &n, l.howmany, in.data(), nullptr, l.istride, l.idist,
+                                           out, nullptr, l.ostride, l.odist, &fk, FFTW_ESTIMATE);
+                REQUIRE(p != nullptr);
+                admiral::plan_r2r<T> ref(std::size_t(n), ak);
+                std::vector<std::vector<T>> x(std::size_t(l.howmany),
+                                              std::vector<T>(std::size_t(n)));
+                const auto fill = [&](std::vector<T>& a) {
+                    for (std::size_t t = 0; t < x.size(); ++t)
+                        for (std::size_t j = 0; j < x[t].size(); ++j)
+                            a[at(shape, shape, l.istride, l.idist, t, j)] = x[t][j] =
+                                static_cast<T>(std::sin(0.7 * double(j + 1) + double(t)));
+                };
+                const auto check = [&](const T* y) {
+                    for (std::size_t t = 0; t < x.size(); ++t) {
+                        const std::size_t len = std::size_t(n);
+                        std::vector<T> want(len), got(len);
+                        ref.forward(x[t].data(), want.data());
+                        for (std::size_t j = 0; j < got.size(); ++j)
+                            got[j] = y[at(shape, shape, l.ostride, l.odist, t, j)];
+                        require_close(got, want, fft_tol<T>(8));
+                    }
+                };
+                fill(in);
+                A::execute(p);
+                check(out);
+                std::vector<T> in2(ilen, T(-7)), other2(olen, T(-7));
+                fill(in2);
+                T* out2 = l.inplace ? in2.data() : other2.data();
+                A::execute_r2r(p, in2.data(), out2);
+                check(out2);
+                A::destroy(p);
+                if (l.howmany == 1) {
+                    fill(in);
+                    const auto q = A::r2r_1d(n, in.data(), out, fk, FFTW_ESTIMATE);
+                    REQUIRE(q != nullptr);
+                    A::execute(q);
+                    check(out);
+                    A::destroy(q);
+                }
+            }
+    }
+}
+
+// This binary links no other FFTW, so a refused request has no one to ask and gives NULL.
+TEMPLATE_TEST_CASE("fftw shim: real and r2r planners refuse bad requests", "[fftw]", float,
+                   double) {
+    using T = TestType;
+    using A = api<T>;
+    T a[64] = {}, b[64] = {};
+    std::vector<std::complex<T>> z(64);
+    auto* c = as_fftw<T>(z.data());
+    const int n8 = 8, zero = 0, two[2] = {4, 4};
+    const typename A::kind kind[2] = {FFTW_REDFT10, FFTW_REDFT10};
+    for (const auto k : {FFTW_R2HC, FFTW_HC2R, FFTW_DHT})
+        CHECK(A::r2r_1d(8, a, b, k, FFTW_ESTIMATE) == nullptr);
+    CHECK(A::r2r_1d(1, a, b, FFTW_REDFT00, FFTW_ESTIMATE) == nullptr);
+    CHECK(A::r2r_1d(0, a, b, FFTW_REDFT10, FFTW_ESTIMATE) == nullptr);
+    CHECK(A::many_r2r(2, two, 1, a, nullptr, 1, 0, b, nullptr, 1, 0, kind, FFTW_ESTIMATE) ==
+          nullptr);
+    CHECK(A::many_r2r(1, &n8, -1, a, nullptr, 1, 8, b, nullptr, 1, 8, kind, FFTW_ESTIMATE) ==
+          nullptr);
+    CHECK(A::many_r2r(1, &n8, 1, a, nullptr, 1, 8, b, nullptr, 1, 8, nullptr, FFTW_ESTIMATE) ==
+          nullptr);
+    CHECK(A::r2c_1d(0, a, c, FFTW_ESTIMATE) == nullptr);
+    CHECK(A::c2r_1d(-1, c, a, FFTW_ESTIMATE) == nullptr);
+    CHECK(A::r2c(0, two, a, c, FFTW_ESTIMATE) == nullptr);
+    CHECK(A::c2r(1, nullptr, c, a, FFTW_ESTIMATE) == nullptr);
+    CHECK(A::r2c_2d(4, zero, a, c, FFTW_ESTIMATE) == nullptr);
+    CHECK(A::many_r2c(1, &n8, -1, a, nullptr, 1, 8, c, nullptr, 1, 5, FFTW_ESTIMATE) == nullptr);
+    // howmany 0 is a valid empty batch, as in FFTW.
+    a[0] = T(3);
+    b[0] = T(5);
+    const auto none =
+        A::many_r2r(1, &n8, 0, a, nullptr, 1, 8, b, nullptr, 1, 8, kind, FFTW_ESTIMATE);
+    const auto rnone = A::many_r2c(1, &n8, 0, a, nullptr, 1, 8, c, nullptr, 1, 5, FFTW_ESTIMATE);
+    REQUIRE((none != nullptr && rnone != nullptr));
+    A::execute(none);
+    A::execute(rnone);
+    CHECK(b[0] == T(5));
+    CHECK(z[0] == std::complex<T>{});
+    A::execute_r2c(nullptr, a, c);
+    A::execute_c2r(nullptr, c, a);
+    A::execute_r2r(nullptr, a, b);
+    A::destroy(none);
+    A::destroy(rnone);
 }
 
 #if defined(ADM_TEST_FFTW_RLIMIT_FAILURE)

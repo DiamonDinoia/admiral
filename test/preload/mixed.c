@@ -1,5 +1,5 @@
 /* Plain FFTW program that mixes plans from two libraries under LD_PRELOAD.
- * The r2c and guru planners are not in the shim, so real FFTW makes those plans.
+ * The guru planners are not in the shim, so real FFTW makes those plans.
  * The c2c planner is in the shim. Every plan runs through fftw_execute or fftw_execute_dft
  * and goes to fftw_destroy_plan. The program checks that no heap is left.
  * With "leak", it does not destroy one c2c plan, and the heap check must fail.
@@ -40,7 +40,7 @@ static double sample(long i, int part) {
         PFX##_complex* rc = PFX##_alloc_complex(N / 2 + 1);                                   \
         if (!a || !b || !c || !d || !e || !r || !rc) return 1;                                \
         const PFX##_iodim dim = {N, 1, 1};                                                    \
-        PFX##_plan pr = PFX##_plan_dft_r2c_1d(N, r, rc, FFTW_ESTIMATE);                       \
+        PFX##_plan pr = PFX##_plan_guru_dft_r2c(1, &dim, 0, NULL, r, rc, FFTW_ESTIMATE);      \
         PFX##_plan pg = PFX##_plan_guru_dft(1, &dim, 0, NULL, a, b, FFTW_FORWARD, FFTW_ESTIMATE); \
         PFX##_plan pc = control ? NULL : PFX##_plan_dft_1d(N, a, c, FFTW_FORWARD, FFTW_ESTIMATE); \
         if (!pr || !pg || (!control && !pc)) return 1;                                        \

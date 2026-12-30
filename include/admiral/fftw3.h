@@ -18,13 +18,30 @@
 extern "C" {
 #endif
 
-// Complex-to-complex DFT subset of FFTW. No r2c, no r2r, no guru, no wisdom, no threads API.
-// Both directions are unnormalized as in FFTW, so a forward then a backward scales by N.
+// Subset of FFTW: complex DFT, r2c, c2r, and the 1-D DCT and DST of r2r. No guru, no wisdom, no
+// threads API. Every transform is unnormalized as in FFTW, so a forward then a backward scales by
+// the logical size.
 typedef double fftw_complex[2];
 typedef float  fftwf_complex[2];
 
 typedef struct fftw_plan_s*  fftw_plan;
 typedef struct fftwf_plan_s* fftwf_plan;
+
+// The halfcomplex and DHT kinds have no transform here.
+typedef enum {
+    FFTW_R2HC = 0,
+    FFTW_HC2R = 1,
+    FFTW_DHT = 2,
+    FFTW_REDFT00 = 3,
+    FFTW_REDFT01 = 4,
+    FFTW_REDFT10 = 5,
+    FFTW_REDFT11 = 6,
+    FFTW_RODFT00 = 7,
+    FFTW_RODFT01 = 8,
+    FFTW_RODFT10 = 9,
+    FFTW_RODFT11 = 10
+} fftw_r2r_kind;
+typedef fftw_r2r_kind fftwf_r2r_kind;
 
 #define FFTW_FORWARD  (-1)
 #define FFTW_BACKWARD (+1)
@@ -39,8 +56,10 @@ typedef struct fftwf_plan_s* fftwf_plan;
 #define FFTW_ESTIMATE        (1U << 6)
 #define FFTW_WISDOM_ONLY     (1U << 21)
 
-// Only FFTW_ESTIMATE is read: it routes from the cost model instead of timing candidates at plan
-// time. Every other flag is ignored. Planning never touches `in` or `out`. NULL on failure.
+// FFTW_ESTIMATE routes from the cost model instead of timing candidates at plan time.
+// FFTW_PRESERVE_INPUT makes an out-of-place c2r planner of rank 2 or more return NULL, as in FFTW.
+// A c2r without it can overwrite its input. Every other flag is ignored. Planning never touches
+// `in` or `out`. NULL on failure.
 FFTW_C_API fftw_plan fftw_plan_dft_1d(int n0, fftw_complex* in, fftw_complex* out,
                                       int sign, unsigned flags);
 FFTW_C_API fftw_plan fftw_plan_dft_2d(int n0, int n1, fftw_complex* in, fftw_complex* out,
@@ -68,6 +87,45 @@ FFTW_C_API void fftw_execute_dft(const fftw_plan p, fftw_complex* in, fftw_compl
     ADM_FFTW_NOEXCEPT;
 FFTW_C_API void fftw_destroy_plan(fftw_plan p);
 
+// Real transforms, with FFTW's layouts: the last complex axis has n/2 + 1 elements. In place, the
+// real array pads its last axis to 2 * (n/2 + 1). A NULL embed is that default. The `_r2r` calls
+// take rank 1 and the REDFT and RODFT kinds. A real or r2r planner that refuses a request (a
+// halfcomplex or DHT kind, an r2r rank above 1) asks the next FFTW, found as for a foreign plan
+// below, and returns NULL with none loaded.
+FFTW_C_API fftw_plan fftw_plan_dft_r2c_1d(int n0, double* in, fftw_complex* out, unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_dft_r2c_2d(int n0, int n1, double* in, fftw_complex* out,
+                                          unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_dft_r2c_3d(int n0, int n1, int n2, double* in, fftw_complex* out,
+                                          unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_dft_r2c(int rank, const int* n, double* in, fftw_complex* out,
+                                       unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_many_dft_r2c(int rank, const int* n, int howmany, double* in,
+                                            const int* inembed, int istride, int idist,
+                                            fftw_complex* out, const int* onembed, int ostride,
+                                            int odist, unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_dft_c2r_1d(int n0, fftw_complex* in, double* out, unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_dft_c2r_2d(int n0, int n1, fftw_complex* in, double* out,
+                                          unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_dft_c2r_3d(int n0, int n1, int n2, fftw_complex* in, double* out,
+                                          unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_dft_c2r(int rank, const int* n, fftw_complex* in, double* out,
+                                       unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_many_dft_c2r(int rank, const int* n, int howmany, fftw_complex* in,
+                                            const int* inembed, int istride, int idist, double* out,
+                                            const int* onembed, int ostride, int odist,
+                                            unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_r2r_1d(int n0, double* in, double* out, fftw_r2r_kind kind,
+                                      unsigned flags);
+FFTW_C_API fftw_plan fftw_plan_many_r2r(int rank, const int* n, int howmany, double* in,
+                                        const int* inembed, int istride, int idist, double* out,
+                                        const int* onembed, int ostride, int odist,
+                                        const fftw_r2r_kind* kind, unsigned flags);
+FFTW_C_API void fftw_execute_dft_r2c(const fftw_plan p, double* in,
+                                     fftw_complex* out) ADM_FFTW_NOEXCEPT;
+FFTW_C_API void fftw_execute_dft_c2r(const fftw_plan p, fftw_complex* in,
+                                     double* out) ADM_FFTW_NOEXCEPT;
+FFTW_C_API void fftw_execute_r2r(const fftw_plan p, double* in, double* out) ADM_FFTW_NOEXCEPT;
+
 // `fftw_malloc` returns memory aligned for the SIMD engine, or NULL. `fftw_cleanup` frees
 // nothing here and calls the next FFTW's `fftw_cleanup` if one is loaded.
 FFTW_C_API void*         fftw_malloc(size_t n);
@@ -89,6 +147,40 @@ FFTW_C_API void          fftwf_execute(const fftwf_plan p) ADM_FFTW_NOEXCEPT;
 FFTW_C_API void          fftwf_execute_dft(const fftwf_plan p, fftwf_complex* in,
                                            fftwf_complex* out) ADM_FFTW_NOEXCEPT;
 FFTW_C_API void          fftwf_destroy_plan(fftwf_plan p);
+
+FFTW_C_API fftwf_plan fftwf_plan_dft_r2c_1d(int n0, float* in, fftwf_complex* out, unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_dft_r2c_2d(int n0, int n1, float* in, fftwf_complex* out,
+                                            unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_dft_r2c_3d(int n0, int n1, int n2, float* in, fftwf_complex* out,
+                                            unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_dft_r2c(int rank, const int* n, float* in, fftwf_complex* out,
+                                         unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_many_dft_r2c(int rank, const int* n, int howmany, float* in,
+                                              const int* inembed, int istride, int idist,
+                                              fftwf_complex* out, const int* onembed, int ostride,
+                                              int odist, unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_dft_c2r_1d(int n0, fftwf_complex* in, float* out, unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_dft_c2r_2d(int n0, int n1, fftwf_complex* in, float* out,
+                                            unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_dft_c2r_3d(int n0, int n1, int n2, fftwf_complex* in, float* out,
+                                            unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_dft_c2r(int rank, const int* n, fftwf_complex* in, float* out,
+                                         unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_many_dft_c2r(int rank, const int* n, int howmany,
+                                              fftwf_complex* in, const int* inembed, int istride,
+                                              int idist, float* out, const int* onembed,
+                                              int ostride, int odist, unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_r2r_1d(int n0, float* in, float* out, fftwf_r2r_kind kind,
+                                        unsigned flags);
+FFTW_C_API fftwf_plan fftwf_plan_many_r2r(int rank, const int* n, int howmany, float* in,
+                                          const int* inembed, int istride, int idist, float* out,
+                                          const int* onembed, int ostride, int odist,
+                                          const fftwf_r2r_kind* kind, unsigned flags);
+FFTW_C_API void fftwf_execute_dft_r2c(const fftwf_plan p, float* in,
+                                      fftwf_complex* out) ADM_FFTW_NOEXCEPT;
+FFTW_C_API void fftwf_execute_dft_c2r(const fftwf_plan p, fftwf_complex* in,
+                                      float* out) ADM_FFTW_NOEXCEPT;
+FFTW_C_API void fftwf_execute_r2r(const fftwf_plan p, float* in, float* out) ADM_FFTW_NOEXCEPT;
 
 FFTW_C_API void*          fftwf_malloc(size_t n);
 FFTW_C_API void           fftwf_free(void* p);

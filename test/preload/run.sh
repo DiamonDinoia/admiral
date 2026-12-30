@@ -36,7 +36,7 @@ exits() {
 # Stability of Numerical Algorithms (2002), only motivates it. With twiddles correct to
 # u = eps/2, the theorem bounds the relative L2 error of a radix-2 FFT of length 2^t.
 # The bound is t * (1 + 4 * sqrt(2)) * u to first order, and 30 eps at t = 9 (2^9 = 512).
-# The theorem does not cover the mixed-radix lengths here (N <= 480).
+# The theorem does not cover the mixed-radix lengths here (N <= 480) or the real kinds.
 # A b array is two transforms in series, and the reference and the shim each add their error:
 # 2 * 2 * 30 eps = 120 eps.
 # compare <ref> <got> <arrays>: the two files hold <arrays> arrays, and the arrays agree to the
@@ -98,22 +98,22 @@ check "app runs under LD_PRELOAD=$shim" exits 0 preload.out preload.log \
 LD_PRELOAD=$PREFIX/lib/libadmiral_fftw.so ./app
 # [doc:ld-preload-end]
 EOF
-check "preloaded output matches plain output" compare plain.out preload.out 24
+check "preloaded output matches plain output" compare plain.out preload.out 60
 
 # Every fftw symbol the program calls must bind to the real library in the plain run
 # and to the shim in the preloaded run. The list comes from the program, not from this script.
 syms=$(fftw_imports app)
-check "app imports 24 fftw symbols" test "$(wc -w <<<"$syms")" -eq 24
+check "app imports 54 fftw symbols" test "$(wc -w <<<"$syms")" -eq 54
 for sym in $syms; do
     check "plain run binds $sym to real FFTW" bound plain.log ./app "$sym" "$(real "$sym")"
     check "preloaded run binds $sym to the shim" \
         bound preload.log ./app "$sym" '/libadmiral_fftw\.so'
 done
-# The c2c app owns every plan, so the shim looks up only the two cleanup calls.
-check "c2c app: the shim looked up only fftw_cleanup and fftwf_cleanup in real FFTW" \
+# The app owns every plan, so the shim looks up only the two cleanup calls.
+check "app: the shim looked up only fftw_cleanup and fftwf_cleanup in real FFTW" \
     diff <(printf '%s\n' "libfftw3 fftw_cleanup" "libfftw3f fftwf_cleanup") <(lookups preload.log)
 
-# Mixed plans. Real FFTW makes the r2c and guru plans (the shim has no such planner) and the
+# Mixed plans. Real FFTW makes the guru plans (the shim has no such planner) and the
 # shim makes the c2c plans. The shim must hand the real plans on to real FFTW.
 # mixed checks that no heap is left, and the glibc tcache would hide freed chunks from that count.
 # Each heap run is judged against a control run of the same program in the same environment. The
@@ -142,7 +142,7 @@ for sym in $(fftw_imports mixed); do
             bound mixed_preload.log ./mixed "$sym" "$(real "$sym")"
     fi
 done
-check "mixed plans: real FFTW makes 4 plans (r2c and guru, both precisions):$foreign" \
+check "mixed plans: real FFTW makes 4 plans (guru r2c and c2c, both precisions):$foreign" \
     test "$(wc -w <<<"$foreign")" -eq 4
 # Each precision forwards these four to its own library.
 check "mixed plans: each precision forwards exactly execute, execute_dft, destroy_plan, cleanup" \
@@ -281,12 +281,12 @@ for l in lines:
 PY
 }
 # The tolerances are 2.7e-14 (double) and 1.5e-5 (float): 10x must fail, 0.1x must pass.
-check "control: compare rejects d1b off by 2.7e-13" not compare plain.out <(perturb d1b 2.7e-13) 24
-check "control: compare accepts d1b off by 2.7e-15" compare plain.out <(perturb d1b 2.7e-15) 24
-check "control: compare rejects f1b off by 1.5e-4" not compare plain.out <(perturb f1b 1.5e-4) 24
-check "control: compare accepts f1b off by 1.5e-6" compare plain.out <(perturb f1b 1.5e-6) 24
+check "control: compare rejects d1b off by 2.7e-13" not compare plain.out <(perturb d1b 2.7e-13) 60
+check "control: compare accepts d1b off by 2.7e-15" compare plain.out <(perturb d1b 2.7e-15) 60
+check "control: compare rejects f1b off by 1.5e-4" not compare plain.out <(perturb f1b 1.5e-4) 60
+check "control: compare accepts f1b off by 1.5e-6" compare plain.out <(perturb f1b 1.5e-6) 60
 check "control: binding check rejects a symbol that has no binding" \
     not bound plain.log ./app no_such_symbol '.*'
-check "control: binding check rejects the shim for fftw_plan_dft_r2c_1d" \
-    not bound mixed_preload.log ./mixed fftw_plan_dft_r2c_1d '/libadmiral_fftw\.so'
+check "control: binding check rejects the shim for fftw_plan_guru_dft_r2c" \
+    not bound mixed_preload.log ./mixed fftw_plan_guru_dft_r2c '/libadmiral_fftw\.so'
 finish

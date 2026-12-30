@@ -98,7 +98,7 @@ private:
 
     std::size_t N_, rows_;
     r2r_kind kind_;
-    real_adm_plan<T> rp_;
+    std::unique_ptr<real_adm_plan<T>> rp_; // types 1 to 3
     std::vector<std::complex<T>> tw_;
     std::unique_ptr<plan_impl<T>> c2c_; // type 4 only
     std::unique_ptr<thread_pool> pool_;
@@ -108,8 +108,11 @@ private:
 template<typename T>
 r2r_plan<T>::r2r_plan(std::size_t N, r2r_kind kind, std::size_t rows, admiral::effort eff,
                       std::size_t nthreads, bool pin)
-    : N_(N), rows_(rows), kind_(kind), rp_(checked(N, rows, kind), eff),
+    : N_(N), rows_(rows), kind_(kind),
       Nh_(r2r_real_len(N, kind) / 2 + 1) {
+    const std::size_t len = checked(N, rows, kind);
+    if (!r2r_is_type4(kind))
+        rp_ = std::make_unique<real_adm_plan<T>>(len, eff);
     // exp(-2 pi i num / den)
     const auto root = [](std::size_t num, std::size_t den) {
         const auto [sn, cs] = portable_trig::sincos_turns<true>(num, den);
@@ -164,7 +167,7 @@ void r2r_plan<T>::dct2_rows(const T* in, T* out, T scale) const {
                 v[N_ - 1 - j] = sine ? -x[2 * j + 1] : x[2 * j + 1];
         }
     }
-    rp_.r2c(v_buf, spec_buf, rows_, pool_.get());
+    rp_->r2c(v_buf, spec_buf, rows_, pool_.get());
     const T two = scale * T(2);
     const auto post = [&](auto f) {
         for (std::size_t r = 0; r < rows_; ++r) {
@@ -204,7 +207,7 @@ void r2r_plan<T>::dct3_rows(const T* in, T* out, T scale) const {
             V[k] = std::conj(tw_[k]) * std::complex<T>(re, im) * half;
         }
     }
-    rp_.c2r(spec_buf, v_buf, rows_, inv_extent<T>(N_), pool_.get());
+    rp_->c2r(spec_buf, v_buf, rows_, inv_extent<T>(N_), pool_.get());
     for (std::size_t r = 0; r < rows_; ++r) {
         const T* v = v_buf + r * N_;
         T* x = out + r * N_;
@@ -240,7 +243,7 @@ void r2r_plan<T>::type1_rows(const T* in, T* out, T fct) const {
                 v[L - j] = x[j];
         }
     }
-    rp_.r2c(v_buf, spec_buf, rows_, pool_.get());
+    rp_->r2c(v_buf, spec_buf, rows_, pool_.get());
     for (std::size_t r = 0; r < rows_; ++r) {
         const std::complex<T>* V = spec_buf + r * Nh_;
         T* y = out + r * N_;

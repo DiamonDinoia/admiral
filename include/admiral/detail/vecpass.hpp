@@ -140,6 +140,27 @@ template<typename T>
     return fp;
 }
 
+// Real operations of a multiply-add.
+inline constexpr double kMulAddOps = admiral::detail::kFusedFma ? 1.0 : 2.0;
+
+// Real operations of a lane DFT of M for one line. A smooth radix r takes 5 r log2(r), and
+// kDirectPrimeMax has the counts of the other passes.
+template<typename T>
+[[nodiscard]] inline double lane_ops(std::size_t M) {
+    double ops = 0.0;
+    const admiral::detail::dif_factor_plan chain = lane_chain<T>(M);
+    for (std::size_t k = 0; k < chain.count; ++k) {
+        const std::size_t p = chain[k];
+        const double m = double(p) - 1.0;
+        const double pass = !is_rough_prime(p) ? 5.0 * double(p) * std::log2(double(p))
+                            : p <= kDirectPrimeMax
+                                ? m * (kMulAddOps * m + 4.0)
+                                : m * (2.0 * kMulAddOps + 4.0) + 2.0 * lane_ops<T>(p - 1);
+        ops += double(M / p) * pass;
+    }
+    return ops;
+}
+
 template<typename T>
 struct rader_tables;
 
@@ -845,6 +866,25 @@ public:
             if (n % a == 0 && lanes(a) && lanes(n / a))
                 return a;
         return 0;
+    }
+
+    // True if n has a split that costs less than Bluestein. Costs are in real operations, two per
+    // cycle, and an empty lane costs the same as a full one. derived: a shuffle or a store takes
+    // one cycle. A point of the column pass takes 2 shuffles, 4 stores and a complex product, and
+    // one of the row pass 2 log2(W) + 2 shuffles, 4 stores and a scale. Bluestein takes two DFTs of
+    // 5 L log2(L) for its pad L, and 6 L + 12 n for the products.
+    [[nodiscard]] static bool split_pays(std::size_t n) {
+        const std::size_t a = split(n);
+        if (a == 0)
+            return false;
+        const std::size_t b = n / a;
+        const auto tiles = [](std::size_t lines) { return double((lines + W - 1) / W * W); };
+        const double column = 14.0 + 2.0 * vp::kMulAddOps,
+                     row = 14.0 + 4.0 * double(countr_zero(W));
+        const double pad = double(bluestein_choose_pad(n));
+        return tiles(b) * (vp::lane_ops<T>(a) + column * double(a)) +
+                   tiles(a) * (vp::lane_ops<T>(b) + row * double(b)) <
+               pad * (10.0 * std::log2(pad) + 6.0) + 12.0 * double(n);
     }
 
     // n: a length with a split.

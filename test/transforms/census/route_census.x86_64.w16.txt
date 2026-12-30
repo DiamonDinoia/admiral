@@ -442,7 +442,7 @@ f64 n=212 iterative_dif dif=53,4 nt=1
 f32 n=213 iterative_dif dif=3,71 nt=1
 f64 n=213 iterative_dif dif=71,3 nt=1
 f32 n=214 bluestein pad=448 inner=dif nt=1
-f64 n=214 lane_split split=2x107 nt=1
+f64 n=214 bluestein pad=448 inner=dif nt=1
 f32 n=215 iterative_dif dif=43,5 nt=1
 f64 n=215 iterative_dif dif=43,5 nt=1
 f32 n=216 iterative_dif dif=3,3,3,8 nt=1
@@ -515,7 +515,7 @@ f32 n=249 bluestein pad=512 inner=dif nt=1
 f32 n=249 nt=1 fast iterative_dif dif=3,83 nt=1
 f32 n=249 nt=2 fast iterative_dif dif=3,83 nt=1
 f32 n=249 nt=8 fast iterative_dif dif=3,83 nt=1
-f64 n=249 lane_split split=3x83 nt=1
+f64 n=249 bluestein pad=512 inner=dif nt=1
 f64 n=249 nt=1 fast iterative_dif dif=83,3 nt=1
 f64 n=249 nt=2 fast iterative_dif dif=83,3 nt=1
 f64 n=249 nt=8 fast iterative_dif dif=83,3 nt=1
@@ -609,7 +609,7 @@ f32 n=293 bluestein pad=640 inner=dif nt=1
 f64 n=293 bluestein pad=640 inner=dif nt=1
 f32 n=294 iterative_dif dif=2,7,3,7 nt=1
 f64 n=294 iterative_dif dif=3,7,7,2 nt=1
-f32 n=295 lane_split split=5x59 nt=1
+f32 n=295 bluestein pad=640 inner=dif nt=1
 f32 n=295 nt=1 fast iterative_dif dif=59,5 nt=1
 f32 n=295 nt=2 fast iterative_dif dif=59,5 nt=1
 f32 n=295 nt=8 fast iterative_dif dif=59,5 nt=1
@@ -665,7 +665,7 @@ f64 n=319 iterative_dif dif=29,11 nt=1
 f32 n=320 iterative_dif dif=5,8,8 nt=1
 f64 n=320 iterative_dif dif=4,4,5,4 nt=1
 f32 n=321 bluestein pad=672 inner=dif nt=1
-f64 n=321 lane_split split=3x107 nt=1
+f64 n=321 bluestein pad=672 inner=dif nt=1
 f32 n=322 iterative_dif dif=2,7,23 nt=1
 f64 n=322 iterative_dif dif=7,23,2 nt=1
 f32 n=323 iterative_dif dif=19,17 nt=1
@@ -715,7 +715,7 @@ f64 n=344 iterative_dif dif=43,8 nt=1
 f32 n=345 iterative_dif dif=5,3,23 nt=1
 f64 n=345 iterative_dif dif=23,3,5 nt=1
 f32 n=346 bluestein pad=768 inner=dif nt=1
-f64 n=346 lane_split split=2x173 nt=1
+f64 n=346 bluestein pad=768 inner=dif nt=1
 f32 n=347 bluestein pad=768 inner=dif nt=1
 f64 n=347 bluestein pad=768 inner=dif nt=1
 f32 n=348 iterative_dif dif=3,29,4 nt=1
@@ -852,11 +852,11 @@ f32 n=413 iterative_dif dif=7,59 nt=1
 f64 n=413 iterative_dif dif=59,7 nt=1
 f32 n=414 iterative_dif dif=2,3,3,23 nt=1
 f64 n=414 iterative_dif dif=3,3,23,2 nt=1
-f32 n=415 lane_split split=5x83 nt=1
+f32 n=415 bluestein pad=864 inner=dif nt=1
 f32 n=415 nt=1 fast iterative_dif dif=83,5 nt=1
 f32 n=415 nt=2 fast iterative_dif dif=83,5 nt=1
 f32 n=415 nt=8 fast iterative_dif dif=83,5 nt=1
-f64 n=415 lane_split split=5x83 nt=1
+f64 n=415 bluestein pad=864 inner=dif nt=1
 f64 n=415 nt=1 fast iterative_dif dif=83,5 nt=1
 f64 n=415 nt=2 fast iterative_dif dif=83,5 nt=1
 f64 n=415 nt=8 fast iterative_dif dif=83,5 nt=1
@@ -884,8 +884,8 @@ f32 n=426 iterative_dif dif=2,3,71 nt=1
 f64 n=426 iterative_dif dif=3,71,2 nt=1
 f32 n=427 iterative_dif dif=7,61 nt=1
 f64 n=427 iterative_dif dif=61,7 nt=1
-f32 n=428 lane_split split=4x107 nt=1
-f64 n=428 lane_split split=4x107 nt=1
+f32 n=428 bluestein pad=864 inner=dif nt=1
+f64 n=428 bluestein pad=864 inner=dif nt=1
 f32 n=429 iterative_dif dif=11,3,13 nt=1
 f64 n=429 iterative_dif dif=13,3,11 nt=1
 f32 n=430 iterative_dif dif=2,5,43 nt=1
@@ -921,9 +921,9 @@ f64 n=444 iterative_dif dif=3,37,4 nt=1
 f32 n=445 iterative_dif dif=89,5 nt=1
 f64 n=445 iterative_dif dif=89,5 nt=1
 f32 n=446 bluestein pad=896 inner=dif nt=1
-f64 n=446 lane_split split=2x223 nt=1
+f64 n=446 bluestein pad=896 inner=dif nt=1
 f32 n=447 bluestein pad=896 inner=dif nt=1
-f64 n=447 lane_split split=3x149 nt=1
+f64 n=447 bluestein pad=896 inner=dif nt=1
 f32 n=448 iterative_dif dif=7,8,8 nt=1
 f64 n=448 iterative_dif dif=4,4,7,4 nt=1
 f32 n=449 rader inner=dif nt=1
@@ -1024,7 +1024,7 @@ f32 n=496 iterative_dif dif=2,31,8 nt=1
 f64 n=496 iterative_dif dif=4,31,4 nt=1
 f32 n=497 iterative_dif dif=7,71 nt=1
 f64 n=497 iterative_dif dif=71,7 nt=1
-f32 n=498 lane_split split=6x83 nt=1
+f32 n=498 bluestein pad=1024 inner=dif nt=1
 f32 n=498 nt=1 fast iterative_dif dif=2,3,83 nt=1
 f32 n=498 nt=2 fast iterative_dif dif=2,3,83 nt=1
 f32 n=498 nt=8 fast iterative_dif dif=2,3,83 nt=1
@@ -1070,7 +1070,7 @@ f64 n=517 iterative_dif dif=47,11 nt=1
 f32 n=518 iterative_dif dif=2,7,37 nt=1
 f64 n=518 iterative_dif dif=7,37,2 nt=1
 f32 n=519 bluestein pad=1120 inner=dif nt=1
-f64 n=519 lane_split split=3x173 nt=1
+f64 n=519 bluestein pad=1120 inner=dif nt=1
 f32 n=520 iterative_dif dif=5,13,8 nt=1
 f64 n=520 iterative_dif dif=5,13,8 nt=1
 f32 n=521 bluestein pad=1120 inner=dif nt=1
@@ -1101,8 +1101,8 @@ f32 n=533 iterative_dif dif=13,41 nt=1
 f64 n=533 iterative_dif dif=13,41 nt=1
 f32 n=534 iterative_dif dif=2,3,89 nt=1
 f64 n=534 iterative_dif dif=3,89,2 nt=1
-f32 n=535 lane_split split=5x107 nt=1
-f64 n=535 lane_split split=5x107 nt=1
+f32 n=535 bluestein pad=1120 inner=dif nt=1
+f64 n=535 bluestein pad=1120 inner=dif nt=1
 f32 n=536 iterative_dif dif=67,8 nt=1
 f64 n=536 iterative_dif dif=67,8 nt=1
 f32 n=537 bluestein pad=1120 inner=dif nt=1
@@ -1164,7 +1164,7 @@ f64 n=564 iterative_dif dif=3,47,4 nt=1
 f32 n=565 lane_split split=5x113 nt=1
 f64 n=565 lane_split split=5x113 nt=1
 f32 n=566 bluestein pad=1152 inner=dif nt=1
-f64 n=566 lane_split split=2x283 nt=1
+f64 n=566 bluestein pad=1152 inner=dif nt=1
 f32 n=567 iterative_dif dif=3,3,3,3,7 nt=1
 f64 n=567 iterative_dif dif=3,3,3,3,7 nt=1
 f32 n=568 iterative_dif dif=71,8 nt=1
@@ -1315,8 +1315,8 @@ f32 n=640 iterative_dif dif=4,4,5,8 nt=1
 f64 n=640 iterative_dif dif=4,4,5,8 nt=1
 f32 n=641 rader inner=dif nt=1
 f64 n=641 rader inner=dif nt=1
-f32 n=642 lane_split split=6x107 nt=1
-f64 n=642 lane_split split=6x107 nt=1
+f32 n=642 bluestein pad=1344 inner=dif nt=1
+f64 n=642 bluestein pad=1344 inner=dif nt=1
 f32 n=643 bluestein pad=1344 inner=dif nt=1
 f64 n=643 bluestein pad=1344 inner=dif nt=1
 f32 n=644 iterative_dif dif=7,23,4 nt=1
@@ -1370,7 +1370,7 @@ f64 n=667 iterative_dif dif=23,29 nt=1
 f32 n=668 bluestein pad=1344 inner=dif nt=1
 f64 n=668 bluestein pad=1344 inner=dif nt=1
 f32 n=669 bluestein pad=1344 inner=dif nt=1
-f64 n=669 lane_split split=3x223 nt=1
+f64 n=669 bluestein pad=1344 inner=dif nt=1
 f32 n=670 iterative_dif dif=2,5,67 nt=1
 f64 n=670 iterative_dif dif=5,67,2 nt=1
 f32 n=671 iterative_dif dif=11,61 nt=1
@@ -1415,13 +1415,13 @@ f32 n=690 iterative_dif dif=2,5,3,23 nt=1
 f64 n=690 iterative_dif dif=3,5,23,2 nt=1
 f32 n=691 bluestein pad=1440 inner=dif nt=1
 f64 n=691 bluestein pad=1440 inner=dif nt=1
-f32 n=692 lane_split split=4x173 nt=1
-f64 n=692 lane_split split=4x173 nt=1
+f32 n=692 bluestein pad=1440 inner=dif nt=1
+f64 n=692 bluestein pad=1440 inner=dif nt=1
 f32 n=693 iterative_dif dif=3,7,3,11 nt=1
 f64 n=693 iterative_dif dif=7,3,3,11 nt=1
 f32 n=694 bluestein pad=1440 inner=dif nt=1
 f64 n=694 bluestein pad=1440 inner=dif nt=1
-f32 n=695 lane_split split=5x139 nt=1
+f32 n=695 bluestein pad=1440 inner=dif nt=1
 f64 n=695 lane_split split=5x139 nt=1
 f32 n=696 iterative_dif dif=3,29,8 nt=1
 f64 n=696 iterative_dif dif=3,29,8 nt=1
@@ -1430,7 +1430,7 @@ f64 n=697 iterative_dif dif=17,41 nt=1
 f32 n=698 bluestein pad=1440 inner=dif nt=1
 f64 n=698 lane_split split=2x349 nt=1
 f32 n=699 bluestein pad=1440 inner=dif nt=1
-f64 n=699 lane_split split=3x233 nt=1
+f64 n=699 bluestein pad=1440 inner=dif nt=1
 f32 n=700 iterative_dif dif=5,5,7,4 nt=1
 f64 n=700 iterative_dif dif=5,5,7,4 nt=1
 f32 n=701 rader inner=dif nt=1
@@ -1500,7 +1500,7 @@ f64 n=732 iterative_dif dif=3,61,4 nt=1
 f32 n=733 bluestein pad=1536 inner=dif nt=1
 f64 n=733 bluestein pad=1536 inner=dif nt=1
 f32 n=734 bluestein pad=1536 inner=dif nt=1
-f64 n=734 lane_split split=2x367 nt=1
+f64 n=734 bluestein pad=1536 inner=dif nt=1
 f32 n=735 iterative_dif dif=7,3,7,5 nt=1
 f64 n=735 iterative_dif dif=7,7,3,5 nt=1
 f32 n=736 iterative_dif dif=4,23,8 nt=1
@@ -1521,19 +1521,19 @@ f32 n=743 bluestein pad=1536 inner=dif nt=1
 f64 n=743 bluestein pad=1536 inner=dif nt=1
 f32 n=744 iterative_dif dif=3,31,8 nt=1
 f64 n=744 iterative_dif dif=3,31,8 nt=1
-f32 n=745 lane_split split=5x149 nt=1
-f64 n=745 lane_split split=5x149 nt=1
+f32 n=745 bluestein pad=1536 inner=dif nt=1
+f64 n=745 bluestein pad=1536 inner=dif nt=1
 f32 n=746 bluestein pad=1536 inner=dif nt=1
 f64 n=746 lane_split split=2x373 nt=1
-f32 n=747 lane_split split=9x83 nt=1
+f32 n=747 bluestein pad=1536 inner=dif nt=1
 f32 n=747 nt=1 fast iterative_dif dif=3,3,83 nt=1
 f32 n=747 nt=2 fast iterative_dif dif=3,3,83 nt=1
 f32 n=747 nt=8 fast iterative_dif dif=3,3,83 nt=1
 f64 n=747 iterative_dif dif=3,3,83 nt=1
 f32 n=748 iterative_dif dif=11,17,4 nt=1
 f64 n=748 iterative_dif dif=11,17,4 nt=1
-f32 n=749 lane_split split=7x107 nt=1
-f64 n=749 lane_split split=7x107 nt=1
+f32 n=749 bluestein pad=1536 inner=dif nt=1
+f64 n=749 bluestein pad=1536 inner=dif nt=1
 f32 n=750 iterative_dif dif=2,3,5,5,5 nt=1
 f64 n=750 iterative_dif dif=3,5,5,5,2 nt=1
 f32 n=751 rader inner=dif nt=1
@@ -1694,7 +1694,7 @@ f32 n=828 iterative_dif dif=3,3,23,4 nt=1
 f64 n=828 iterative_dif dif=3,3,23,4 nt=1
 f32 n=829 bluestein pad=1728 inner=dif nt=1
 f64 n=829 bluestein pad=1728 inner=dif nt=1
-f32 n=830 lane_split split=10x83 nt=1
+f32 n=830 bluestein pad=1728 inner=dif nt=1
 f32 n=830 nt=1 fast iterative_dif dif=2,5,83 nt=1
 f32 n=830 nt=2 fast iterative_dif dif=2,5,83 nt=1
 f32 n=830 nt=8 fast iterative_dif dif=2,5,83 nt=1
@@ -1736,7 +1736,7 @@ f64 n=847 iterative_dif dif=11,7,11 nt=1
 f32 n=848 iterative_dif dif=2,53,8 nt=1
 f64 n=848 iterative_dif dif=4,53,4 nt=1
 f32 n=849 bluestein pad=1728 inner=dif nt=1
-f64 n=849 lane_split split=3x283 nt=1
+f64 n=849 bluestein pad=1728 inner=dif nt=1
 f32 n=850 iterative_dif dif=2,5,5,17 nt=1
 f64 n=850 iterative_dif dif=5,5,17,2 nt=1
 f32 n=851 iterative_dif dif=23,37 nt=1
@@ -1749,8 +1749,8 @@ f32 n=854 iterative_dif dif=2,7,61 nt=1
 f64 n=854 iterative_dif dif=7,61,2 nt=1
 f32 n=855 iterative_dif dif=3,5,3,19 nt=1
 f64 n=855 iterative_dif dif=19,3,3,5 nt=1
-f32 n=856 lane_split split=8x107 nt=1
-f64 n=856 lane_split split=8x107 nt=1
+f32 n=856 bluestein pad=1728 inner=dif nt=1
+f64 n=856 bluestein pad=1728 inner=dif nt=1
 f32 n=857 bluestein pad=1728 inner=dif nt=1
 f64 n=857 bluestein pad=1728 inner=dif nt=1
 f32 n=858 iterative_dif dif=2,11,3,13 nt=1
@@ -1762,13 +1762,13 @@ f64 n=860 iterative_dif dif=5,43,4 nt=1
 f32 n=861 iterative_dif dif=3,7,41 nt=1
 f64 n=861 iterative_dif dif=7,3,41 nt=1
 f32 n=862 bluestein pad=1728 inner=dif nt=1
-f64 n=862 lane_split split=2x431 nt=1
+f64 n=862 bluestein pad=1728 inner=dif nt=1
 f32 n=863 bluestein pad=1728 inner=dif nt=1
 f64 n=863 bluestein pad=1728 inner=dif nt=1
 f32 n=864 iterative_dif dif=3,3,3,4,8 nt=1
 f64 n=864 iterative_dif dif=3,3,3,4,8 nt=1
-f32 n=865 lane_split split=5x173 nt=1
-f64 n=865 lane_split split=5x173 nt=1
+f32 n=865 bluestein pad=1792 inner=dif nt=1
+f64 n=865 bluestein pad=1792 inner=dif nt=1
 f32 n=866 bluestein pad=1792 inner=dif nt=1
 f64 n=866 lane_split split=2x433 nt=1
 f32 n=867 iterative_dif dif=17,3,17 nt=1
@@ -1825,7 +1825,7 @@ f32 n=892 lane_split split=4x223 nt=1
 f64 n=892 lane_split split=4x223 nt=1
 f32 n=893 iterative_dif dif=19,47 nt=1
 f64 n=893 iterative_dif dif=19,47 nt=1
-f32 n=894 lane_split split=6x149 nt=1
+f32 n=894 bluestein pad=1792 inner=dif nt=1
 f64 n=894 lane_split split=6x149 nt=1
 f32 n=895 bluestein pad=1792 inner=dif nt=1
 f64 n=895 bluestein pad=1792 inner=dif nt=1
@@ -1904,7 +1904,7 @@ f64 n=931 iterative_dif dif=7,7,19 nt=1
 f32 n=932 lane_split split=4x233 nt=1
 f64 n=932 lane_split split=4x233 nt=1
 f32 n=933 bluestein pad=1920 inner=dif nt=1
-f64 n=933 lane_split split=3x311 nt=1
+f64 n=933 bluestein pad=1920 inner=dif nt=1
 f32 n=934 bluestein pad=1920 inner=dif nt=1
 f64 n=934 bluestein pad=1920 inner=dif nt=1
 f32 n=935 iterative_dif dif=11,5,17 nt=1
@@ -1947,7 +1947,7 @@ f32 n=953 bluestein pad=1920 inner=dif nt=1
 f64 n=953 bluestein pad=1920 inner=dif nt=1
 f32 n=954 iterative_dif dif=2,3,3,53 nt=1
 f64 n=954 iterative_dif dif=3,3,53,2 nt=1
-f32 n=955 lane_split split=5x191 nt=1
+f32 n=955 bluestein pad=1920 inner=dif nt=1
 f64 n=955 lane_split split=5x191 nt=1
 f32 n=956 lane_split split=4x239 nt=1
 f64 n=956 lane_split split=4x239 nt=1
@@ -1963,8 +1963,8 @@ f32 n=961 iterative_dif dif=31,31 nt=1
 f64 n=961 iterative_dif dif=31,31 nt=1
 f32 n=962 iterative_dif dif=2,13,37 nt=1
 f64 n=962 iterative_dif dif=13,37,2 nt=1
-f32 n=963 lane_split split=9x107 nt=1
-f64 n=963 lane_split split=9x107 nt=1
+f32 n=963 bluestein pad=2016 inner=dif nt=1
+f64 n=963 bluestein pad=2016 inner=dif nt=1
 f32 n=964 lane_split split=4x241 nt=1
 f64 n=964 lane_split split=4x241 nt=1
 f32 n=965 lane_split split=5x193 nt=1
@@ -2113,7 +2113,7 @@ f32 n=1036 iterative_dif dif=7,37,4 nt=1
 f64 n=1036 iterative_dif dif=7,37,4 nt=1
 f32 n=1037 iterative_dif dif=17,61 nt=1
 f64 n=1037 iterative_dif dif=17,61 nt=1
-f32 n=1038 lane_split split=6x173 nt=1
+f32 n=1038 bluestein pad=2240 inner=dif nt=1
 f64 n=1038 lane_split split=6x173 nt=1
 f32 n=1039 bluestein pad=2240 inner=dif nt=1
 f64 n=1039 bluestein pad=2240 inner=dif nt=1
@@ -2177,8 +2177,8 @@ f32 n=1068 iterative_dif dif=3,89,4 nt=1
 f64 n=1068 iterative_dif dif=3,89,4 nt=1
 f32 n=1069 bluestein pad=2240 inner=dif nt=1
 f64 n=1069 bluestein pad=2240 inner=dif nt=1
-f32 n=1070 lane_split split=10x107 nt=1
-f64 n=1070 lane_split split=10x107 nt=1
+f32 n=1070 bluestein pad=2240 inner=dif nt=1
+f64 n=1070 bluestein pad=2240 inner=dif nt=1
 f32 n=1071 iterative_dif dif=7,3,3,17 nt=1
 f64 n=1071 iterative_dif dif=7,3,3,17 nt=1
 f32 n=1072 iterative_dif dif=2,67,8 nt=1
@@ -2195,7 +2195,7 @@ f32 n=1077 bluestein pad=2240 inner=dif nt=1
 f64 n=1077 bluestein pad=2240 inner=dif nt=1
 f32 n=1078 iterative_dif dif=2,7,7,11 nt=1
 f64 n=1078 iterative_dif dif=7,7,11,2 nt=1
-f32 n=1079 lane_split split=13x83 nt=1
+f32 n=1079 bluestein pad=2240 inner=dif nt=1
 f32 n=1079 nt=1 fast iterative_dif dif=83,13 nt=1
 f32 n=1079 nt=2 fast iterative_dif dif=83,13 nt=1
 f32 n=1079 nt=8 fast iterative_dif dif=83,13 nt=1
@@ -2243,7 +2243,7 @@ f64 n=1099 lane_split split=7x157 nt=1
 f32 n=1100 iterative_dif dif=5,5,11,4 nt=1
 f64 n=1100 iterative_dif dif=5,5,11,4 nt=1
 f32 n=1101 bluestein pad=2240 inner=dif nt=1
-f64 n=1101 lane_split split=3x367 nt=1
+f64 n=1101 bluestein pad=2240 inner=dif nt=1
 f32 n=1102 iterative_dif dif=2,19,29 nt=1
 f64 n=1102 iterative_dif dif=19,29,2 nt=1
 f32 n=1103 bluestein pad=2240 inner=dif nt=1
@@ -2270,8 +2270,8 @@ f32 n=1113 iterative_dif dif=3,7,53 nt=1
 f64 n=1113 iterative_dif dif=7,3,53 nt=1
 f32 n=1114 bluestein pad=2240 inner=dif nt=1
 f64 n=1114 bluestein pad=2240 inner=dif nt=1
-f32 n=1115 lane_split split=5x223 nt=1
-f64 n=1115 lane_split split=5x223 nt=1
+f32 n=1115 bluestein pad=2240 inner=dif nt=1
+f64 n=1115 bluestein pad=2240 inner=dif nt=1
 f32 n=1116 iterative_dif dif=3,3,31,4 nt=1
 f64 n=1116 iterative_dif dif=3,3,31,4 nt=1
 f32 n=1117 bluestein pad=2240 inner=dif nt=1
@@ -2279,7 +2279,7 @@ f64 n=1117 bluestein pad=2240 inner=dif nt=1
 f32 n=1118 iterative_dif dif=13,2,43 nt=1
 f64 n=1118 iterative_dif dif=13,43,2 nt=1
 f32 n=1119 bluestein pad=2240 inner=dif nt=1
-f64 n=1119 lane_split split=3x373 nt=1
+f64 n=1119 bluestein pad=2240 inner=dif nt=1
 f32 n=1120 iterative_dif dif=4,5,7,8 nt=1
 f64 n=1120 iterative_dif dif=4,5,7,8 nt=1
 f32 n=1121 iterative_dif dif=19,59 nt=1
@@ -2304,8 +2304,8 @@ f32 n=1130 lane_split split=10x113 nt=1
 f64 n=1130 lane_split split=10x113 nt=1
 f32 n=1131 iterative_dif dif=13,3,29 nt=1
 f64 n=1131 iterative_dif dif=13,3,29 nt=1
-f32 n=1132 lane_split split=4x283 nt=1
-f64 n=1132 lane_split split=4x283 nt=1
+f32 n=1132 bluestein pad=2304 inner=dif nt=1
+f64 n=1132 bluestein pad=2304 inner=dif nt=1
 f32 n=1133 lane_split split=11x103 nt=1
 f64 n=1133 lane_split split=11x103 nt=1
 f32 n=1134 iterative_dif dif=2,3,3,3,3,7 nt=1
@@ -2330,7 +2330,7 @@ f32 n=1143 lane_split split=9x127 nt=1
 f64 n=1143 lane_split split=9x127 nt=1
 f32 n=1144 iterative_dif dif=11,13,8 nt=1
 f64 n=1144 iterative_dif dif=11,13,8 nt=1
-f32 n=1145 lane_split split=5x229 nt=1
+f32 n=1145 bluestein pad=2304 inner=dif nt=1
 f64 n=1145 lane_split split=5x229 nt=1
 f32 n=1146 lane_split split=6x191 nt=1
 f64 n=1146 lane_split split=6x191 nt=1
@@ -2370,7 +2370,7 @@ f32 n=1163 bluestein pad=2400 inner=dif nt=1
 f64 n=1163 bluestein pad=2400 inner=dif nt=1
 f32 n=1164 iterative_dif dif=3,97,4 nt=1
 f64 n=1164 iterative_dif dif=3,97,4 nt=1
-f32 n=1165 lane_split split=5x233 nt=1
+f32 n=1165 bluestein pad=2400 inner=dif nt=1
 f64 n=1165 lane_split split=5x233 nt=1
 f32 n=1166 iterative_dif dif=2,11,53 nt=1
 f64 n=1166 iterative_dif dif=11,53,2 nt=1
@@ -2394,8 +2394,8 @@ f32 n=1175 iterative_dif dif=5,5,47 nt=1
 f64 n=1175 iterative_dif dif=47,5,5 nt=1
 f32 n=1176 iterative_dif dif=3,7,7,8 nt=1
 f64 n=1176 iterative_dif dif=3,7,7,8 nt=1
-f32 n=1177 lane_split split=11x107 nt=1
-f64 n=1177 lane_split split=11x107 nt=1
+f32 n=1177 bluestein pad=2400 inner=dif nt=1
+f64 n=1177 bluestein pad=2400 inner=dif nt=1
 f32 n=1178 iterative_dif dif=19,2,31 nt=1
 f64 n=1178 iterative_dif dif=19,31,2 nt=1
 f32 n=1179 lane_split split=9x131 nt=1
@@ -2462,8 +2462,8 @@ f32 n=1209 iterative_dif dif=13,3,31 nt=1
 f64 n=1209 iterative_dif dif=13,3,31 nt=1
 f32 n=1210 iterative_dif dif=2,11,5,11 nt=1
 f64 n=1210 iterative_dif dif=5,11,11,2 nt=1
-f32 n=1211 lane_split split=7x173 nt=1
-f64 n=1211 lane_split split=7x173 nt=1
+f32 n=1211 bluestein pad=2560 inner=dif nt=1
+f64 n=1211 bluestein pad=2560 inner=dif nt=1
 f32 n=1212 lane_split split=12x101 nt=1
 f64 n=1212 lane_split split=12x101 nt=1
 f32 n=1213 bluestein pad=2560 inner=dif nt=1
@@ -2608,8 +2608,8 @@ f32 n=1282 bluestein pad=2592 inner=dif nt=1
 f64 n=1282 lane_split split=2x641 nt=1
 f32 n=1283 bluestein pad=2592 inner=dif nt=1
 f64 n=1283 bluestein pad=2592 inner=dif nt=1
-f32 n=1284 lane_split split=12x107 nt=1
-f64 n=1284 lane_split split=12x107 nt=1
+f32 n=1284 bluestein pad=2592 inner=dif nt=1
+f64 n=1284 bluestein pad=2592 inner=dif nt=1
 f32 n=1285 lane_split split=5x257 nt=1
 f64 n=1285 lane_split split=5x257 nt=1
 f32 n=1286 bluestein pad=2592 inner=dif nt=1
@@ -2627,7 +2627,7 @@ f64 n=1291 bluestein pad=2592 inner=dif nt=1
 f32 n=1292 iterative_dif dif=17,19,4 nt=1
 f64 n=1292 iterative_dif dif=17,19,4 nt=1
 f32 n=1293 bluestein pad=2592 inner=dif nt=1
-f64 n=1293 lane_split split=3x431 nt=1
+f64 n=1293 bluestein pad=2592 inner=dif nt=1
 f32 n=1294 bluestein pad=2592 inner=dif nt=1
 f64 n=1294 lane_split split=2x647 nt=1
 f32 n=1295 iterative_dif dif=7,5,37 nt=1
@@ -2677,7 +2677,7 @@ f64 n=1316 iterative_dif dif=7,47,4 nt=1
 f32 n=1317 bluestein pad=2688 inner=dif nt=1
 f64 n=1317 bluestein pad=2688 inner=dif nt=1
 f32 n=1318 bluestein pad=2688 inner=dif nt=1
-f64 n=1318 lane_split split=2x659 nt=1
+f64 n=1318 bluestein pad=2688 inner=dif nt=1
 f32 n=1319 bluestein pad=2688 inner=dif nt=1
 f64 n=1319 bluestein pad=2688 inner=dif nt=1
 f32 n=1320 iterative_dif dif=3,5,11,8 nt=1
@@ -2716,13 +2716,13 @@ f32 n=1336 bluestein pad=2688 inner=dif nt=1
 f64 n=1336 bluestein pad=2688 inner=dif nt=1
 f32 n=1337 lane_split split=7x191 nt=1
 f64 n=1337 lane_split split=7x191 nt=1
-f32 n=1338 lane_split split=6x223 nt=1
+f32 n=1338 bluestein pad=2688 inner=dif nt=1
 f64 n=1338 lane_split split=6x223 nt=1
 f32 n=1339 lane_split split=13x103 nt=1
 f64 n=1339 lane_split split=13x103 nt=1
 f32 n=1340 iterative_dif dif=5,67,4 nt=1
 f64 n=1340 iterative_dif dif=5,67,4 nt=1
-f32 n=1341 lane_split split=9x149 nt=1
+f32 n=1341 bluestein pad=2688 inner=dif nt=1
 f64 n=1341 lane_split split=9x149 nt=1
 f32 n=1342 iterative_dif dif=2,11,61 nt=1
 f64 n=1342 iterative_dif dif=11,61,2 nt=1
@@ -2810,7 +2810,7 @@ f32 n=1383 bluestein pad=2880 inner=dif nt=1
 f64 n=1383 lane_split split=3x461 nt=1
 f32 n=1384 lane_split split=8x173 nt=1
 f64 n=1384 lane_split split=8x173 nt=1
-f32 n=1385 lane_split split=5x277 nt=1
+f32 n=1385 bluestein pad=2880 inner=dif nt=1
 f64 n=1385 lane_split split=5x277 nt=1
 f32 n=1386 iterative_dif dif=2,3,7,3,11 nt=1
 f64 n=1386 iterative_dif dif=3,3,7,11,2 nt=1
@@ -2822,8 +2822,8 @@ f32 n=1389 bluestein pad=2880 inner=dif nt=1
 f64 n=1389 lane_split split=3x463 nt=1
 f32 n=1390 lane_split split=10x139 nt=1
 f64 n=1390 lane_split split=10x139 nt=1
-f32 n=1391 lane_split split=13x107 nt=1
-f64 n=1391 lane_split split=13x107 nt=1
+f32 n=1391 bluestein pad=2880 inner=dif nt=1
+f64 n=1391 bluestein pad=2880 inner=dif nt=1
 f32 n=1392 iterative_dif dif=2,3,29,8 nt=1
 f64 n=1392 iterative_dif dif=3,4,29,4 nt=1
 f32 n=1393 lane_split split=7x199 nt=1
@@ -2836,7 +2836,7 @@ f32 n=1396 lane_split split=4x349 nt=1
 f64 n=1396 lane_split split=4x349 nt=1
 f32 n=1397 lane_split split=11x127 nt=1
 f64 n=1397 lane_split split=11x127 nt=1
-f32 n=1398 lane_split split=6x233 nt=1
+f32 n=1398 bluestein pad=2880 inner=dif nt=1
 f64 n=1398 lane_split split=6x233 nt=1
 f32 n=1399 bluestein pad=2880 inner=dif nt=1
 f64 n=1399 bluestein pad=2880 inner=dif nt=1
@@ -2862,7 +2862,7 @@ f32 n=1409 rader inner=dif nt=1
 f64 n=1409 rader inner=dif nt=1
 f32 n=1410 iterative_dif dif=2,5,3,47 nt=1
 f64 n=1410 iterative_dif dif=3,5,47,2 nt=1
-f32 n=1411 lane_split split=17x83 nt=1
+f32 n=1411 bluestein pad=2880 inner=dif nt=1
 f32 n=1411 nt=1 fast iterative_dif dif=83,17 nt=1
 f32 n=1411 nt=2 fast iterative_dif dif=83,17 nt=1
 f32 n=1411 nt=8 fast iterative_dif dif=83,17 nt=1
@@ -2873,14 +2873,14 @@ f32 n=1413 lane_split split=9x157 nt=1
 f64 n=1413 lane_split split=9x157 nt=1
 f32 n=1414 lane_split split=14x101 nt=1
 f64 n=1414 lane_split split=14x101 nt=1
-f32 n=1415 lane_split split=5x283 nt=1
-f64 n=1415 lane_split split=5x283 nt=1
+f32 n=1415 bluestein pad=2880 inner=dif nt=1
+f64 n=1415 bluestein pad=2880 inner=dif nt=1
 f32 n=1416 iterative_dif dif=3,59,8 nt=1
 f64 n=1416 iterative_dif dif=3,59,8 nt=1
 f32 n=1417 lane_split split=13x109 nt=1
 f64 n=1417 lane_split split=13x109 nt=1
 f32 n=1418 bluestein pad=2880 inner=dif nt=1
-f64 n=1418 lane_split split=2x709 nt=1
+f64 n=1418 bluestein pad=2880 inner=dif nt=1
 f32 n=1419 iterative_dif dif=11,3,43 nt=1
 f64 n=1419 iterative_dif dif=43,3,11 nt=1
 f32 n=1420 iterative_dif dif=5,71,4 nt=1
@@ -2976,11 +2976,11 @@ f64 n=1464 iterative_dif dif=3,61,8 nt=1
 f32 n=1465 bluestein pad=3072 inner=dif nt=1
 f64 n=1465 bluestein pad=3072 inner=dif nt=1
 f32 n=1466 bluestein pad=3072 inner=dif nt=1
-f64 n=1466 lane_split split=2x733 nt=1
+f64 n=1466 bluestein pad=3072 inner=dif nt=1
 f32 n=1467 lane_split split=9x163 nt=1
 f64 n=1467 lane_split split=9x163 nt=1
-f32 n=1468 lane_split split=4x367 nt=1
-f64 n=1468 lane_split split=4x367 nt=1
+f32 n=1468 bluestein pad=3072 inner=dif nt=1
+f64 n=1468 bluestein pad=3072 inner=dif nt=1
 f32 n=1469 lane_split split=13x113 nt=1
 f64 n=1469 lane_split split=13x113 nt=1
 f32 n=1470 iterative_dif dif=2,7,3,7,5 nt=1
@@ -3016,14 +3016,14 @@ f64 n=1484 iterative_dif dif=7,53,4 nt=1
 f32 n=1485 iterative_dif dif=3,3,5,3,11 nt=1
 f64 n=1485 iterative_dif dif=5,3,3,3,11 nt=1
 f32 n=1486 bluestein pad=3072 inner=dif nt=1
-f64 n=1486 lane_split split=2x743 nt=1
+f64 n=1486 bluestein pad=3072 inner=dif nt=1
 f32 n=1487 bluestein pad=3072 inner=dif nt=1
 f64 n=1487 bluestein pad=3072 inner=dif nt=1
 f32 n=1488 iterative_dif dif=2,3,31,8 nt=1
 f64 n=1488 iterative_dif dif=3,4,31,4 nt=1
 f32 n=1489 bluestein pad=3072 inner=dif nt=1
 f64 n=1489 bluestein pad=3072 inner=dif nt=1
-f32 n=1490 lane_split split=10x149 nt=1
+f32 n=1490 bluestein pad=3072 inner=dif nt=1
 f64 n=1490 lane_split split=10x149 nt=1
 f32 n=1491 iterative_dif dif=7,3,71 nt=1
 f64 n=1491 iterative_dif dif=7,3,71 nt=1
@@ -3039,8 +3039,8 @@ f32 n=1496 iterative_dif dif=11,17,8 nt=1
 f64 n=1496 iterative_dif dif=11,17,8 nt=1
 f32 n=1497 bluestein pad=3072 inner=dif nt=1
 f64 n=1497 bluestein pad=3072 inner=dif nt=1
-f32 n=1498 lane_split split=14x107 nt=1
-f64 n=1498 lane_split split=14x107 nt=1
+f32 n=1498 bluestein pad=3072 inner=dif nt=1
+f64 n=1498 bluestein pad=3072 inner=dif nt=1
 f32 n=1499 bluestein pad=3072 inner=dif nt=1
 f64 n=1499 bluestein pad=3072 inner=dif nt=1
 f32 n=1500 iterative_dif dif=3,5,5,5,4 nt=1
@@ -3153,20 +3153,20 @@ f32 n=1553 bluestein pad=3136 inner=dif nt=1
 f64 n=1553 bluestein pad=3136 inner=dif nt=1
 f32 n=1554 iterative_dif dif=2,3,7,37 nt=1
 f64 n=1554 iterative_dif dif=3,7,37,2 nt=1
-f32 n=1555 lane_split split=5x311 nt=1
+f32 n=1555 bluestein pad=3136 inner=dif nt=1
 f64 n=1555 lane_split split=5x311 nt=1
 f32 n=1556 bluestein pad=3136 inner=dif nt=1
 f64 n=1556 bluestein pad=3136 inner=dif nt=1
-f32 n=1557 lane_split split=9x173 nt=1
-f64 n=1557 lane_split split=9x173 nt=1
+f32 n=1557 bluestein pad=3136 inner=dif nt=1
+f64 n=1557 bluestein pad=3136 inner=dif nt=1
 f32 n=1558 iterative_dif dif=2,19,41 nt=1
 f64 n=1558 iterative_dif dif=19,41,2 nt=1
 f32 n=1559 bluestein pad=3136 inner=dif nt=1
 f64 n=1559 bluestein pad=3136 inner=dif nt=1
 f32 n=1560 iterative_dif dif=3,5,13,8 nt=1
 f64 n=1560 iterative_dif dif=3,5,13,8 nt=1
-f32 n=1561 lane_split split=7x223 nt=1
-f64 n=1561 lane_split split=7x223 nt=1
+f32 n=1561 bluestein pad=3136 inner=dif nt=1
+f64 n=1561 bluestein pad=3136 inner=dif nt=1
 f32 n=1562 iterative_dif dif=2,11,71 nt=1
 f64 n=1562 iterative_dif dif=11,71,2 nt=1
 f32 n=1563 bluestein pad=3136 inner=dif nt=1
@@ -3182,7 +3182,7 @@ f64 n=1567 bluestein pad=3136 inner=dif nt=1
 f32 n=1568 iterative_dif dif=4,7,7,8 nt=1
 f64 n=1568 iterative_dif dif=4,7,7,8 nt=1
 f32 n=1569 bluestein pad=3200 inner=dif nt=1
-f64 n=1569 lane_split split=3x523 nt=1
+f64 n=1569 bluestein pad=3200 inner=dif nt=1
 f32 n=1570 lane_split split=10x157 nt=1
 f64 n=1570 lane_split split=10x157 nt=1
 f32 n=1571 bluestein pad=3200 inner=dif nt=1
@@ -3253,8 +3253,8 @@ f32 n=1603 lane_split split=7x229 nt=1
 f64 n=1603 lane_split split=7x229 nt=1
 f32 n=1604 lane_split split=4x401 nt=1
 f64 n=1604 lane_split split=4x401 nt=1
-f32 n=1605 lane_split split=15x107 nt=1
-f64 n=1605 lane_split split=15x107 nt=1
+f32 n=1605 bluestein pad=3360 inner=dif nt=1
+f64 n=1605 bluestein pad=3360 inner=dif nt=1
 f32 n=1606 iterative_dif dif=2,11,73 nt=1
 f64 n=1606 iterative_dif dif=11,73,2 nt=1
 f32 n=1607 bluestein pad=3360 inner=dif nt=1
@@ -3352,7 +3352,7 @@ f64 n=1652 iterative_dif dif=7,59,4 nt=1
 f32 n=1653 iterative_dif dif=29,3,19 nt=1
 f64 n=1653 iterative_dif dif=19,3,29 nt=1
 f32 n=1654 bluestein pad=3360 inner=dif nt=1
-f64 n=1654 lane_split split=2x827 nt=1
+f64 n=1654 bluestein pad=3360 inner=dif nt=1
 f32 n=1655 lane_split split=5x331 nt=1
 f64 n=1655 lane_split split=5x331 nt=1
 f32 n=1656 iterative_dif dif=3,3,23,8 nt=1
@@ -3439,8 +3439,8 @@ f32 n=1696 iterative_dif dif=4,53,8 nt=1
 f64 n=1696 iterative_dif dif=4,53,8 nt=1
 f32 n=1697 bluestein pad=3456 inner=dif nt=1
 f64 n=1697 bluestein pad=3456 inner=dif nt=1
-f32 n=1698 lane_split split=6x283 nt=1
-f64 n=1698 lane_split split=6x283 nt=1
+f32 n=1698 bluestein pad=3456 inner=dif nt=1
+f64 n=1698 bluestein pad=3456 inner=dif nt=1
 f32 n=1699 bluestein pad=3456 inner=dif nt=1
 f64 n=1699 bluestein pad=3456 inner=dif nt=1
 f32 n=1700 iterative_dif dif=5,5,17,4 nt=1
@@ -3467,8 +3467,8 @@ f32 n=1710 iterative_dif dif=2,3,5,3,19 nt=1
 f64 n=1710 iterative_dif dif=3,3,5,19,2 nt=1
 f32 n=1711 iterative_dif dif=59,29 nt=1
 f64 n=1711 iterative_dif dif=29,59 nt=1
-f32 n=1712 lane_split split=16x107 nt=1
-f64 n=1712 lane_split split=16x107 nt=1
+f32 n=1712 bluestein pad=3456 inner=dif nt=1
+f64 n=1712 bluestein pad=3456 inner=dif nt=1
 f32 n=1713 bluestein pad=3456 inner=dif nt=1
 f64 n=1713 lane_split split=3x571 nt=1
 f32 n=1714 bluestein pad=3456 inner=dif nt=1
@@ -3491,7 +3491,7 @@ f32 n=1722 iterative_dif dif=2,3,7,41 nt=1
 f64 n=1722 iterative_dif dif=3,7,41,2 nt=1
 f32 n=1723 bluestein pad=3456 inner=dif nt=1
 f64 n=1723 bluestein pad=3456 inner=dif nt=1
-f32 n=1724 lane_split split=4x431 nt=1
+f32 n=1724 bluestein pad=3456 inner=dif nt=1
 f64 n=1724 lane_split split=4x431 nt=1
 f32 n=1725 iterative_dif dif=5,5,3,23 nt=1
 f64 n=1725 iterative_dif dif=23,5,3,5 nt=1
@@ -3503,7 +3503,7 @@ f32 n=1728 iterative_dif dif=3,3,3,8,8 nt=1
 f64 n=1728 iterative_dif dif=3,3,3,4,4,4 nt=1
 f32 n=1729 iterative_dif dif=13,7,19 nt=1
 f64 n=1729 iterative_dif dif=13,7,19 nt=1
-f32 n=1730 lane_split split=10x173 nt=1
+f32 n=1730 bluestein pad=3584 inner=dif nt=1
 f64 n=1730 lane_split split=10x173 nt=1
 f32 n=1731 bluestein pad=3584 inner=dif nt=1
 f64 n=1731 lane_split split=3x577 nt=1
@@ -3533,7 +3533,7 @@ f32 n=1743 iterative_dif dif=7,3,83 nt=1
 f64 n=1743 iterative_dif dif=7,3,83 nt=1
 f32 n=1744 lane_split split=16x109 nt=1
 f64 n=1744 lane_split split=16x109 nt=1
-f32 n=1745 lane_split split=5x349 nt=1
+f32 n=1745 bluestein pad=3584 inner=dif nt=1
 f64 n=1745 lane_split split=5x349 nt=1
 f32 n=1746 iterative_dif dif=2,3,3,97 nt=1
 f64 n=1746 iterative_dif dif=3,3,97,2 nt=1
@@ -3602,7 +3602,7 @@ f64 n=1777 bluestein pad=3584 inner=dif nt=1
 f32 n=1778 lane_split split=14x127 nt=1
 f64 n=1778 lane_split split=14x127 nt=1
 f32 n=1779 bluestein pad=3584 inner=dif nt=1
-f64 n=1779 lane_split split=3x593 nt=1
+f64 n=1779 bluestein pad=3584 inner=dif nt=1
 f32 n=1780 iterative_dif dif=5,89,4 nt=1
 f64 n=1780 iterative_dif dif=5,89,4 nt=1
 f32 n=1781 lane_split split=13x137 nt=1
@@ -3681,8 +3681,8 @@ f32 n=1817 iterative_dif dif=23,79 nt=1
 f64 n=1817 iterative_dif dif=23,79 nt=1
 f32 n=1818 lane_split split=18x101 nt=1
 f64 n=1818 lane_split split=18x101 nt=1
-f32 n=1819 lane_split split=17x107 nt=1
-f64 n=1819 lane_split split=17x107 nt=1
+f32 n=1819 bluestein pad=3840 inner=dif nt=1
+f64 n=1819 bluestein pad=3840 inner=dif nt=1
 f32 n=1820 iterative_dif dif=5,7,13,4 nt=1
 f64 n=1820 iterative_dif dif=5,7,13,4 nt=1
 f32 n=1821 bluestein pad=3840 inner=dif nt=1
@@ -3713,8 +3713,8 @@ f32 n=1833 iterative_dif dif=13,3,47 nt=1
 f64 n=1833 iterative_dif dif=13,3,47 nt=1
 f32 n=1834 lane_split split=14x131 nt=1
 f64 n=1834 lane_split split=14x131 nt=1
-f32 n=1835 lane_split split=5x367 nt=1
-f64 n=1835 lane_split split=5x367 nt=1
+f32 n=1835 bluestein pad=3840 inner=dif nt=1
+f64 n=1835 bluestein pad=3840 inner=dif nt=1
 f32 n=1836 iterative_dif dif=3,3,3,17,4 nt=1
 f64 n=1836 iterative_dif dif=3,3,3,17,4 nt=1
 f32 n=1837 bluestein pad=3840 inner=dif nt=1
@@ -3773,9 +3773,9 @@ f32 n=1863 iterative_dif dif=3,3,3,3,23 nt=1
 f64 n=1863 iterative_dif dif=3,3,3,3,23 nt=1
 f32 n=1864 lane_split split=8x233 nt=1
 f64 n=1864 lane_split split=8x233 nt=1
-f32 n=1865 lane_split split=5x373 nt=1
+f32 n=1865 bluestein pad=3840 inner=dif nt=1
 f64 n=1865 lane_split split=5x373 nt=1
-f32 n=1866 lane_split split=6x311 nt=1
+f32 n=1866 bluestein pad=3840 inner=dif nt=1
 f64 n=1866 lane_split split=6x311 nt=1
 f32 n=1867 bluestein pad=3840 inner=dif nt=1
 f64 n=1867 bluestein pad=3840 inner=dif nt=1
@@ -3808,7 +3808,7 @@ f64 n=1880 iterative_dif dif=5,47,8 nt=1
 f32 n=1881 iterative_dif dif=11,3,3,19 nt=1
 f64 n=1881 iterative_dif dif=19,3,3,11 nt=1
 f32 n=1882 bluestein pad=3840 inner=dif nt=1
-f64 n=1882 lane_split split=2x941 nt=1
+f64 n=1882 bluestein pad=3840 inner=dif nt=1
 f32 n=1883 bluestein pad=3840 inner=dif nt=1
 f64 n=1883 bluestein pad=3840 inner=dif nt=1
 f32 n=1884 lane_split split=12x157 nt=1
@@ -3849,8 +3849,8 @@ f32 n=1901 bluestein pad=3840 inner=dif nt=1
 f64 n=1901 bluestein pad=3840 inner=dif nt=1
 f32 n=1902 bluestein pad=3840 inner=dif nt=1
 f64 n=1902 bluestein pad=3840 inner=dif nt=1
-f32 n=1903 lane_split split=11x173 nt=1
-f64 n=1903 lane_split split=11x173 nt=1
+f32 n=1903 bluestein pad=3840 inner=dif nt=1
+f64 n=1903 bluestein pad=3840 inner=dif nt=1
 f32 n=1904 iterative_dif dif=2,7,17,8 nt=1
 f64 n=1904 iterative_dif dif=4,7,17,4 nt=1
 f32 n=1905 lane_split split=15x127 nt=1
@@ -3861,11 +3861,11 @@ f32 n=1907 bluestein pad=3840 inner=dif nt=1
 f64 n=1907 bluestein pad=3840 inner=dif nt=1
 f32 n=1908 iterative_dif dif=3,3,53,4 nt=1
 f64 n=1908 iterative_dif dif=3,3,53,4 nt=1
-f32 n=1909 lane_split split=23x83 nt=1
+f32 n=1909 bluestein pad=3840 inner=dif nt=1
 f32 n=1909 nt=1 fast iterative_dif dif=23,83 nt=1
 f32 n=1909 nt=2 fast iterative_dif dif=23,83 nt=1
 f32 n=1909 nt=8 fast iterative_dif dif=23,83 nt=1
-f64 n=1909 lane_split split=23x83 nt=1
+f64 n=1909 bluestein pad=3840 inner=dif nt=1
 f64 n=1909 nt=1 fast iterative_dif dif=23,83 nt=1
 f64 n=1909 nt=2 fast iterative_dif dif=23,83 nt=1
 f64 n=1909 nt=8 fast iterative_dif dif=23,83 nt=1
@@ -3901,8 +3901,8 @@ f32 n=1924 iterative_dif dif=13,37,4 nt=1
 f64 n=1924 iterative_dif dif=13,37,4 nt=1
 f32 n=1925 iterative_dif dif=7,5,5,11 nt=1
 f64 n=1925 iterative_dif dif=7,5,5,11 nt=1
-f32 n=1926 lane_split split=18x107 nt=1
-f64 n=1926 lane_split split=18x107 nt=1
+f32 n=1926 bluestein pad=4000 inner=dif nt=1
+f64 n=1926 bluestein pad=4000 inner=dif nt=1
 f32 n=1927 iterative_dif dif=47,41 nt=1
 f64 n=1927 iterative_dif dif=41,47 nt=1
 f32 n=1928 lane_split split=8x241 nt=1
@@ -3923,7 +3923,7 @@ f32 n=1935 iterative_dif dif=3,5,3,43 nt=1
 f64 n=1935 iterative_dif dif=5,3,3,43 nt=1
 f32 n=1936 iterative_dif dif=2,11,11,8 nt=1
 f64 n=1936 iterative_dif dif=4,11,11,4 nt=1
-f32 n=1937 lane_split split=13x149 nt=1
+f32 n=1937 bluestein pad=4000 inner=dif nt=1
 f64 n=1937 lane_split split=13x149 nt=1
 f32 n=1938 iterative_dif dif=2,17,3,19 nt=1
 f64 n=1938 iterative_dif dif=3,17,19,2 nt=1
@@ -3958,7 +3958,7 @@ f64 n=1952 iterative_dif dif=4,61,8 nt=1
 f32 n=1953 iterative_dif dif=3,7,3,31 nt=1
 f64 n=1953 iterative_dif dif=7,3,3,31 nt=1
 f32 n=1954 bluestein pad=4000 inner=dif nt=1
-f64 n=1954 lane_split split=2x977 nt=1
+f64 n=1954 bluestein pad=4000 inner=dif nt=1
 f32 n=1955 iterative_dif dif=23,5,17 nt=1
 f64 n=1955 iterative_dif dif=17,5,23 nt=1
 f32 n=1956 lane_split split=12x163 nt=1
@@ -4004,15 +4004,15 @@ f64 n=1975 iterative_dif dif=5,5,79 nt=1
 f32 n=1976 iterative_dif dif=13,19,8 nt=1
 f64 n=1976 iterative_dif dif=13,19,8 nt=1
 f32 n=1977 bluestein pad=4000 inner=dif nt=1
-f64 n=1977 lane_split split=3x659 nt=1
+f64 n=1977 bluestein pad=4000 inner=dif nt=1
 f32 n=1978 iterative_dif dif=23,2,43 nt=1
 f64 n=1978 iterative_dif dif=23,43,2 nt=1
 f32 n=1979 bluestein pad=4000 inner=dif nt=1
 f64 n=1979 bluestein pad=4000 inner=dif nt=1
 f32 n=1980 iterative_dif dif=3,3,5,11,4 nt=1
 f64 n=1980 iterative_dif dif=3,3,5,11,4 nt=1
-f32 n=1981 lane_split split=7x283 nt=1
-f64 n=1981 lane_split split=7x283 nt=1
+f32 n=1981 bluestein pad=4000 inner=dif nt=1
+f64 n=1981 bluestein pad=4000 inner=dif nt=1
 f32 n=1982 bluestein pad=4000 inner=dif nt=1
 f64 n=1982 lane_split split=2x991 nt=1
 f32 n=1983 bluestein pad=4000 inner=dif nt=1
@@ -4063,7 +4063,7 @@ f32 n=2005 lane_split split=5x401 nt=1
 f64 n=2005 lane_split split=5x401 nt=1
 f32 n=2006 iterative_dif dif=17,2,59 nt=1
 f64 n=2006 iterative_dif dif=17,59,2 nt=1
-f32 n=2007 lane_split split=9x223 nt=1
+f32 n=2007 bluestein pad=4032 inner=dif nt=1
 f64 n=2007 lane_split split=9x223 nt=1
 f32 n=2008 lane_split split=8x251 nt=1
 f64 n=2008 lane_split split=8x251 nt=1
@@ -4115,8 +4115,8 @@ f32 n=2031 bluestein pad=4096 inner=dif nt=1
 f64 n=2031 lane_split split=3x677 nt=1
 f32 n=2032 lane_split split=16x127 nt=1
 f64 n=2032 lane_split split=16x127 nt=1
-f32 n=2033 lane_split split=19x107 nt=1
-f64 n=2033 lane_split split=19x107 nt=1
+f32 n=2033 bluestein pad=4096 inner=dif nt=1
+f64 n=2033 bluestein pad=4096 inner=dif nt=1
 f32 n=2034 lane_split split=18x113 nt=1
 f64 n=2034 lane_split split=18x113 nt=1
 f32 n=2035 iterative_dif dif=11,5,37 nt=1
@@ -4148,7 +4148,7 @@ f64 n=2047 iterative_dif dif=23,89 nt=1
 f32 n=2048 iterative_dif dif=4,4,4,4,8 nt=1
 f64 n=2048 iterative_dif dif=4,4,4,4,8 nt=1
 f32 n=2049 bluestein pad=4320 inner=dif nt=1
-f64 n=2049 lane_split split=3x683 nt=1
+f64 n=2049 bluestein pad=4320 inner=dif nt=1
 f32 n=2050 iterative_dif dif=2,5,5,41 nt=1
 f64 n=2050 iterative_dif dif=5,5,41,2 nt=1
 f32 n=2051 bluestein pad=4320 inner=dif nt=1
@@ -4294,7 +4294,7 @@ f64 n=2120 iterative_dif dif=5,53,8 nt=1
 f32 n=2121 lane_split split=21x101 nt=1
 f64 n=2121 lane_split split=21x101 nt=1
 f32 n=2122 bluestein pad=4320 inner=dif nt=1
-f64 n=2122 lane_split split=2x1061 nt=1
+f64 n=2122 bluestein pad=4320 inner=dif nt=1
 f32 n=2123 lane_split split=11x193 nt=1
 f64 n=2123 lane_split split=11x193 nt=1
 f32 n=2124 iterative_dif dif=3,3,59,4 nt=1
@@ -4302,9 +4302,9 @@ f64 n=2124 iterative_dif dif=3,3,59,4 nt=1
 f32 n=2125 iterative_dif dif=5,5,5,17 nt=1
 f64 n=2125 iterative_dif dif=17,5,5,5 nt=1
 f32 n=2126 bluestein pad=4320 inner=dif nt=1
-f64 n=2126 lane_split split=2x1063 nt=1
+f64 n=2126 bluestein pad=4320 inner=dif nt=1
 f32 n=2127 bluestein pad=4320 inner=dif nt=1
-f64 n=2127 lane_split split=3x709 nt=1
+f64 n=2127 bluestein pad=4320 inner=dif nt=1
 f32 n=2128 iterative_dif dif=2,7,19,8 nt=1
 f64 n=2128 iterative_dif dif=4,7,19,4 nt=1
 f32 n=2129 bluestein pad=4320 inner=dif nt=1
@@ -4329,8 +4329,8 @@ f32 n=2138 bluestein pad=4320 inner=dif nt=1
 f64 n=2138 bluestein pad=4320 inner=dif nt=1
 f32 n=2139 iterative_dif dif=23,3,31 nt=1
 f64 n=2139 iterative_dif dif=23,3,31 nt=1
-f32 n=2140 lane_split split=20x107 nt=1
-f64 n=2140 lane_split split=20x107 nt=1
+f32 n=2140 bluestein pad=4320 inner=dif nt=1
+f64 n=2140 bluestein pad=4320 inner=dif nt=1
 f32 n=2141 bluestein pad=4320 inner=dif nt=1
 f64 n=2141 bluestein pad=4320 inner=dif nt=1
 f32 n=2142 iterative_dif dif=2,7,3,3,17 nt=1
@@ -4359,8 +4359,8 @@ f32 n=2153 bluestein pad=4320 inner=dif nt=1
 f64 n=2153 bluestein pad=4320 inner=dif nt=1
 f32 n=2154 bluestein pad=4320 inner=dif nt=1
 f64 n=2154 bluestein pad=4320 inner=dif nt=1
-f32 n=2155 lane_split split=5x431 nt=1
-f64 n=2155 lane_split split=5x431 nt=1
+f32 n=2155 bluestein pad=4320 inner=dif nt=1
+f64 n=2155 bluestein pad=4320 inner=dif nt=1
 f32 n=2156 iterative_dif dif=7,7,11,4 nt=1
 f64 n=2156 iterative_dif dif=7,7,11,4 nt=1
 f32 n=2157 bluestein pad=4320 inner=dif nt=1
@@ -4448,13 +4448,13 @@ f64 n=2197 iterative_dif dif=13,13,13 nt=1
 f32 n=2198 lane_split split=14x157 nt=1
 f64 n=2198 lane_split split=14x157 nt=1
 f32 n=2199 bluestein pad=4480 inner=dif nt=1
-f64 n=2199 lane_split split=3x733 nt=1
+f64 n=2199 bluestein pad=4480 inner=dif nt=1
 f32 n=2200 iterative_dif dif=5,5,11,8 nt=1
 f64 n=2200 iterative_dif dif=5,5,11,8 nt=1
 f32 n=2201 iterative_dif dif=31,71 nt=1
 f64 n=2201 iterative_dif dif=31,71 nt=1
-f32 n=2202 lane_split split=6x367 nt=1
-f64 n=2202 lane_split split=6x367 nt=1
+f32 n=2202 bluestein pad=4480 inner=dif nt=1
+f64 n=2202 bluestein pad=4480 inner=dif nt=1
 f32 n=2203 bluestein pad=4480 inner=dif nt=1
 f64 n=2203 bluestein pad=4480 inner=dif nt=1
 f32 n=2204 iterative_dif dif=19,29,4 nt=1
@@ -4479,12 +4479,12 @@ f32 n=2213 bluestein pad=4480 inner=dif nt=1
 f64 n=2213 bluestein pad=4480 inner=dif nt=1
 f32 n=2214 iterative_dif dif=2,3,3,3,41 nt=1
 f64 n=2214 iterative_dif dif=3,3,3,41,2 nt=1
-f32 n=2215 lane_split split=5x443 nt=1
+f32 n=2215 bluestein pad=4480 inner=dif nt=1
 f64 n=2215 lane_split split=5x443 nt=1
 f32 n=2216 lane_split split=8x277 nt=1
 f64 n=2216 lane_split split=8x277 nt=1
 f32 n=2217 bluestein pad=4480 inner=dif nt=1
-f64 n=2217 lane_split split=3x739 nt=1
+f64 n=2217 bluestein pad=4480 inner=dif nt=1
 f32 n=2218 bluestein pad=4480 inner=dif nt=1
 f64 n=2218 bluestein pad=4480 inner=dif nt=1
 f32 n=2219 bluestein pad=4480 inner=dif nt=1
@@ -4508,8 +4508,8 @@ f64 n=2227 lane_split split=17x131 nt=1
 f32 n=2228 bluestein pad=4480 inner=dif nt=1
 f64 n=2228 bluestein pad=4480 inner=dif nt=1
 f32 n=2229 bluestein pad=4480 inner=dif nt=1
-f64 n=2229 lane_split split=3x743 nt=1
-f32 n=2230 lane_split split=10x223 nt=1
+f64 n=2229 bluestein pad=4480 inner=dif nt=1
+f32 n=2230 bluestein pad=4480 inner=dif nt=1
 f64 n=2230 lane_split split=10x223 nt=1
 f32 n=2231 iterative_dif dif=23,97 nt=1
 f64 n=2231 iterative_dif dif=23,97 nt=1
@@ -4525,7 +4525,7 @@ f32 n=2236 iterative_dif dif=13,43,4 nt=1
 f64 n=2236 iterative_dif dif=13,43,4 nt=1
 f32 n=2237 bluestein pad=4480 inner=dif nt=1
 f64 n=2237 bluestein pad=4480 inner=dif nt=1
-f32 n=2238 lane_split split=6x373 nt=1
+f32 n=2238 bluestein pad=4480 inner=dif nt=1
 f64 n=2238 lane_split split=6x373 nt=1
 f32 n=2239 bluestein pad=4480 inner=dif nt=1
 f64 n=2239 bluestein pad=4480 inner=dif nt=1
@@ -4543,12 +4543,12 @@ f32 n=2245 lane_split split=5x449 nt=1
 f64 n=2245 lane_split split=5x449 nt=1
 f32 n=2246 bluestein pad=4608 inner=dif nt=1
 f64 n=2246 lane_split split=2x1123 nt=1
-f32 n=2247 lane_split split=21x107 nt=1
-f64 n=2247 lane_split split=21x107 nt=1
+f32 n=2247 bluestein pad=4608 inner=dif nt=1
+f64 n=2247 bluestein pad=4608 inner=dif nt=1
 f32 n=2248 lane_split split=8x281 nt=1
 f64 n=2248 lane_split split=8x281 nt=1
-f32 n=2249 lane_split split=13x173 nt=1
-f64 n=2249 lane_split split=13x173 nt=1
+f32 n=2249 bluestein pad=4608 inner=dif nt=1
+f64 n=2249 bluestein pad=4608 inner=dif nt=1
 f32 n=2250 iterative_dif dif=2,3,3,5,5,5 nt=1
 f64 n=2250 iterative_dif dif=3,3,5,5,5,2 nt=1
 f32 n=2251 rader inner=dif nt=1
@@ -4566,7 +4566,7 @@ f64 n=2256 iterative_dif dif=3,4,47,4 nt=1
 f32 n=2257 iterative_dif dif=37,61 nt=1
 f64 n=2257 iterative_dif dif=37,61 nt=1
 f32 n=2258 bluestein pad=4608 inner=dif nt=1
-f64 n=2258 lane_split split=2x1129 nt=1
+f64 n=2258 bluestein pad=4608 inner=dif nt=1
 f32 n=2259 lane_split split=9x251 nt=1
 f64 n=2259 lane_split split=9x251 nt=1
 f32 n=2260 lane_split split=20x113 nt=1
@@ -4577,8 +4577,8 @@ f32 n=2262 iterative_dif dif=13,2,3,29 nt=1
 f64 n=2262 iterative_dif dif=3,13,29,2 nt=1
 f32 n=2263 iterative_dif dif=31,73 nt=1
 f64 n=2263 iterative_dif dif=31,73 nt=1
-f32 n=2264 lane_split split=8x283 nt=1
-f64 n=2264 lane_split split=8x283 nt=1
+f32 n=2264 bluestein pad=4608 inner=dif nt=1
+f64 n=2264 bluestein pad=4608 inner=dif nt=1
 f32 n=2265 lane_split split=15x151 nt=1
 f64 n=2265 lane_split split=15x151 nt=1
 f32 n=2266 lane_split split=22x103 nt=1
@@ -4619,7 +4619,7 @@ f32 n=2283 bluestein pad=4608 inner=dif nt=1
 f64 n=2283 lane_split split=3x761 nt=1
 f32 n=2284 lane_split split=4x571 nt=1
 f64 n=2284 lane_split split=4x571 nt=1
-f32 n=2285 lane_split split=5x457 nt=1
+f32 n=2285 bluestein pad=4608 inner=dif nt=1
 f64 n=2285 lane_split split=5x457 nt=1
 f32 n=2286 lane_split split=18x127 nt=1
 f64 n=2286 lane_split split=18x127 nt=1
@@ -4659,7 +4659,7 @@ f32 n=2303 iterative_dif dif=7,7,47 nt=1
 f64 n=2303 iterative_dif dif=7,7,47 nt=1
 f32 n=2304 iterative_dif dif=3,3,4,8,8 nt=1
 f64 n=2304 iterative_dif dif=3,3,4,4,4,4 nt=1
-f32 n=2305 lane_split split=5x461 nt=1
+f32 n=2305 bluestein pad=4704 inner=dif nt=1
 f64 n=2305 lane_split split=5x461 nt=1
 f32 n=2306 bluestein pad=4704 inner=dif nt=1
 f64 n=2306 lane_split split=2x1153 nt=1
@@ -4757,8 +4757,8 @@ f32 n=2352 iterative_dif dif=2,3,7,7,8 nt=1
 f64 n=2352 iterative_dif dif=3,4,7,7,4 nt=1
 f32 n=2353 lane_split split=13x181 nt=1
 f64 n=2353 lane_split split=13x181 nt=1
-f32 n=2354 lane_split split=22x107 nt=1
-f64 n=2354 lane_split split=22x107 nt=1
+f32 n=2354 bluestein pad=4800 inner=dif nt=1
+f64 n=2354 bluestein pad=4800 inner=dif nt=1
 f32 n=2355 lane_split split=15x157 nt=1
 f64 n=2355 lane_split split=15x157 nt=1
 f32 n=2356 iterative_dif dif=19,31,4 nt=1
@@ -4774,7 +4774,7 @@ f64 n=2360 iterative_dif dif=5,59,8 nt=1
 f32 n=2361 bluestein pad=4800 inner=dif nt=1
 f64 n=2361 bluestein pad=4800 inner=dif nt=1
 f32 n=2362 bluestein pad=4800 inner=dif nt=1
-f64 n=2362 lane_split split=2x1181 nt=1
+f64 n=2362 bluestein pad=4800 inner=dif nt=1
 f32 n=2363 lane_split split=17x139 nt=1
 f64 n=2363 lane_split split=17x139 nt=1
 f32 n=2364 lane_split split=12x197 nt=1
@@ -4893,7 +4893,7 @@ f32 n=2420 iterative_dif dif=5,11,11,4 nt=1
 f64 n=2420 iterative_dif dif=5,11,11,4 nt=1
 f32 n=2421 bluestein pad=5120 inner=dif nt=1
 f64 n=2421 bluestein pad=5120 inner=dif nt=1
-f32 n=2422 lane_split split=14x173 nt=1
+f32 n=2422 bluestein pad=5120 inner=dif nt=1
 f64 n=2422 lane_split split=14x173 nt=1
 f32 n=2423 bluestein pad=5120 inner=dif nt=1
 f64 n=2423 bluestein pad=5120 inner=dif nt=1
@@ -4942,7 +4942,7 @@ f64 n=2444 iterative_dif dif=13,47,4 nt=1
 f32 n=2445 lane_split split=15x163 nt=1
 f64 n=2445 lane_split split=15x163 nt=1
 f32 n=2446 bluestein pad=5120 inner=dif nt=1
-f64 n=2446 lane_split split=2x1223 nt=1
+f64 n=2446 bluestein pad=5120 inner=dif nt=1
 f32 n=2447 bluestein pad=5120 inner=dif nt=1
 f64 n=2447 bluestein pad=5120 inner=dif nt=1
 f32 n=2448 iterative_dif dif=2,3,3,17,8 nt=1
@@ -4971,12 +4971,12 @@ f32 n=2459 bluestein pad=5120 inner=dif nt=1
 f64 n=2459 bluestein pad=5120 inner=dif nt=1
 f32 n=2460 iterative_dif dif=3,5,41,4 nt=1
 f64 n=2460 iterative_dif dif=3,5,41,4 nt=1
-f32 n=2461 lane_split split=23x107 nt=1
-f64 n=2461 lane_split split=23x107 nt=1
+f32 n=2461 bluestein pad=5120 inner=dif nt=1
+f64 n=2461 bluestein pad=5120 inner=dif nt=1
 f32 n=2462 bluestein pad=5120 inner=dif nt=1
 f64 n=2462 lane_split split=2x1231 nt=1
 f32 n=2463 bluestein pad=5120 inner=dif nt=1
-f64 n=2463 lane_split split=3x821 nt=1
+f64 n=2463 bluestein pad=5120 inner=dif nt=1
 f32 n=2464 iterative_dif dif=4,7,11,8 nt=1
 f64 n=2464 iterative_dif dif=4,7,11,8 nt=1
 f32 n=2465 iterative_dif dif=17,5,29 nt=1
@@ -5012,7 +5012,7 @@ f64 n=2479 iterative_dif dif=37,67 nt=1
 f32 n=2480 iterative_dif dif=2,5,31,8 nt=1
 f64 n=2480 iterative_dif dif=4,5,31,4 nt=1
 f32 n=2481 bluestein pad=5120 inner=dif nt=1
-f64 n=2481 lane_split split=3x827 nt=1
+f64 n=2481 bluestein pad=5120 inner=dif nt=1
 f32 n=2482 iterative_dif dif=2,17,73 nt=1
 f64 n=2482 iterative_dif dif=17,73,2 nt=1
 f32 n=2483 lane_split split=13x191 nt=1
@@ -5115,7 +5115,7 @@ f32 n=2531 bluestein pad=5120 inner=dif nt=1
 f64 n=2531 bluestein pad=5120 inner=dif nt=1
 f32 n=2532 lane_split split=12x211 nt=1
 f64 n=2532 lane_split split=12x211 nt=1
-f32 n=2533 lane_split split=17x149 nt=1
+f32 n=2533 bluestein pad=5120 inner=dif nt=1
 f64 n=2533 lane_split split=17x149 nt=1
 f32 n=2534 lane_split split=14x181 nt=1
 f64 n=2534 lane_split split=14x181 nt=1
@@ -5143,8 +5143,8 @@ f32 n=2545 bluestein pad=5120 inner=dif nt=1
 f64 n=2545 bluestein pad=5120 inner=dif nt=1
 f32 n=2546 iterative_dif dif=19,2,67 nt=1
 f64 n=2546 iterative_dif dif=19,67,2 nt=1
-f32 n=2547 lane_split split=9x283 nt=1
-f64 n=2547 lane_split split=9x283 nt=1
+f32 n=2547 bluestein pad=5120 inner=dif nt=1
+f64 n=2547 bluestein pad=5120 inner=dif nt=1
 f32 n=2548 iterative_dif dif=7,7,13,4 nt=1
 f64 n=2548 iterative_dif dif=7,7,13,4 nt=1
 f32 n=2549 bluestein pad=5120 inner=dif nt=1
@@ -5185,10 +5185,10 @@ f32 n=2566 bluestein pad=5184 inner=dif nt=1
 f64 n=2566 bluestein pad=5184 inner=dif nt=1
 f32 n=2567 lane_split split=17x151 nt=1
 f64 n=2567 lane_split split=17x151 nt=1
-f32 n=2568 lane_split split=24x107 nt=1
-f64 n=2568 lane_split split=24x107 nt=1
-f32 n=2569 lane_split split=7x367 nt=1
-f64 n=2569 lane_split split=7x367 nt=1
+f32 n=2568 bluestein pad=5184 inner=dif nt=1
+f64 n=2568 bluestein pad=5184 inner=dif nt=1
+f32 n=2569 bluestein pad=5184 inner=dif nt=1
+f64 n=2569 bluestein pad=5184 inner=dif nt=1
 f32 n=2570 lane_split split=10x257 nt=1
 f64 n=2570 lane_split split=10x257 nt=1
 f32 n=2571 bluestein pad=5184 inner=dif nt=1
@@ -5221,7 +5221,7 @@ f32 n=2584 iterative_dif dif=17,19,8 nt=1
 f64 n=2584 iterative_dif dif=17,19,8 nt=1
 f32 n=2585 iterative_dif dif=11,5,47 nt=1
 f64 n=2585 iterative_dif dif=47,5,11 nt=1
-f32 n=2586 lane_split split=6x431 nt=1
+f32 n=2586 bluestein pad=5184 inner=dif nt=1
 f64 n=2586 lane_split split=6x431 nt=1
 f32 n=2587 lane_split split=13x199 nt=1
 f64 n=2587 lane_split split=13x199 nt=1
@@ -5279,7 +5279,7 @@ f32 n=2613 iterative_dif dif=13,3,67 nt=1
 f64 n=2613 iterative_dif dif=13,3,67 nt=1
 f32 n=2614 bluestein pad=5376 inner=dif nt=1
 f64 n=2614 bluestein pad=5376 inner=dif nt=1
-f32 n=2615 lane_split split=5x523 nt=1
+f32 n=2615 bluestein pad=5376 inner=dif nt=1
 f64 n=2615 lane_split split=5x523 nt=1
 f32 n=2616 lane_split split=24x109 nt=1
 f64 n=2616 lane_split split=24x109 nt=1
@@ -5321,8 +5321,8 @@ f32 n=2634 bluestein pad=5376 inner=dif nt=1
 f64 n=2634 bluestein pad=5376 inner=dif nt=1
 f32 n=2635 iterative_dif dif=31,5,17 nt=1
 f64 n=2635 iterative_dif dif=17,5,31 nt=1
-f32 n=2636 lane_split split=4x659 nt=1
-f64 n=2636 lane_split split=4x659 nt=1
+f32 n=2636 bluestein pad=5376 inner=dif nt=1
+f64 n=2636 bluestein pad=5376 inner=dif nt=1
 f32 n=2637 bluestein pad=5376 inner=dif nt=1
 f64 n=2637 bluestein pad=5376 inner=dif nt=1
 f32 n=2638 bluestein pad=5376 inner=dif nt=1
@@ -5399,8 +5399,8 @@ f32 n=2673 iterative_dif dif=3,3,3,3,3,11 nt=1
 f64 n=2673 iterative_dif dif=3,3,3,3,3,11 nt=1
 f32 n=2674 lane_split split=14x191 nt=1
 f64 n=2674 lane_split split=14x191 nt=1
-f32 n=2675 lane_split split=25x107 nt=1
-f64 n=2675 lane_split split=25x107 nt=1
+f32 n=2675 bluestein pad=5376 inner=dif nt=1
+f64 n=2675 bluestein pad=5376 inner=dif nt=1
 f32 n=2676 lane_split split=12x223 nt=1
 f64 n=2676 lane_split split=12x223 nt=1
 f32 n=2677 bluestein pad=5376 inner=dif nt=1
@@ -5613,8 +5613,8 @@ f32 n=2780 lane_split split=20x139 nt=1
 f64 n=2780 lane_split split=20x139 nt=1
 f32 n=2781 lane_split split=27x103 nt=1
 f64 n=2781 lane_split split=27x103 nt=1
-f32 n=2782 lane_split split=26x107 nt=1
-f64 n=2782 lane_split split=26x107 nt=1
+f32 n=2782 bluestein pad=5600 inner=dif nt=1
+f64 n=2782 bluestein pad=5600 inner=dif nt=1
 f32 n=2783 iterative_dif dif=11,11,23 nt=1
 f64 n=2783 iterative_dif dif=23,11,11 nt=1
 f32 n=2784 iterative_dif dif=3,4,29,8 nt=1
@@ -5624,7 +5624,7 @@ f64 n=2785 bluestein pad=5600 inner=dif nt=1
 f32 n=2786 lane_split split=14x199 nt=1
 f64 n=2786 lane_split split=14x199 nt=1
 f32 n=2787 bluestein pad=5600 inner=dif nt=1
-f64 n=2787 lane_split split=3x929 nt=1
+f64 n=2787 bluestein pad=5600 inner=dif nt=1
 f32 n=2788 iterative_dif dif=17,41,4 nt=1
 f64 n=2788 iterative_dif dif=17,41,4 nt=1
 f32 n=2789 bluestein pad=5600 inner=dif nt=1
@@ -5647,7 +5647,7 @@ f32 n=2797 bluestein pad=5600 inner=dif nt=1
 f64 n=2797 bluestein pad=5600 inner=dif nt=1
 f32 n=2798 bluestein pad=5600 inner=dif nt=1
 f64 n=2798 bluestein pad=5600 inner=dif nt=1
-f32 n=2799 lane_split split=9x311 nt=1
+f32 n=2799 bluestein pad=5600 inner=dif nt=1
 f64 n=2799 lane_split split=9x311 nt=1
 f32 n=2800 iterative_dif dif=2,5,5,7,8 nt=1
 f64 n=2800 iterative_dif dif=4,5,5,7,4 nt=1
@@ -5696,7 +5696,7 @@ f64 n=2821 iterative_dif dif=13,7,31 nt=1
 f32 n=2822 iterative_dif dif=17,2,83 nt=1
 f64 n=2822 iterative_dif dif=17,83,2 nt=1
 f32 n=2823 bluestein pad=5760 inner=dif nt=1
-f64 n=2823 lane_split split=3x941 nt=1
+f64 n=2823 bluestein pad=5760 inner=dif nt=1
 f32 n=2824 lane_split split=8x353 nt=1
 f64 n=2824 lane_split split=8x353 nt=1
 f32 n=2825 lane_split split=25x113 nt=1
@@ -5709,7 +5709,7 @@ f32 n=2828 lane_split split=28x101 nt=1
 f64 n=2828 lane_split split=28x101 nt=1
 f32 n=2829 iterative_dif dif=41,3,23 nt=1
 f64 n=2829 iterative_dif dif=23,3,41 nt=1
-f32 n=2830 lane_split split=10x283 nt=1
+f32 n=2830 bluestein pad=5760 inner=dif nt=1
 f64 n=2830 lane_split split=10x283 nt=1
 f32 n=2831 lane_split split=19x149 nt=1
 f64 n=2831 lane_split split=19x149 nt=1
@@ -5721,8 +5721,8 @@ f32 n=2834 lane_split split=26x109 nt=1
 f64 n=2834 lane_split split=26x109 nt=1
 f32 n=2835 iterative_dif dif=7,3,3,3,3,5 nt=1
 f64 n=2835 iterative_dif dif=7,3,3,3,3,5 nt=1
-f32 n=2836 lane_split split=4x709 nt=1
-f64 n=2836 lane_split split=4x709 nt=1
+f32 n=2836 bluestein pad=5760 inner=dif nt=1
+f64 n=2836 bluestein pad=5760 inner=dif nt=1
 f32 n=2837 bluestein pad=5760 inner=dif nt=1
 f64 n=2837 bluestein pad=5760 inner=dif nt=1
 f32 n=2838 iterative_dif dif=2,11,3,43 nt=1
@@ -5732,7 +5732,7 @@ f64 n=2839 bluestein pad=5760 inner=dif nt=1
 f32 n=2840 iterative_dif dif=5,71,8 nt=1
 f64 n=2840 iterative_dif dif=5,71,8 nt=1
 f32 n=2841 bluestein pad=5760 inner=dif nt=1
-f64 n=2841 lane_split split=3x947 nt=1
+f64 n=2841 bluestein pad=5760 inner=dif nt=1
 f32 n=2842 iterative_dif dif=2,7,7,29 nt=1
 f64 n=2842 iterative_dif dif=7,7,29,2 nt=1
 f32 n=2843 bluestein pad=5760 inner=dif nt=1
@@ -5759,7 +5759,7 @@ f32 n=2853 bluestein pad=5760 inner=dif nt=1
 f64 n=2853 bluestein pad=5760 inner=dif nt=1
 f32 n=2854 bluestein pad=5760 inner=dif nt=1
 f64 n=2854 lane_split split=2x1427 nt=1
-f32 n=2855 lane_split split=5x571 nt=1
+f32 n=2855 bluestein pad=5760 inner=dif nt=1
 f64 n=2855 lane_split split=5x571 nt=1
 f32 n=2856 iterative_dif dif=3,7,17,8 nt=1
 f64 n=2856 iterative_dif dif=3,7,17,8 nt=1
@@ -5827,8 +5827,8 @@ f32 n=2887 bluestein pad=6048 inner=dif nt=1
 f64 n=2887 bluestein pad=6048 inner=dif nt=1
 f32 n=2888 iterative_dif dif=19,19,8 nt=1
 f64 n=2888 iterative_dif dif=19,19,8 nt=1
-f32 n=2889 lane_split split=27x107 nt=1
-f64 n=2889 lane_split split=27x107 nt=1
+f32 n=2889 bluestein pad=6048 inner=dif nt=1
+f64 n=2889 bluestein pad=6048 inner=dif nt=1
 f32 n=2890 iterative_dif dif=2,17,5,17 nt=1
 f64 n=2890 iterative_dif dif=5,17,17,2 nt=1
 f32 n=2891 iterative_dif dif=7,7,59 nt=1
@@ -5847,7 +5847,7 @@ f32 n=2897 bluestein pad=6048 inner=dif nt=1
 f64 n=2897 bluestein pad=6048 inner=dif nt=1
 f32 n=2898 iterative_dif dif=2,3,7,3,23 nt=1
 f64 n=2898 iterative_dif dif=3,3,7,23,2 nt=1
-f32 n=2899 lane_split split=13x223 nt=1
+f32 n=2899 bluestein pad=6048 inner=dif nt=1
 f64 n=2899 lane_split split=13x223 nt=1
 f32 n=2900 iterative_dif dif=5,5,29,4 nt=1
 f64 n=2900 iterative_dif dif=5,5,29,4 nt=1
@@ -5912,17 +5912,17 @@ f64 n=2929 lane_split split=29x101 nt=1
 f32 n=2930 bluestein pad=6048 inner=dif nt=1
 f64 n=2930 bluestein pad=6048 inner=dif nt=1
 f32 n=2931 bluestein pad=6048 inner=dif nt=1
-f64 n=2931 lane_split split=3x977 nt=1
-f32 n=2932 lane_split split=4x733 nt=1
-f64 n=2932 lane_split split=4x733 nt=1
+f64 n=2931 bluestein pad=6048 inner=dif nt=1
+f32 n=2932 bluestein pad=6048 inner=dif nt=1
+f64 n=2932 bluestein pad=6048 inner=dif nt=1
 f32 n=2933 lane_split split=7x419 nt=1
 f64 n=2933 lane_split split=7x419 nt=1
 f32 n=2934 lane_split split=18x163 nt=1
 f64 n=2934 lane_split split=18x163 nt=1
 f32 n=2935 bluestein pad=6048 inner=dif nt=1
 f64 n=2935 bluestein pad=6048 inner=dif nt=1
-f32 n=2936 lane_split split=8x367 nt=1
-f64 n=2936 lane_split split=8x367 nt=1
+f32 n=2936 bluestein pad=6048 inner=dif nt=1
+f64 n=2936 bluestein pad=6048 inner=dif nt=1
 f32 n=2937 iterative_dif dif=11,3,89 nt=1
 f64 n=2937 iterative_dif dif=89,3,11 nt=1
 f32 n=2938 lane_split split=26x113 nt=1
@@ -5931,7 +5931,7 @@ f32 n=2939 bluestein pad=6048 inner=dif nt=1
 f64 n=2939 bluestein pad=6048 inner=dif nt=1
 f32 n=2940 iterative_dif dif=3,5,7,7,4 nt=1
 f64 n=2940 iterative_dif dif=3,5,7,7,4 nt=1
-f32 n=2941 lane_split split=17x173 nt=1
+f32 n=2941 bluestein pad=6048 inner=dif nt=1
 f64 n=2941 lane_split split=17x173 nt=1
 f32 n=2942 bluestein pad=6048 inner=dif nt=1
 f64 n=2942 lane_split split=2x1471 nt=1
@@ -5979,8 +5979,8 @@ f32 n=2963 bluestein pad=6048 inner=dif nt=1
 f64 n=2963 bluestein pad=6048 inner=dif nt=1
 f32 n=2964 iterative_dif dif=3,13,19,4 nt=1
 f64 n=2964 iterative_dif dif=3,13,19,4 nt=1
-f32 n=2965 lane_split split=5x593 nt=1
-f64 n=2965 lane_split split=5x593 nt=1
+f32 n=2965 bluestein pad=6048 inner=dif nt=1
+f64 n=2965 bluestein pad=6048 inner=dif nt=1
 f32 n=2966 bluestein pad=6048 inner=dif nt=1
 f64 n=2966 lane_split split=2x1483 nt=1
 f32 n=2967 iterative_dif dif=23,3,43 nt=1
@@ -5993,8 +5993,8 @@ f32 n=2970 iterative_dif dif=2,3,3,5,3,11 nt=1
 f64 n=2970 iterative_dif dif=3,3,3,5,11,2 nt=1
 f32 n=2971 rader inner=dif nt=1
 f64 n=2971 rader inner=dif nt=1
-f32 n=2972 lane_split split=4x743 nt=1
-f64 n=2972 lane_split split=4x743 nt=1
+f32 n=2972 bluestein pad=6048 inner=dif nt=1
+f64 n=2972 bluestein pad=6048 inner=dif nt=1
 f32 n=2973 bluestein pad=6048 inner=dif nt=1
 f64 n=2973 lane_split split=3x991 nt=1
 f32 n=2974 bluestein pad=6048 inner=dif nt=1
@@ -6039,10 +6039,10 @@ f32 n=2993 iterative_dif dif=41,73 nt=1
 f64 n=2993 iterative_dif dif=41,73 nt=1
 f32 n=2994 bluestein pad=6048 inner=dif nt=1
 f64 n=2994 bluestein pad=6048 inner=dif nt=1
-f32 n=2995 lane_split split=5x599 nt=1
+f32 n=2995 bluestein pad=6048 inner=dif nt=1
 f64 n=2995 lane_split split=5x599 nt=1
-f32 n=2996 lane_split split=28x107 nt=1
-f64 n=2996 lane_split split=28x107 nt=1
+f32 n=2996 bluestein pad=6048 inner=dif nt=1
+f64 n=2996 bluestein pad=6048 inner=dif nt=1
 f32 n=2997 iterative_dif dif=3,3,3,3,37 nt=1
 f64 n=2997 iterative_dif dif=3,3,3,3,37 nt=1
 f32 n=2998 bluestein pad=6048 inner=dif nt=1
@@ -6083,8 +6083,8 @@ f32 n=3015 iterative_dif dif=3,5,3,67 nt=1
 f64 n=3015 iterative_dif dif=5,3,3,67 nt=1
 f32 n=3016 iterative_dif dif=13,29,8 nt=1
 f64 n=3016 iterative_dif dif=13,29,8 nt=1
-f32 n=3017 lane_split split=7x431 nt=1
-f64 n=3017 lane_split split=7x431 nt=1
+f32 n=3017 bluestein pad=6048 inner=dif nt=1
+f64 n=3017 bluestein pad=6048 inner=dif nt=1
 f32 n=3018 bluestein pad=6048 inner=dif nt=1
 f64 n=3018 bluestein pad=6048 inner=dif nt=1
 f32 n=3019 bluestein pad=6048 inner=dif nt=1
@@ -6248,15 +6248,15 @@ f64 n=3097 lane_split split=19x163 nt=1
 f32 n=3098 bluestein pad=6272 inner=dif nt=1
 f64 n=3098 lane_split split=2x1549 nt=1
 f32 n=3099 bluestein pad=6272 inner=dif nt=1
-f64 n=3099 lane_split split=3x1033 nt=1
+f64 n=3099 bluestein pad=6272 inner=dif nt=1
 f32 n=3100 iterative_dif dif=5,5,31,4 nt=1
 f64 n=3100 iterative_dif dif=5,5,31,4 nt=1
 f32 n=3101 lane_split split=7x443 nt=1
 f64 n=3101 lane_split split=7x443 nt=1
 f32 n=3102 iterative_dif dif=2,11,3,47 nt=1
 f64 n=3102 iterative_dif dif=3,11,47,2 nt=1
-f32 n=3103 lane_split split=29x107 nt=1
-f64 n=3103 lane_split split=29x107 nt=1
+f32 n=3103 bluestein pad=6272 inner=dif nt=1
+f64 n=3103 bluestein pad=6272 inner=dif nt=1
 f32 n=3104 iterative_dif dif=4,97,8 nt=1
 f64 n=3104 iterative_dif dif=4,97,8 nt=1
 f32 n=3105 iterative_dif dif=3,3,5,3,23 nt=1
@@ -6275,9 +6275,9 @@ f32 n=3111 iterative_dif dif=17,3,61 nt=1
 f64 n=3111 iterative_dif dif=17,3,61 nt=1
 f32 n=3112 bluestein pad=6272 inner=dif nt=1
 f64 n=3112 bluestein pad=6272 inner=dif nt=1
-f32 n=3113 lane_split split=11x283 nt=1
-f64 n=3113 lane_split split=11x283 nt=1
-f32 n=3114 lane_split split=18x173 nt=1
+f32 n=3113 bluestein pad=6272 inner=dif nt=1
+f64 n=3113 bluestein pad=6272 inner=dif nt=1
+f32 n=3114 bluestein pad=6272 inner=dif nt=1
 f64 n=3114 lane_split split=18x173 nt=1
 f32 n=3115 iterative_dif dif=7,5,89 nt=1
 f64 n=3115 iterative_dif dif=7,5,89 nt=1
@@ -6286,7 +6286,7 @@ f64 n=3116 iterative_dif dif=19,41,4 nt=1
 f32 n=3117 bluestein pad=6272 inner=dif nt=1
 f64 n=3117 bluestein pad=6272 inner=dif nt=1
 f32 n=3118 bluestein pad=6272 inner=dif nt=1
-f64 n=3118 lane_split split=2x1559 nt=1
+f64 n=3118 bluestein pad=6272 inner=dif nt=1
 f32 n=3119 bluestein pad=6272 inner=dif nt=1
 f64 n=3119 bluestein pad=6272 inner=dif nt=1
 f32 n=3120 iterative_dif dif=2,3,5,13,8 nt=1
@@ -6416,7 +6416,7 @@ f64 n=3181 bluestein pad=6400 inner=dif nt=1
 f32 n=3182 iterative_dif dif=37,2,43 nt=1
 f64 n=3182 iterative_dif dif=37,43,2 nt=1
 f32 n=3183 bluestein pad=6400 inner=dif nt=1
-f64 n=3183 lane_split split=3x1061 nt=1
+f64 n=3183 bluestein pad=6400 inner=dif nt=1
 f32 n=3184 lane_split split=16x199 nt=1
 f64 n=3184 lane_split split=16x199 nt=1
 f32 n=3185 iterative_dif dif=7,7,5,13 nt=1
@@ -6428,7 +6428,7 @@ f64 n=3187 bluestein pad=6400 inner=dif nt=1
 f32 n=3188 bluestein pad=6400 inner=dif nt=1
 f64 n=3188 bluestein pad=6400 inner=dif nt=1
 f32 n=3189 bluestein pad=6400 inner=dif nt=1
-f64 n=3189 lane_split split=3x1063 nt=1
+f64 n=3189 bluestein pad=6400 inner=dif nt=1
 f32 n=3190 iterative_dif dif=2,11,5,29 nt=1
 f64 n=3190 iterative_dif dif=5,11,29,2 nt=1
 f32 n=3191 bluestein pad=6400 inner=dif nt=1
@@ -6469,7 +6469,7 @@ f32 n=3208 lane_split split=8x401 nt=1
 f64 n=3208 lane_split split=8x401 nt=1
 f32 n=3209 bluestein pad=6720 inner=dif nt=1
 f64 n=3209 bluestein pad=6720 inner=dif nt=1
-f32 n=3210 lane_split split=30x107 nt=1
+f32 n=3210 bluestein pad=6720 inner=dif nt=1
 f64 n=3210 lane_split split=30x107 nt=1
 f32 n=3211 iterative_dif dif=19,13,13 nt=1
 f64 n=3211 iterative_dif dif=13,13,19 nt=1
@@ -6519,7 +6519,7 @@ f32 n=3233 iterative_dif dif=53,61 nt=1
 f64 n=3233 iterative_dif dif=53,61 nt=1
 f32 n=3234 iterative_dif dif=2,7,7,3,11 nt=1
 f64 n=3234 iterative_dif dif=3,7,7,11,2 nt=1
-f32 n=3235 lane_split split=5x647 nt=1
+f32 n=3235 bluestein pad=6720 inner=dif nt=1
 f64 n=3235 lane_split split=5x647 nt=1
 f32 n=3236 bluestein pad=6720 inner=dif nt=1
 f64 n=3236 bluestein pad=6720 inner=dif nt=1
@@ -6623,8 +6623,8 @@ f32 n=3285 iterative_dif dif=3,3,5,73 nt=1
 f64 n=3285 iterative_dif dif=5,3,3,73 nt=1
 f32 n=3286 iterative_dif dif=2,31,53 nt=1
 f64 n=3286 iterative_dif dif=31,53,2 nt=1
-f32 n=3287 lane_split split=19x173 nt=1
-f64 n=3287 lane_split split=19x173 nt=1
+f32 n=3287 bluestein pad=6720 inner=dif nt=1
+f64 n=3287 bluestein pad=6720 inner=dif nt=1
 f32 n=3288 lane_split split=24x137 nt=1
 f64 n=3288 lane_split split=24x137 nt=1
 f32 n=3289 iterative_dif dif=13,11,23 nt=1
@@ -6639,8 +6639,8 @@ f32 n=3293 iterative_dif dif=37,89 nt=1
 f64 n=3293 iterative_dif dif=37,89 nt=1
 f32 n=3294 iterative_dif dif=2,3,3,3,61 nt=1
 f64 n=3294 iterative_dif dif=3,3,3,61,2 nt=1
-f32 n=3295 lane_split split=5x659 nt=1
-f64 n=3295 lane_split split=5x659 nt=1
+f32 n=3295 bluestein pad=6720 inner=dif nt=1
+f64 n=3295 bluestein pad=6720 inner=dif nt=1
 f32 n=3296 lane_split split=32x103 nt=1
 f64 n=3296 lane_split split=32x103 nt=1
 f32 n=3297 lane_split split=21x157 nt=1
@@ -6655,8 +6655,8 @@ f32 n=3301 rader inner=dif nt=1
 f64 n=3301 rader inner=dif nt=1
 f32 n=3302 lane_split split=26x127 nt=1
 f64 n=3302 lane_split split=26x127 nt=1
-f32 n=3303 lane_split split=9x367 nt=1
-f64 n=3303 lane_split split=9x367 nt=1
+f32 n=3303 bluestein pad=6720 inner=dif nt=1
+f64 n=3303 bluestein pad=6720 inner=dif nt=1
 f32 n=3304 iterative_dif dif=7,59,8 nt=1
 f64 n=3304 iterative_dif dif=7,59,8 nt=1
 f32 n=3305 lane_split split=5x661 nt=1
@@ -6665,10 +6665,10 @@ f32 n=3306 iterative_dif dif=19,2,3,29 nt=1
 f64 n=3306 iterative_dif dif=3,19,29,2 nt=1
 f32 n=3307 bluestein pad=6720 inner=dif nt=1
 f64 n=3307 bluestein pad=6720 inner=dif nt=1
-f32 n=3308 lane_split split=4x827 nt=1
-f64 n=3308 lane_split split=4x827 nt=1
+f32 n=3308 bluestein pad=6720 inner=dif nt=1
+f64 n=3308 bluestein pad=6720 inner=dif nt=1
 f32 n=3309 bluestein pad=6720 inner=dif nt=1
-f64 n=3309 lane_split split=3x1103 nt=1
+f64 n=3309 bluestein pad=6720 inner=dif nt=1
 f32 n=3310 lane_split split=10x331 nt=1
 f64 n=3310 lane_split split=10x331 nt=1
 f32 n=3311 iterative_dif dif=11,7,43 nt=1
@@ -6683,8 +6683,8 @@ f32 n=3315 iterative_dif dif=13,3,5,17 nt=1
 f64 n=3315 iterative_dif dif=13,5,3,17 nt=1
 f32 n=3316 lane_split split=4x829 nt=1
 f64 n=3316 lane_split split=4x829 nt=1
-f32 n=3317 lane_split split=31x107 nt=1
-f64 n=3317 lane_split split=31x107 nt=1
+f32 n=3317 bluestein pad=6720 inner=dif nt=1
+f64 n=3317 bluestein pad=6720 inner=dif nt=1
 f32 n=3318 iterative_dif dif=2,7,3,79 nt=1
 f64 n=3318 iterative_dif dif=3,7,79,2 nt=1
 f32 n=3319 bluestein pad=6720 inner=dif nt=1
@@ -6752,7 +6752,7 @@ f64 n=3349 lane_split split=17x197 nt=1
 f32 n=3350 iterative_dif dif=2,5,5,67 nt=1
 f64 n=3350 iterative_dif dif=5,5,67,2 nt=1
 f32 n=3351 bluestein pad=6720 inner=dif nt=1
-f64 n=3351 lane_split split=3x1117 nt=1
+f64 n=3351 bluestein pad=6720 inner=dif nt=1
 f32 n=3352 lane_split split=8x419 nt=1
 f64 n=3352 lane_split split=8x419 nt=1
 f32 n=3353 bluestein pad=6720 inner=dif nt=1
@@ -6763,7 +6763,7 @@ f32 n=3355 iterative_dif dif=11,5,61 nt=1
 f64 n=3355 iterative_dif dif=61,5,11 nt=1
 f32 n=3356 bluestein pad=6720 inner=dif nt=1
 f64 n=3356 bluestein pad=6720 inner=dif nt=1
-f32 n=3357 lane_split split=9x373 nt=1
+f32 n=3357 bluestein pad=6720 inner=dif nt=1
 f64 n=3357 lane_split split=9x373 nt=1
 f32 n=3358 iterative_dif dif=2,23,73 nt=1
 f64 n=3358 iterative_dif dif=23,73,2 nt=1
@@ -6822,9 +6822,9 @@ f64 n=3384 iterative_dif dif=3,3,47,8 nt=1
 f32 n=3385 lane_split split=5x677 nt=1
 f64 n=3385 lane_split split=5x677 nt=1
 f32 n=3386 bluestein pad=6912 inner=dif nt=1
-f64 n=3386 lane_split split=2x1693 nt=1
+f64 n=3386 bluestein pad=6912 inner=dif nt=1
 f32 n=3387 bluestein pad=6912 inner=dif nt=1
-f64 n=3387 lane_split split=3x1129 nt=1
+f64 n=3387 bluestein pad=6912 inner=dif nt=1
 f32 n=3388 iterative_dif dif=7,11,11,4 nt=1
 f64 n=3388 iterative_dif dif=7,11,11,4 nt=1
 f32 n=3389 rader inner=dif nt=1
@@ -6838,7 +6838,7 @@ f64 n=3392 iterative_dif dif=4,4,53,4 nt=1
 f32 n=3393 iterative_dif dif=13,3,3,29 nt=1
 f64 n=3393 iterative_dif dif=13,3,3,29 nt=1
 f32 n=3394 bluestein pad=6912 inner=dif nt=1
-f64 n=3394 lane_split split=2x1697 nt=1
+f64 n=3394 bluestein pad=6912 inner=dif nt=1
 f32 n=3395 iterative_dif dif=7,5,97 nt=1
 f64 n=3395 iterative_dif dif=7,5,97 nt=1
 f32 n=3396 lane_split split=12x283 nt=1
@@ -6879,14 +6879,14 @@ f32 n=3413 bluestein pad=6912 inner=dif nt=1
 f64 n=3413 bluestein pad=6912 inner=dif nt=1
 f32 n=3414 bluestein pad=6912 inner=dif nt=1
 f64 n=3414 bluestein pad=6912 inner=dif nt=1
-f32 n=3415 lane_split split=5x683 nt=1
+f32 n=3415 bluestein pad=6912 inner=dif nt=1
 f64 n=3415 lane_split split=5x683 nt=1
 f32 n=3416 iterative_dif dif=7,61,8 nt=1
 f64 n=3416 iterative_dif dif=7,61,8 nt=1
 f32 n=3417 iterative_dif dif=17,3,67 nt=1
 f64 n=3417 iterative_dif dif=17,3,67 nt=1
 f32 n=3418 bluestein pad=6912 inner=dif nt=1
-f64 n=3418 lane_split split=2x1709 nt=1
+f64 n=3418 bluestein pad=6912 inner=dif nt=1
 f32 n=3419 bluestein pad=6912 inner=dif nt=1
 f64 n=3419 bluestein pad=6912 inner=dif nt=1
 f32 n=3420 iterative_dif dif=3,3,5,19,4 nt=1
@@ -6897,8 +6897,8 @@ f32 n=3422 iterative_dif dif=29,2,59 nt=1
 f64 n=3422 iterative_dif dif=29,59,2 nt=1
 f32 n=3423 lane_split split=21x163 nt=1
 f64 n=3423 lane_split split=21x163 nt=1
-f32 n=3424 lane_split split=32x107 nt=1
-f64 n=3424 lane_split split=32x107 nt=1
+f32 n=3424 bluestein pad=6912 inner=dif nt=1
+f64 n=3424 bluestein pad=6912 inner=dif nt=1
 f32 n=3425 lane_split split=25x137 nt=1
 f64 n=3425 lane_split split=25x137 nt=1
 f32 n=3426 lane_split split=6x571 nt=1
@@ -6959,7 +6959,7 @@ f32 n=3453 bluestein pad=6912 inner=dif nt=1
 f64 n=3453 lane_split split=3x1151 nt=1
 f32 n=3454 lane_split split=22x157 nt=1
 f64 n=3454 lane_split split=22x157 nt=1
-f32 n=3455 lane_split split=5x691 nt=1
+f32 n=3455 bluestein pad=6912 inner=dif nt=1
 f64 n=3455 lane_split split=5x691 nt=1
 f32 n=3456 iterative_dif dif=3,3,3,4,4,8 nt=1
 f64 n=3456 iterative_dif dif=3,3,3,4,4,8 nt=1
@@ -7117,8 +7117,8 @@ f32 n=3529 rader inner=dif nt=1
 f64 n=3529 rader inner=dif nt=1
 f32 n=3530 lane_split split=10x353 nt=1
 f64 n=3530 lane_split split=10x353 nt=1
-f32 n=3531 lane_split split=33x107 nt=1
-f64 n=3531 lane_split split=33x107 nt=1
+f32 n=3531 bluestein pad=7168 inner=dif nt=1
+f64 n=3531 bluestein pad=7168 inner=dif nt=1
 f32 n=3532 lane_split split=4x883 nt=1
 f64 n=3532 lane_split split=4x883 nt=1
 f32 n=3533 bluestein pad=7168 inner=dif nt=1
@@ -7142,11 +7142,11 @@ f64 n=3541 bluestein pad=7168 inner=dif nt=1
 f32 n=3542 iterative_dif dif=2,11,7,23 nt=1
 f64 n=3542 iterative_dif dif=7,11,23,2 nt=1
 f32 n=3543 bluestein pad=7168 inner=dif nt=1
-f64 n=3543 lane_split split=3x1181 nt=1
+f64 n=3543 bluestein pad=7168 inner=dif nt=1
 f32 n=3544 lane_split split=8x443 nt=1
 f64 n=3544 lane_split split=8x443 nt=1
-f32 n=3545 lane_split split=5x709 nt=1
-f64 n=3545 lane_split split=5x709 nt=1
+f32 n=3545 bluestein pad=7168 inner=dif nt=1
+f64 n=3545 bluestein pad=7168 inner=dif nt=1
 f32 n=3546 lane_split split=18x197 nt=1
 f64 n=3546 lane_split split=18x197 nt=1
 f32 n=3547 bluestein pad=7168 inner=dif nt=1
@@ -7171,7 +7171,7 @@ f32 n=3556 lane_split split=28x127 nt=1
 f64 n=3556 lane_split split=28x127 nt=1
 f32 n=3557 bluestein pad=7168 inner=dif nt=1
 f64 n=3557 bluestein pad=7168 inner=dif nt=1
-f32 n=3558 lane_split split=6x593 nt=1
+f32 n=3558 bluestein pad=7168 inner=dif nt=1
 f64 n=3558 lane_split split=6x593 nt=1
 f32 n=3559 bluestein pad=7168 inner=dif nt=1
 f64 n=3559 bluestein pad=7168 inner=dif nt=1
@@ -7204,7 +7204,7 @@ f64 n=3572 iterative_dif dif=19,47,4 nt=1
 f32 n=3573 lane_split split=9x397 nt=1
 f64 n=3573 lane_split split=9x397 nt=1
 f32 n=3574 bluestein pad=7168 inner=dif nt=1
-f64 n=3574 lane_split split=2x1787 nt=1
+f64 n=3574 bluestein pad=7168 inner=dif nt=1
 f32 n=3575 iterative_dif dif=11,5,5,13 nt=1
 f64 n=3575 iterative_dif dif=13,5,5,11 nt=1
 f32 n=3576 lane_split split=24x149 nt=1
@@ -7331,8 +7331,8 @@ f32 n=3636 lane_split split=36x101 nt=1
 f64 n=3636 lane_split split=36x101 nt=1
 f32 n=3637 bluestein pad=7680 inner=dif nt=1
 f64 n=3637 bluestein pad=7680 inner=dif nt=1
-f32 n=3638 lane_split split=34x107 nt=1
-f64 n=3638 lane_split split=34x107 nt=1
+f32 n=3638 bluestein pad=7680 inner=dif nt=1
+f64 n=3638 bluestein pad=7680 inner=dif nt=1
 f32 n=3639 bluestein pad=7680 inner=dif nt=1
 f64 n=3639 bluestein pad=7680 inner=dif nt=1
 f32 n=3640 iterative_dif dif=5,7,13,8 nt=1
@@ -7380,13 +7380,13 @@ f64 n=3660 iterative_dif dif=3,5,61,4 nt=1
 f32 n=3661 lane_split split=7x523 nt=1
 f64 n=3661 lane_split split=7x523 nt=1
 f32 n=3662 bluestein pad=7680 inner=dif nt=1
-f64 n=3662 lane_split split=2x1831 nt=1
+f64 n=3662 bluestein pad=7680 inner=dif nt=1
 f32 n=3663 iterative_dif dif=11,3,3,37 nt=1
 f64 n=3663 iterative_dif dif=37,3,3,11 nt=1
 f32 n=3664 lane_split split=16x229 nt=1
 f64 n=3664 lane_split split=16x229 nt=1
-f32 n=3665 lane_split split=5x733 nt=1
-f64 n=3665 lane_split split=5x733 nt=1
+f32 n=3665 bluestein pad=7680 inner=dif nt=1
+f64 n=3665 bluestein pad=7680 inner=dif nt=1
 f32 n=3666 iterative_dif dif=2,13,3,47 nt=1
 f64 n=3666 iterative_dif dif=3,13,47,2 nt=1
 f32 n=3667 lane_split split=19x193 nt=1
@@ -7394,9 +7394,9 @@ f64 n=3667 lane_split split=19x193 nt=1
 f32 n=3668 lane_split split=28x131 nt=1
 f64 n=3668 lane_split split=28x131 nt=1
 f32 n=3669 bluestein pad=7680 inner=dif nt=1
-f64 n=3669 lane_split split=3x1223 nt=1
-f32 n=3670 lane_split split=10x367 nt=1
-f64 n=3670 lane_split split=10x367 nt=1
+f64 n=3669 bluestein pad=7680 inner=dif nt=1
+f32 n=3670 bluestein pad=7680 inner=dif nt=1
+f64 n=3670 bluestein pad=7680 inner=dif nt=1
 f32 n=3671 bluestein pad=7680 inner=dif nt=1
 f64 n=3671 bluestein pad=7680 inner=dif nt=1
 f32 n=3672 iterative_dif dif=3,3,3,17,8 nt=1
@@ -7413,8 +7413,8 @@ f32 n=3677 bluestein pad=7680 inner=dif nt=1
 f64 n=3677 bluestein pad=7680 inner=dif nt=1
 f32 n=3678 lane_split split=6x613 nt=1
 f64 n=3678 lane_split split=6x613 nt=1
-f32 n=3679 lane_split split=13x283 nt=1
-f64 n=3679 lane_split split=13x283 nt=1
+f32 n=3679 bluestein pad=7680 inner=dif nt=1
+f64 n=3679 bluestein pad=7680 inner=dif nt=1
 f32 n=3680 iterative_dif dif=4,5,23,8 nt=1
 f64 n=3680 iterative_dif dif=4,5,23,8 nt=1
 f32 n=3681 lane_split split=9x409 nt=1
@@ -7442,11 +7442,11 @@ f64 n=3691 bluestein pad=7680 inner=dif nt=1
 f32 n=3692 iterative_dif dif=13,71,4 nt=1
 f64 n=3692 iterative_dif dif=13,71,4 nt=1
 f32 n=3693 bluestein pad=7680 inner=dif nt=1
-f64 n=3693 lane_split split=3x1231 nt=1
+f64 n=3693 bluestein pad=7680 inner=dif nt=1
 f32 n=3694 bluestein pad=7680 inner=dif nt=1
 f64 n=3694 bluestein pad=7680 inner=dif nt=1
-f32 n=3695 lane_split split=5x739 nt=1
-f64 n=3695 lane_split split=5x739 nt=1
+f32 n=3695 bluestein pad=7680 inner=dif nt=1
+f64 n=3695 bluestein pad=7680 inner=dif nt=1
 f32 n=3696 iterative_dif dif=2,3,7,11,8 nt=1
 f64 n=3696 iterative_dif dif=3,4,7,11,4 nt=1
 f32 n=3697 rader inner=dif nt=1
@@ -7485,8 +7485,8 @@ f32 n=3713 iterative_dif dif=47,79 nt=1
 f64 n=3713 iterative_dif dif=47,79 nt=1
 f32 n=3714 bluestein pad=7680 inner=dif nt=1
 f64 n=3714 bluestein pad=7680 inner=dif nt=1
-f32 n=3715 lane_split split=5x743 nt=1
-f64 n=3715 lane_split split=5x743 nt=1
+f32 n=3715 bluestein pad=7680 inner=dif nt=1
+f64 n=3715 bluestein pad=7680 inner=dif nt=1
 f32 n=3716 lane_split split=4x929 nt=1
 f64 n=3716 lane_split split=4x929 nt=1
 f32 n=3717 iterative_dif dif=3,7,3,59 nt=1
@@ -7545,8 +7545,8 @@ f32 n=3743 lane_split split=19x197 nt=1
 f64 n=3743 lane_split split=19x197 nt=1
 f32 n=3744 iterative_dif dif=3,3,4,13,8 nt=1
 f64 n=3744 iterative_dif dif=3,3,4,13,8 nt=1
-f32 n=3745 lane_split split=35x107 nt=1
-f64 n=3745 lane_split split=35x107 nt=1
+f32 n=3745 bluestein pad=7680 inner=dif nt=1
+f64 n=3745 bluestein pad=7680 inner=dif nt=1
 f32 n=3746 bluestein pad=7680 inner=dif nt=1
 f64 n=3746 lane_split split=2x1873 nt=1
 f32 n=3747 bluestein pad=7680 inner=dif nt=1
@@ -7583,7 +7583,7 @@ f32 n=3762 iterative_dif dif=2,11,3,3,19 nt=1
 f64 n=3762 iterative_dif dif=3,3,11,19,2 nt=1
 f32 n=3763 iterative_dif dif=71,53 nt=1
 f64 n=3763 iterative_dif dif=53,71 nt=1
-f32 n=3764 lane_split split=4x941 nt=1
+f32 n=3764 bluestein pad=7680 inner=dif nt=1
 f64 n=3764 lane_split split=4x941 nt=1
 f32 n=3765 lane_split split=15x251 nt=1
 f64 n=3765 lane_split split=15x251 nt=1
@@ -7610,9 +7610,9 @@ f64 n=3775 lane_split split=25x151 nt=1
 f32 n=3776 iterative_dif dif=8,59,8 nt=1
 f64 n=3776 iterative_dif dif=4,4,59,4 nt=1
 f32 n=3777 bluestein pad=7680 inner=dif nt=1
-f64 n=3777 lane_split split=3x1259 nt=1
+f64 n=3777 bluestein pad=7680 inner=dif nt=1
 f32 n=3778 bluestein pad=7680 inner=dif nt=1
-f64 n=3778 lane_split split=2x1889 nt=1
+f64 n=3778 bluestein pad=7680 inner=dif nt=1
 f32 n=3779 bluestein pad=7680 inner=dif nt=1
 f64 n=3779 bluestein pad=7680 inner=dif nt=1
 f32 n=3780 iterative_dif dif=3,3,3,5,7,4 nt=1
@@ -7637,7 +7637,7 @@ f32 n=3789 lane_split split=9x421 nt=1
 f64 n=3789 lane_split split=9x421 nt=1
 f32 n=3790 lane_split split=10x379 nt=1
 f64 n=3790 lane_split split=10x379 nt=1
-f32 n=3791 lane_split split=17x223 nt=1
+f32 n=3791 bluestein pad=7680 inner=dif nt=1
 f64 n=3791 lane_split split=17x223 nt=1
 f32 n=3792 iterative_dif dif=2,3,79,8 nt=1
 f64 n=3792 iterative_dif dif=3,4,79,4 nt=1
@@ -7718,7 +7718,7 @@ f64 n=3829 lane_split split=7x547 nt=1
 f32 n=3830 bluestein pad=7680 inner=dif nt=1
 f64 n=3830 bluestein pad=7680 inner=dif nt=1
 f32 n=3831 bluestein pad=7680 inner=dif nt=1
-f64 n=3831 lane_split split=3x1277 nt=1
+f64 n=3831 bluestein pad=7680 inner=dif nt=1
 f32 n=3832 bluestein pad=7680 inner=dif nt=1
 f64 n=3832 bluestein pad=7680 inner=dif nt=1
 f32 n=3833 bluestein pad=7680 inner=dif nt=1
@@ -7759,8 +7759,8 @@ f32 n=3850 iterative_dif dif=2,7,5,5,11 nt=1
 f64 n=3850 iterative_dif dif=5,5,7,11,2 nt=1
 f32 n=3851 rader inner=dif nt=1
 f64 n=3851 rader inner=dif nt=1
-f32 n=3852 lane_split split=36x107 nt=1
-f64 n=3852 lane_split split=36x107 nt=1
+f32 n=3852 bluestein pad=7776 inner=dif nt=1
+f64 n=3852 bluestein pad=7776 inner=dif nt=1
 f32 n=3853 bluestein pad=7776 inner=dif nt=1
 f64 n=3853 bluestein pad=7776 inner=dif nt=1
 f32 n=3854 iterative_dif dif=41,2,47 nt=1
@@ -7802,7 +7802,7 @@ f64 n=3871 iterative_dif dif=7,7,79 nt=1
 f32 n=3872 iterative_dif dif=4,11,11,8 nt=1
 f64 n=3872 iterative_dif dif=4,11,11,8 nt=1
 f32 n=3873 bluestein pad=7776 inner=dif nt=1
-f64 n=3873 lane_split split=3x1291 nt=1
+f64 n=3873 bluestein pad=7776 inner=dif nt=1
 f32 n=3874 lane_split split=26x149 nt=1
 f64 n=3874 lane_split split=26x149 nt=1
 f32 n=3875 iterative_dif dif=5,5,5,31 nt=1
@@ -7813,8 +7813,8 @@ f32 n=3877 bluestein pad=7776 inner=dif nt=1
 f64 n=3877 bluestein pad=7776 inner=dif nt=1
 f32 n=3878 lane_split split=14x277 nt=1
 f64 n=3878 lane_split split=14x277 nt=1
-f32 n=3879 lane_split split=9x431 nt=1
-f64 n=3879 lane_split split=9x431 nt=1
+f32 n=3879 bluestein pad=7776 inner=dif nt=1
+f64 n=3879 bluestein pad=7776 inner=dif nt=1
 f32 n=3880 iterative_dif dif=5,97,8 nt=1
 f64 n=3880 iterative_dif dif=5,97,8 nt=1
 f32 n=3881 bluestein pad=7776 inner=dif nt=1
@@ -7857,11 +7857,11 @@ f32 n=3899 bluestein pad=7840 inner=dif nt=1
 f64 n=3899 bluestein pad=7840 inner=dif nt=1
 f32 n=3900 iterative_dif dif=3,5,5,13,4 nt=1
 f64 n=3900 iterative_dif dif=3,5,5,13,4 nt=1
-f32 n=3901 lane_split split=47x83 nt=1
+f32 n=3901 bluestein pad=7840 inner=dif nt=1
 f32 n=3901 nt=1 fast iterative_dif dif=47,83 nt=1
 f32 n=3901 nt=2 fast iterative_dif dif=47,83 nt=1
 f32 n=3901 nt=8 fast iterative_dif dif=47,83 nt=1
-f64 n=3901 lane_split split=47x83 nt=1
+f64 n=3901 bluestein pad=7840 inner=dif nt=1
 f64 n=3901 nt=1 fast iterative_dif dif=47,83 nt=1
 f64 n=3901 nt=2 fast iterative_dif dif=47,83 nt=1
 f64 n=3901 nt=8 fast iterative_dif dif=47,83 nt=1
@@ -7877,10 +7877,10 @@ f32 n=3906 iterative_dif dif=2,3,7,3,31 nt=1
 f64 n=3906 iterative_dif dif=3,3,7,31,2 nt=1
 f32 n=3907 bluestein pad=7840 inner=dif nt=1
 f64 n=3907 bluestein pad=7840 inner=dif nt=1
-f32 n=3908 lane_split split=4x977 nt=1
-f64 n=3908 lane_split split=4x977 nt=1
+f32 n=3908 bluestein pad=7840 inner=dif nt=1
+f64 n=3908 bluestein pad=7840 inner=dif nt=1
 f32 n=3909 bluestein pad=7840 inner=dif nt=1
-f64 n=3909 lane_split split=3x1303 nt=1
+f64 n=3909 bluestein pad=7840 inner=dif nt=1
 f32 n=3910 iterative_dif dif=17,2,5,23 nt=1
 f64 n=3910 iterative_dif dif=5,17,23,2 nt=1
 f32 n=3911 bluestein pad=7840 inner=dif nt=1
@@ -7969,7 +7969,7 @@ f32 n=3952 iterative_dif dif=2,13,19,8 nt=1
 f64 n=3952 iterative_dif dif=4,13,19,4 nt=1
 f32 n=3953 iterative_dif dif=67,59 nt=1
 f64 n=3953 iterative_dif dif=59,67 nt=1
-f32 n=3954 lane_split split=6x659 nt=1
+f32 n=3954 bluestein pad=8000 inner=dif nt=1
 f64 n=3954 lane_split split=6x659 nt=1
 f32 n=3955 lane_split split=35x113 nt=1
 f64 n=3955 lane_split split=35x113 nt=1
@@ -7978,14 +7978,14 @@ f64 n=3956 iterative_dif dif=23,43,4 nt=1
 f32 n=3957 bluestein pad=8000 inner=dif nt=1
 f64 n=3957 bluestein pad=8000 inner=dif nt=1
 f32 n=3958 bluestein pad=8000 inner=dif nt=1
-f64 n=3958 lane_split split=2x1979 nt=1
-f32 n=3959 lane_split split=37x107 nt=1
-f64 n=3959 lane_split split=37x107 nt=1
+f64 n=3958 bluestein pad=8000 inner=dif nt=1
+f32 n=3959 bluestein pad=8000 inner=dif nt=1
+f64 n=3959 bluestein pad=8000 inner=dif nt=1
 f32 n=3960 iterative_dif dif=3,3,5,11,8 nt=1
 f64 n=3960 iterative_dif dif=3,3,5,11,8 nt=1
 f32 n=3961 lane_split split=17x233 nt=1
 f64 n=3961 lane_split split=17x233 nt=1
-f32 n=3962 lane_split split=14x283 nt=1
+f32 n=3962 bluestein pad=8000 inner=dif nt=1
 f64 n=3962 lane_split split=14x283 nt=1
 f32 n=3963 bluestein pad=8000 inner=dif nt=1
 f64 n=3963 lane_split split=3x1321 nt=1
@@ -8019,8 +8019,8 @@ f32 n=3977 iterative_dif dif=41,97 nt=1
 f64 n=3977 iterative_dif dif=41,97 nt=1
 f32 n=3978 iterative_dif dif=2,13,3,3,17 nt=1
 f64 n=3978 iterative_dif dif=3,3,13,17,2 nt=1
-f32 n=3979 lane_split split=23x173 nt=1
-f64 n=3979 lane_split split=23x173 nt=1
+f32 n=3979 bluestein pad=8000 inner=dif nt=1
+f64 n=3979 bluestein pad=8000 inner=dif nt=1
 f32 n=3980 lane_split split=20x199 nt=1
 f64 n=3980 lane_split split=20x199 nt=1
 f32 n=3981 bluestein pad=8000 inner=dif nt=1
@@ -8135,8 +8135,8 @@ f32 n=4035 bluestein pad=8192 inner=dif nt=1
 f64 n=4035 bluestein pad=8192 inner=dif nt=1
 f32 n=4036 lane_split split=4x1009 nt=1
 f64 n=4036 lane_split split=4x1009 nt=1
-f32 n=4037 lane_split split=11x367 nt=1
-f64 n=4037 lane_split split=11x367 nt=1
+f32 n=4037 bluestein pad=8192 inner=dif nt=1
+f64 n=4037 bluestein pad=8192 inner=dif nt=1
 f32 n=4038 lane_split split=6x673 nt=1
 f64 n=4038 lane_split split=6x673 nt=1
 f32 n=4039 lane_split split=7x577 nt=1
@@ -8193,8 +8193,8 @@ f32 n=4064 lane_split split=32x127 nt=1
 f64 n=4064 lane_split split=32x127 nt=1
 f32 n=4065 lane_split split=15x271 nt=1
 f64 n=4065 lane_split split=15x271 nt=1
-f32 n=4066 lane_split split=38x107 nt=1
-f64 n=4066 lane_split split=38x107 nt=1
+f32 n=4066 bluestein pad=8192 inner=dif nt=1
+f64 n=4066 bluestein pad=8192 inner=dif nt=1
 f32 n=4067 iterative_dif dif=7,7,83 nt=1
 f64 n=4067 iterative_dif dif=7,7,83 nt=1
 f32 n=4068 lane_split split=36x113 nt=1

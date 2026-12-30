@@ -54,7 +54,7 @@
 //       Why: each engine has a closed-form price, and kConvCyc sets the chain against the others.
 //   C2  price_build                 -> each price includes the build of the plan
 //       Why: a one-shot plan pays its build once for each transform.
-//   C3  line_dft::split             -> lane_split in place of Bluestein
+//   C3  line_dft::split_pays        -> lane_split in place of Bluestein
 //       Why: two passes of full vectors do less work than two transforms of the pad.
 //
 // Engines:
@@ -537,7 +537,7 @@ private:
     }
 
     // The route of a length with a prime factor above 11: the cheapest of Bluestein, Rader and the
-    // dif chain. Where Bluestein wins, a length with a lane split takes the split. With price_build
+    // dif chain. Where Bluestein wins, a cheaper lane split takes its place. With price_build
     // each price includes the build of the plan. When the chain wins, *dif_out gets it.
     static route_kind cost_node(std::size_t size, dif_factor_plan* dif_out, bool price_build) {
         route_kind best = route_kind::bluestein;
@@ -557,7 +557,7 @@ private:
                     route_kind::iterative_dif) &&
             dif_out != nullptr)
             *dif_out = chain;
-        if (best == route_kind::bluestein && line_dft<T>::split(size) != 0)
+        if (best == route_kind::bluestein && line_dft<T>::split_pays(size))
             return route_kind::lane_split;
         return best;
     }

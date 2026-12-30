@@ -497,6 +497,12 @@ TEMPLATE_TEST_CASE("a lane split matches the reference in both directions", "[co
     if (W > 2)
         CHECK(line_dft<TestType>::split((W - 1) * 257) == 0);
 
+    // Few rows and a long Rader pass cost more than Bluestein.
+    const std::size_t few = W < 8 ? (W + 1) * 5003 : (W + 1) * 367;
+    CHECK(P(17 * 241, true).route() == R::lane_split);
+    CHECK(P::route_available(R::lane_split, few));
+    CHECK(P(few, true).route() == R::bluestein);
+
     // Full and partial last vectors of each pass, a codelet and a chain for each factor.
     for (const std::size_t n : {W * W, W * 131, (W + 1) * 67, (2 * W - 1) * 131,
                                 std::size_t{17 * 241}, std::size_t{66 * 73}}) {
@@ -873,7 +879,7 @@ TEMPLATE_TEST_CASE("a non-smooth length takes the cheapest of chain, Rader and B
                                         ? dif_chain_cost<TestType>(n, chain, once)
                                         : none};
             const R route = P(n, true, std::size_t(1), nullptr, eff, false).route();
-            const bool split = line_dft<TestType>::split(n) != 0;
+            const bool split = line_dft<TestType>::split_pays(n);
             const R convolution = split ? R::lane_split : R::bluestein;
             const std::size_t k = route == convolution ? 0 : route == R::rader ? 1 : 2;
             if (k == 2)

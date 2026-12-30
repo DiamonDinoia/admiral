@@ -103,10 +103,9 @@ Checks:
   - 'cert-dcl50-cpp'
   - 'cert-dcl58-cpp'
   - '-cert-err33-c'
-  # OFF: seven sites ignore a stdio return, deliberately. cache.hpp has fclose twice on a
-  # read-only sysfs stream and one snprintf. thread_pool.hpp and fftw_compat.cpp have fprintf
-  # and fputs diagnostics to stderr. Enabling it adds `[[maybe_unused]] auto _ =` at seven
-  # sites and finds no defect.
+  # OFF: five sites ignore a stdio return, deliberately. cache.hpp has one snprintf.
+  # thread_pool.hpp and fftw_compat.cpp have fprintf and fputs diagnostics to stderr. Enabling
+  # it adds `[[maybe_unused]] auto _ =` at five sites and finds no defect.
   - 'cert-err52-cpp'
   - 'cert-err60-cpp'
   - 'cert-flp30-c'

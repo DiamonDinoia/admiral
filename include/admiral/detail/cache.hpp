@@ -8,6 +8,7 @@
 #if defined(__linux__)
 #include <unistd.h>
 #include <cstdio>
+#include <memory>
 #elif defined(__APPLE__)
 #include <sys/sysctl.h>
 #endif
@@ -32,21 +33,25 @@ inline constexpr std::size_t kFallbackL3Bytes = std::size_t{45} << 20;
 inline constexpr std::size_t kFallbackL1DBytes = std::size_t{32} << 10;
 
 #if defined(__linux__)
+struct file_closer {
+    void operator()(std::FILE* f) const noexcept { (void)std::fclose(f); }
+};
+using file_ptr = std::unique_ptr<std::FILE, file_closer>;
+
 // Visit every cpu id in a sysfs cpu list ("0-15,32-47").
 template<typename F>
 inline void for_each_sysfs_cpu(const char* path, F&& visit) {
-    std::FILE* f = std::fopen(path, "re");
+    const file_ptr f{std::fopen(path, "re")};
     if (!f) return;
     unsigned a = 0, b = 0;
     char sep = 0;
-    while (std::fscanf(f, "%u%c", &a, &sep) >= 1) {
-        if (sep == '-' && std::fscanf(f, "%u%c", &b, &sep) >= 1)
+    while (std::fscanf(f.get(), "%u%c", &a, &sep) >= 1) {
+        if (sep == '-' && std::fscanf(f.get(), "%u%c", &b, &sep) >= 1)
             for (unsigned c = a; c <= b; ++c) visit(c);
         else
             visit(a);
         if (sep != ',') break;
     }
-    std::fclose(f);
 }
 
 // True when `cpu` is the first hardware thread of its physical core. Counting only first siblings
@@ -55,12 +60,10 @@ inline void for_each_sysfs_cpu(const char* path, F&& visit) {
     char path[96];
     std::snprintf(path, sizeof path,
                   "/sys/devices/system/cpu/cpu%u/topology/thread_siblings_list", cpu);
-    std::FILE* f = std::fopen(path, "re");
+    const file_ptr f{std::fopen(path, "re")};
     if (!f) return true;
     unsigned first = cpu;
-    const bool ok = std::fscanf(f, "%u", &first) == 1;
-    std::fclose(f);
-    return !ok || first == cpu;
+    return std::fscanf(f.get(), "%u", &first) != 1 || first == cpu;
 }
 #endif
 

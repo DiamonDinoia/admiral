@@ -140,6 +140,7 @@ TEMPLATE_TEST_CASE("c2c N-D nthreads=1 vs 4 agrees within the FFT rounding floor
         {64, 512},
         {16, 8192},
         {67, 512},
+        {511, 129},
         {8, 8, 512},
         {64, 64, 64},
         {128, 128, 128},
@@ -174,6 +175,7 @@ TEMPLATE_TEST_CASE("r2c/c2r N-D nthreads=1 vs 4 agrees within the FFT rounding f
         {16, 8192},
         {8, 8, 512},
         {512, 513},
+        {511, 129},
     };
     for (const auto& shape : shapes) {
         INFO("shape=" << shape_str(shape) << " prec=" << (sizeof(T) == 4 ? "f32" : "f64"));
@@ -1781,7 +1783,8 @@ TEMPLATE_TEST_CASE("concurrent execute on one plan: correctness at nthreads=1 an
     // 64^3 takes heap scratch on a col_dif axis, so the two executes contend for the plan's
     // scratch arena; the repeats make the two executes overlap.
     for (const auto& shape :
-         {std::vector<std::size_t>{64, 512}, std::vector<std::size_t>{64, 64, 64}}) {
+         {std::vector<std::size_t>{64, 512}, std::vector<std::size_t>{511, 129},
+          std::vector<std::size_t>{64, 64, 64}}) {
         std::size_t Ntot = 1;
         for (const auto e : shape) Ntot *= e;
         const auto in0 = make_input<TestType>(Ntot, 0xCCCCu);

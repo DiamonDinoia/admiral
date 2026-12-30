@@ -505,7 +505,7 @@ public:
 
     // As multipass_run.
     template<typename V>
-    std::pair<vp::plane<V>, vp::plane<V>> run(const vp::lane_planes<V>& p) const {
+    [[nodiscard]] std::pair<vp::plane<V>, vp::plane<V>> run(const vp::lane_planes<V>& p) const {
         if constexpr (std::is_same_v<V, xsimd::batch<T>>)
             if (codelet_) {
                 tile_codelet_dispatch<T>(p.re.p, p.im.p, p.re2.p, p.im2.p, n_);
@@ -514,7 +514,8 @@ public:
         return vp::multipass_run<T, V>(tab_, p);
     }
     template<typename V>
-    std::pair<vp::plane<V>, vp::plane<V>> run_inverse(const vp::lane_planes<V>& p) const {
+    [[nodiscard]] std::pair<vp::plane<V>, vp::plane<V>>
+    run_inverse(const vp::lane_planes<V>& p) const {
         const auto [im, re] = run(vp::lane_planes<V>(p.im, p.re, p.im2, p.re2));
         return {re, im};
     }

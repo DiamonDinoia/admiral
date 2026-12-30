@@ -259,7 +259,7 @@ private:
         if (nreal != extent(rdist_, real_size()) || ncplx != extent(cdist_, cplx_size()))
             ADM_UNLIKELY throw size_error(detail::kSizeMismatch);
     }
-    std::size_t extent(std::size_t dist, std::size_t size) const noexcept {
+    [[nodiscard]] std::size_t extent(std::size_t dist, std::size_t size) const noexcept {
         return howmany_ == 0 ? 0 : (howmany_ - 1) * dist + size;
     }
     // Transforms at a distance below their size would overlap.

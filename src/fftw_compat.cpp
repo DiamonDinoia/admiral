@@ -193,7 +193,7 @@ struct layout {
     std::ptrdiff_t stride, dist;
     size_t howmany;
 
-    size_t size() const {
+    [[nodiscard]] size_t size() const {
         size_t s = 1;
         for (const size_t e : n)
             s *= e;
@@ -201,7 +201,7 @@ struct layout {
     }
 
     // Contiguous transforms with no padding inside one: a plan reads the array as it is.
-    bool packed() const {
+    [[nodiscard]] bool packed() const {
         return stride == 1 && std::equal(n.begin() + 1, n.end(), embed.begin() + 1) &&
                (howmany <= 1 || dist >= static_cast<std::ptrdiff_t>(size()));
     }

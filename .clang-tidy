@@ -137,6 +137,10 @@ Checks:
   # OFF: the project has explicit instantiation declarations, and the tree avoids
   # anonymous namespaces inside headers to keep extern-template viable.
 
+  # ---- Modernize (one spelling in the whole tree) ------------------------
+  - 'modernize-concat-nested-namespaces'
+  - 'modernize-use-nodiscard'
+
   # ---- Readability (defect-catching only, no naming/style rewrites) ------
   - 'readability-avoid-const-params-in-decls'
   # readability-deleted-default was REMOVED from clang-tidy in LLVM 18; the compiler

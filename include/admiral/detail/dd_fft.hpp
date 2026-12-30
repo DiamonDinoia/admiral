@@ -1441,7 +1441,7 @@ private:
     }
 
     // Engaged exactly when x87_ is null; every caller runs after the x87_ test.
-    const dd_four_step<T>& fs() const {
+    [[nodiscard]] const dd_four_step<T>& fs() const {
         if (!fs_) ADM_UNLIKELY throw internal_error("dd engine not built");
         return *fs_;
     }
@@ -1655,7 +1655,7 @@ private:
     }
 
     // Engaged exactly when x87_ is null; every caller runs after the x87_ test.
-    const dd_c2c<T>& eng() const {
+    [[nodiscard]] const dd_c2c<T>& eng() const {
         if (!eng_) ADM_UNLIKELY throw internal_error("dd engine not built");
         return *eng_;
     }

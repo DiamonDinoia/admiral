@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace admiral::detail {
@@ -128,7 +129,10 @@ void four_step_square_transpose_inplace(std::complex<T>* m, std::size_t ld, std:
         }
     }
     for (std::size_t j = nv; j < n; ++j)
-        for (std::size_t i = 0; i < j; ++i) std::swap(m[i * ld + j], m[j * ld + i]);
+        for (std::size_t i = 0; i < j; ++i) {
+            using std::swap;
+            swap(m[i * ld + j], m[j * ld + i]);
+        }
 }
 
 template<typename T>

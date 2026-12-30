@@ -111,9 +111,10 @@ template<typename E>
 void copy_lines(const char* src, npy_intp src_line, npy_intp src_elem, char* dst, npy_intp dst_line,
                 npy_intp dst_elem, npy_intp m, npy_intp n, bool across) {
     if (across) {
-        std::swap(src_line, src_elem);
-        std::swap(dst_line, dst_elem);
-        std::swap(m, n);
+        using std::swap;
+        swap(src_line, src_elem);
+        swap(dst_line, dst_elem);
+        swap(m, n);
     }
     for (npy_intp i = 0; i < m; ++i)
         for (npy_intp j = 0; j < n; ++j)
@@ -637,7 +638,8 @@ struct transform {
                 });
             cache_[1] = std::move(e);
         }
-        std::swap(cache_[0], cache_[1]);
+        using std::swap;
+        swap(cache_[0], cache_[1]);
         return cache_[0].run;
     }
 
@@ -1262,7 +1264,8 @@ public:
         if (!store_)
             return;
         std::rotate(state.plans.begin(), state.plans.begin() + 1, state.plans.end());
-        std::swap(state.plans.back(), plan_);
+        using std::swap;
+        swap(state.plans.back(), plan_);
         npy_intp bytes = 0;
         for (std::size_t i = state.plans.size(); i-- > 0;)
             if (state.plans[i] && (bytes += state.plans[i]->bytes()) > kStoredBytes)

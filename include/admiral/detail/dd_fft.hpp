@@ -611,8 +611,9 @@ ADM_ALWAYS_INLINE void dd_load_ld(const std::complex<long double>* p, std::size_
     dd_u64 mr, er, mi, ei;
     ld_fields_load(p, valid, mr, er, mi, ei);
     if constexpr (!forward) {
-        std::swap(mr, mi);
-        std::swap(er, ei);
+        using std::swap;
+        swap(mr, mi);
+        swap(er, ei);
     }
     gdd re, im;
     dd_from_fields(mr, er, s, re.hi, re.lo);
@@ -626,7 +627,10 @@ ADM_ALWAYS_INLINE void dd_store_ld(const double* src, const dd_grid& g,
                                    std::complex<long double>* p, std::size_t valid) {
     gdd re, im;
     dd_load(src, re, im);
-    if constexpr (!forward) std::swap(re, im);
+    if constexpr (!forward) {
+        using std::swap;
+        swap(re, im);
+    }
     dd_u64 mr, er, mi, ei;
     const bool fast = dd_to_fields(re.hi, re.lo, g, mr, er);
     if (dd_to_fields(im.hi, im.lo, g, mi, ei) && fast) {
@@ -1726,14 +1730,16 @@ public:
             [&](std::size_t j, std::size_t, double* dst) {
                 std::copy_n(z + j / kDdW * kDdElem, kDdElem, dst);
                 for (std::size_t l = 0; l < kDdW; ++l) {
-                    std::swap(dst[l], dst[2 * kDdW + l]);
-                    std::swap(dst[kDdW + l], dst[3 * kDdW + l]);
+                    using std::swap;
+                    swap(dst[l], dst[2 * kDdW + l]);
+                    swap(dst[kDdW + l], dst[3 * kDdW + l]);
                 }
             },
             [&](std::size_t k, std::size_t lanes, double* src) {
                 gdd re, im;
                 dd_load(src, re, im);
-                std::swap(re, im);
+                using std::swap;
+                swap(re, im);
                 dd_store(src, re + x0g_r, im + x0g_i);
                 std::complex<T> w[kDdW];
                 dd_store_ld<true>(src, g, w, lanes);

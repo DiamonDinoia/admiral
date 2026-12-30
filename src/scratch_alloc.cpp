@@ -134,7 +134,8 @@ void unmap_or_keep(std::size_t* m) noexcept {
         // any more do not stay.
         std::size_t kept = 0;
         for (std::size_t*& spare : t_spare.block) {
-            std::swap(m, spare);
+            using std::swap;
+            swap(m, spare);
             if (spare != nullptr && (kept += *spare) > kSpareBytes) {
                 std::size_t* const old = std::exchange(spare, nullptr);
                 ::munmap(old, *old);

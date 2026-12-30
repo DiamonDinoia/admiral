@@ -30,6 +30,7 @@
 #include <sstream>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -217,7 +218,8 @@ double run_case(const std::vector<std::size_t>& shape, char dir, unsigned seed, 
             v.im += R(np(gp)) * s;
         }
     } else if (!std::strcmp(plant, "swap")) {
-        std::swap(y.front(), y.back());
+        using std::swap;
+        swap(y.front(), y.back());
     }
     R num = 0, den = 0;
     for (std::size_t k = 0; k < nout; ++k) {

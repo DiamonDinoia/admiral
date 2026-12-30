@@ -945,11 +945,16 @@ struct object_lock {
 #else
     explicit object_lock(PyObject*) {}
 #endif
+    object_lock(const object_lock&) = delete;
+    object_lock& operator=(const object_lock&) = delete;
 };
 
 struct gil_release {
     PyThreadState* state = PyEval_SaveThread();
+    gil_release() = default;
     ~gil_release() { PyEval_RestoreThread(state); }
+    gil_release(const gil_release&) = delete;
+    gil_release& operator=(const gil_release&) = delete;
 };
 
 // Below this many elements a transform is shorter than a few GIL switches, so it keeps the GIL.

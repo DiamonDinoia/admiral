@@ -84,7 +84,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/tiers/s390x.cmake)
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(admiral_optimization_flags INTERFACE
-            -fomit-frame-pointer
+            ${ADM_CLANG_OPT}-fomit-frame-pointer
         )
     endif()
     if(ADM_CLANG_OPT)

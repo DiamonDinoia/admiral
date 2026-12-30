@@ -82,6 +82,16 @@ struct lane_unpack {
     }
 };
 
+struct lane_reverse {
+    static constexpr std::size_t get(std::size_t i, std::size_t n) { return n - 1 - i; }
+};
+
+template<typename V>
+[[nodiscard]] ADM_ALWAYS_INLINE V reversed(V v) {
+    using U = xsimd::as_unsigned_integer_t<typename V::value_type>;
+    return xsimd::swizzle(v, xsimd::make_batch_constant<U, lane_reverse, typename V::arch_type>());
+}
+
 // The two halves of v, swapped. GCC 14 lowers this swizzle in 64-bit words at x86-64-v3 to
 // vpermpd or vpermq. The shuffle in 32-bit words of v with itself gives vperm2f128.
 template<typename V>

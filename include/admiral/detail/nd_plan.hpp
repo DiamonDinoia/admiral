@@ -201,7 +201,8 @@ make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool 
         dif_factor_plan chain = XSIMD_WITH_NEON
                                     ? dif_elected_chain<T>(length)
                                     : dif_column_chain<T>(length, cpu_cache().l2_ways, col_threads);
-        if constexpr (sizeof(T) == 4) {
+        // 32 vector registers hold a radix 8, and one pass of radix 16 replaces two of radix 4.
+        if constexpr (sizeof(T) == 4 && poet::vector_register_count() < 32) {
             constexpr std::size_t W = xsimd::batch<T>::size;
             const bool small_inner =
                 (nd_col_block<T>(length, inner, nthreads, 1, !st.col_codelet, true) / W) < 4

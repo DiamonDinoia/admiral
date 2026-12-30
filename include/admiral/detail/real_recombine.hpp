@@ -10,8 +10,7 @@
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // The recombine row is tw[k] = exp(-i pi k / M), so tw[M - k] = -conj(tw[k]) exactly: the row
 // holds only k = 0 .. M / 2 and the upper half comes from this mirror.
@@ -199,7 +198,6 @@ inline void c2r_even_recombine(const std::complex<T>* X, const std::complex<T>* 
         Z[M - k] = c2r_even_bin(Xm, Xk, mirror_tw(tw[k]), h);
     }
     if ((M & 1) == 0) Z[M / 2] = c2r_even_bin(zm, zm, tw[M / 2], h);
-}
 }
 }
 

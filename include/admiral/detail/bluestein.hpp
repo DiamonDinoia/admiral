@@ -17,8 +17,7 @@
 #include "scratch.hpp"
 #include "twiddles.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<typename T>
 class plan_impl;
@@ -114,5 +113,4 @@ private:
     }
 };
 
-}
 }

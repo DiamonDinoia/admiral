@@ -22,8 +22,7 @@
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Admission: powers of two covering whole batches with the lift group intact, sized by the
 // register model. Live set is K = 2N/W data registers plus a working set of four (twiddle
@@ -377,7 +376,6 @@ ADM_ALWAYS_INLINE void flat_row_apply(const T* ADM_RESTRICT srcp, T* ADM_RESTRIC
     }
 }
 
-}
 }
 
 #include "undef_macros.hpp"

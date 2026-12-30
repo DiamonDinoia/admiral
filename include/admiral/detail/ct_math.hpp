@@ -15,8 +15,7 @@
 #include "cxx_compat.hpp"
 #include "route_data.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // A T wider than long double is its own fold type, ct_dd below included.
 template<typename T>
@@ -171,7 +170,6 @@ template<>
 inline constexpr ct_dd ct_sqrt2<ct_dd>{0x1.6a09e667f3bcdp+0, -0x1.bdd3413b26456p-54};
 
 }
-}
 
 template<>
 struct std::numeric_limits<admiral::detail::ct_dd> {
@@ -180,8 +178,7 @@ struct std::numeric_limits<admiral::detail::ct_dd> {
     static constexpr admiral::detail::ct_dd epsilon() { return {0x1p-104, 0}; }
 };
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // The series and the octant fold below run at compile time through the consteval names; the
 // double-double engine also runs them to build its twiddle tables.
@@ -611,5 +608,4 @@ inline constexpr double kRegUsableFraction = 0.75;
     return static_cast<std::size_t>(static_cast<double>(vregs) * kRegUsableFraction);
 }
 
-}
 }

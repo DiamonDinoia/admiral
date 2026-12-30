@@ -25,8 +25,7 @@
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Admission: an equality whitelist per (N, W, sizeof(T)):
 //   ADMIT:  N in {4, 8}, sizeof(T) == 8, W in {2, 4}.
@@ -204,7 +203,6 @@ ADM_ALWAYS_INLINE void flat_tiny_apply(const T* ADM_RESTRICT srcp, T* ADM_RESTRI
     }
 }
 
-}
 }
 
 #include "undef_macros.hpp"

@@ -25,8 +25,7 @@
 #include "scratch.hpp"
 #include "twiddle_row.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 struct dif_factor_plan {
     static constexpr std::size_t max_passes = 32;
@@ -1252,5 +1251,4 @@ template<typename T>
     return s;
 }
 
-}
 }

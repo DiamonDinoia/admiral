@@ -13,8 +13,7 @@
 #include "simd.hpp"
 #include <admiral/detail/codelet_max.hpp>
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // N > 0 has no prime factor above Max, 7 or 11. Every power of two passes.
 // The route model runs this on every pad candidate.
@@ -307,5 +306,4 @@ extern template void col_codelet_dispatch<double>(bool, const std::complex<doubl
 template<unsigned N, typename T, bool Forward>
 void granule_cube_apply(const std::complex<T>* in, std::complex<T>* out, T fct);
 
-}
 }

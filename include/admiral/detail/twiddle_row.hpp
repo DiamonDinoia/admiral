@@ -13,8 +13,7 @@
 #include "macros.hpp"
 #include "portable_trig.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<typename B>
 ADM_ALWAYS_INLINE void cmul_ip(B& are, B& aim, const B& bre, const B& bim) {
@@ -275,7 +274,6 @@ void geom_twiddle_row_packed(std::size_t step, std::size_t den, std::size_t n,
         geom_row_exact<T, Forward>(step, den, n, memo, sink);
 }
 
-}
 }
 
 #include "undef_macros.hpp"

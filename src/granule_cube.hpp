@@ -24,8 +24,7 @@
 
 #include "admiral/detail/macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<unsigned N, typename T, bool Forward, bool Scaled, typename V>
 ADM_ALWAYS_INLINE void granule_cube_run(const std::complex<T>* in, std::complex<T>* out,
@@ -44,7 +43,6 @@ void granule_cube_apply(const std::complex<T>* in, std::complex<T>* out, T fct) 
     else             granule_cube_run<N, T, Forward, true, V>(in, out, fct);
 }
 
-}
 }
 
 #include "admiral/detail/undef_macros.hpp"

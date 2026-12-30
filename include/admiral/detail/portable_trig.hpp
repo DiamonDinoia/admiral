@@ -22,9 +22,7 @@
     #define ADM_POW2_CIRCLE 1
 #endif
 
-namespace admiral {
-namespace detail {
-namespace portable_trig {
+namespace admiral::detail::portable_trig {
 
 // pi / (4 d) as double-double for each den d up to kPhaseDenMax, folded at compile time, because
 // the run-time ct_dd division pins each step. A folded entry is at least as near pi / (4 d) as
@@ -376,5 +374,3 @@ sincos_turns(std::size_t num, std::size_t den, bool forward, turns_memo* memo = 
     return forward ? sincos_turns<true>(num, den, memo) : sincos_turns<false>(num, den, memo);
 }
 }
-}
-} // namespace admiral

@@ -15,8 +15,7 @@
 #include "cache.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 struct aos_even_lane {
     static constexpr std::size_t get(std::size_t i, std::size_t) { return 2 * i; }
@@ -396,7 +395,6 @@ ADM_ALWAYS_INLINE void aos_interleave_masked(T* ADM_RESTRICT dst, xsimd::batch<T
 // The block boundaries move with the output address, and the full-tile stores above are the
 // only store strategy: a peeled grid stores cache-line-aligned segments without a split
 // store, and head and tail overlap it in a fixed order.
-}
 }
 
 #include "undef_macros.hpp"

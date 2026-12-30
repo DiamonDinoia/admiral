@@ -20,8 +20,7 @@
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // The butterfly emit closures as named stateless functors, the invoke-table idiom: one type
 // per (T [, Forward] [, PW]) instead of one closure type per enclosing pass instantiation.
@@ -992,7 +991,6 @@ template<typename T, bool Forward>
 inline constexpr dif_col_pass_fused_staged_invoke_t<T, Forward>
     dif_col_pass_fused_staged_invoke{};
 
-}
 }
 
 #include "undef_macros.hpp"

@@ -32,8 +32,7 @@
 #include "thread_pool.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 [[nodiscard]] constexpr bool r2r_forward_is_dct2(r2r_kind kind) noexcept {
     return kind == r2r_kind::dct2 || kind == r2r_kind::dst2;
@@ -906,7 +905,6 @@ void r2r_plan<T>::cols_type4(const T* x, T* y, T* z, std::size_t bw, T fct) cons
 extern template class r2r_plan<float>;
 extern template class r2r_plan<double>;
 
-}
 }
 
 #include "undef_macros.hpp"

@@ -28,8 +28,7 @@
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Admission: an entry is true only where the dialect was measured for that precision.
 // 16 f64 is a measured loss and stays out; N < 9 stays with
@@ -784,7 +783,6 @@ ADM_ALWAYS_INLINE void granule_col_tile(const std::complex<T>* in, std::size_t i
     });
 }
 
-}
 }
 
 #include "undef_macros.hpp"

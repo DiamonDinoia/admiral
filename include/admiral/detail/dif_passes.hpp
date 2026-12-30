@@ -20,8 +20,7 @@
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Twiddle-store pair for one butterfly output: re = fnma(owi, si, owr * sr), im = fma(owr,
 // si, owi * sr). One always-inline wrapper per store flavor; each carries exactly the pair
@@ -1435,7 +1434,6 @@ void dif_pass_last(const T* ccre, const T* ccim, std::complex<T>* data, std::siz
         blocks(rowperm, l1 * IP * 2 * sizeof(T) > kPrefetchBytes);
     else
         blocks(nullptr, false);
-}
 }
 }
 

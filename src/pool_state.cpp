@@ -4,8 +4,7 @@
 #include <admiral/detail/thread_pool.hpp>
 
 #if ADM_THREADS
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 std::atomic<std::size_t>& awake_pool_workers() noexcept {
     static std::atomic<std::size_t> n{0};
@@ -19,6 +18,5 @@ last_dispatch& last_dispatch::of_caller() noexcept {
     return slots[(h * 0x9E3779B97F4A7C15u) >> 58];
 }
 
-} // namespace detail
-} // namespace admiral
+} // namespace admiral::detail
 #endif

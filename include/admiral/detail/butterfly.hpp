@@ -18,8 +18,7 @@
 
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<typename T, std::size_t IP, typename V, typename Emit>
 ADM_ALWAYS_INLINE void radix_sym_dft(const V (&xr)[IP],
@@ -849,7 +848,6 @@ auto pick_small(std::size_t N) {
     return poet::dispatch(Pick{}, poet::dispatch_param<sizes>{N});
 }
 
-}
 }
 
 #include "undef_macros.hpp"

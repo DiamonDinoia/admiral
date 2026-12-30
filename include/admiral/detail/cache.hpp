@@ -14,8 +14,7 @@
 
 #include "cxx_compat.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Bytes. derived: the cache line of x86-64.
 inline constexpr std::size_t kCacheLine = 64;
@@ -131,6 +130,5 @@ struct cache_bytes {
 // Bytes. derived: a larger array comes from DRAM on each pass. An unprobed L3 (0) fits nothing.
 [[nodiscard]] inline bool fits_l3(std::size_t bytes) {
     return bytes <= cpu_cache().l3;
-}
 }
 }

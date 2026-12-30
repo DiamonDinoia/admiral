@@ -7,8 +7,7 @@
 
 #include <atomic>
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 namespace {
 [[nodiscard]] std::atomic<std::size_t>& override_slot(std::size_t elem_bytes) {
@@ -25,5 +24,4 @@ void set_large_route_serial_override(std::size_t elem_bytes, std::size_t bytes) 
     override_slot(elem_bytes).store(bytes, std::memory_order_relaxed);
 }
 
-}  // namespace detail
-}  // namespace admiral
+}  // namespace admiral::detail

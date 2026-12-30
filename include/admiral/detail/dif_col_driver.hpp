@@ -17,8 +17,7 @@
 #include "dif_col_pass.hpp"
 #include "twiddles.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Tiles. measured: Rome, Icelake, Genoa, 8 threads, 2026-12-22. 4 loses up to 4x, 1024 up to 3x.
 inline constexpr std::size_t kTilesPerWorker = 16;
@@ -215,5 +214,4 @@ extern template void col_dif_execute_ws<double, false>(
     double*, const dif_twiddle_set<double>&, double, const std::complex<double>*, std::size_t,
     bool);
 
-}
 }

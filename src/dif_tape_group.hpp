@@ -7,8 +7,7 @@
 
 #include <utility>
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<typename T, bool Forward, bool Last, bool Chip>
 struct dif_tape_end_maker {
@@ -41,5 +40,4 @@ auto dif_tape_group<T, Forward, Group>::last(std::size_t ip) -> fn_t {
     return dif_tape_group_fn<T, Forward, true>(ip, Group{});
 }
 
-}
 }

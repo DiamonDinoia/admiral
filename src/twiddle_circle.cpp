@@ -11,9 +11,7 @@
 
 #ifdef ADM_POW2_CIRCLE
 
-namespace admiral {
-namespace detail {
-namespace portable_trig {
+namespace admiral::detail::portable_trig {
 
 // The bits are the 64-bit-mantissa long double fold rounded once to double. portable_trig.hpp
 // defines ADM_POW2_CIRCLE only for that format, so this table exists only for that format.
@@ -43,8 +41,6 @@ constexpr std::array<ct_sincos_v<double>, kPow2CircleDen> pow2_circle = [] {
 // expression with those bits.
 static_assert(pow2_circle[4].s == 0x1.6a09e667f3bcdp-1 && pow2_circle[4].c == 0x1.6a09e667f3bcdp-1);
 
-} // namespace portable_trig
-} // namespace detail
-} // namespace admiral
+} // namespace admiral::detail::portable_trig
 
 #endif

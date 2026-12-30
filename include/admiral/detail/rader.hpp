@@ -20,8 +20,7 @@
 #include "twiddles.hpp"
 #include "vecpass.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // The inner transform of length p - 1 is a codelet or a dif chain.
 [[nodiscard]] inline bool rader_supported(std::size_t p) {
@@ -150,5 +149,4 @@ private:
     }
 };
 
-}
 }

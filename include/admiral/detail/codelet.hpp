@@ -20,8 +20,7 @@
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<unsigned N, unsigned R, typename T, bool Imag>
 ADM_CONSTEVAL std::array<T, (R - 1) * (N / R)> make_twiddle_table() {
@@ -768,7 +767,6 @@ ADM_NOINLINE void rader_apply(const V* xre, const V* xim, std::size_t xstride,
     }
 }
 
-}
 }
 
 #include "undef_macros.hpp"

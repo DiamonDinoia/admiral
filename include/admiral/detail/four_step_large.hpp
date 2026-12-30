@@ -26,8 +26,7 @@
 #include <limits>
 #include <vector>
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Rows. derived: a B x B panel holds both tiles of a pair in L1.
 constexpr std::size_t four_step_tblock = 32;
@@ -763,7 +762,6 @@ struct four_step_large_plan {
     }
 };
 
-}
 }
 
 #include "undef_macros.hpp"

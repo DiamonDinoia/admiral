@@ -55,8 +55,7 @@
 #include <new>
 #include <utility>
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 namespace {
 // The seam is the only heap the engine reaches, so counting here is what lets a test assert
 // that soa_scratch keeps small n on the stack and falls back for large n. A global
@@ -219,5 +218,4 @@ void scratch_free(void* p, std::size_t align) noexcept {
     ::operator delete[](p, std::align_val_t{align});
 }
 
-}  // namespace detail
-}  // namespace admiral
+}  // namespace admiral::detail

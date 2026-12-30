@@ -23,9 +23,7 @@
 
 #include "admiral/detail/macros.hpp"
 
-namespace admiral {
-
-namespace detail {
+namespace admiral::detail {
 
 template<typename T>
 inline std::size_t split_batch_threads(std::size_t requested, std::size_t total,
@@ -513,7 +511,6 @@ const tier_ops<T>* tier_entry::operator()(Arch, T*) const noexcept {
     return &engine_ops<T>;
 }
 
-}
 }
 
 #include "admiral/detail/undef_macros.hpp"

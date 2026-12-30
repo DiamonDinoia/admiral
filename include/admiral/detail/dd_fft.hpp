@@ -38,8 +38,7 @@
 
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 inline constexpr bool kDdLongDouble = std::numeric_limits<long double>::digits == 64 &&
                                       sizeof(long double) == 16 && kFusedFma;
@@ -172,7 +171,6 @@ template<>
 inline constexpr ct_dd_plain ct_sqrt2<ct_dd_plain>{0x1.6a09e667f3bcdp+0,
                                                    -0x1.bdd3413b26456p-54};
 }
-}
 
 template<>
 struct std::numeric_limits<admiral::detail::ct_dd_plain> {
@@ -181,8 +179,7 @@ struct std::numeric_limits<admiral::detail::ct_dd_plain> {
     static constexpr admiral::detail::ct_dd_plain epsilon() { return {0x1p-104, 0}; }
 };
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // The term ratios of the sine and cosine series, 1 / ((2k - 1) 2k) and 1 / (2k (2k + 1)) for
 // k = 1 .. 15, each rounded once from ct_dd at compile time. 15 terms reach 2^-104 at pi / 4.
@@ -1847,7 +1844,6 @@ private:
     aligned_buffer<double> bhat_fwd_, bhat_inv_;
     std::optional<dd_c2c<T>> inner_;
 };
-}
 }
 
 #include "undef_macros.hpp"

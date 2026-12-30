@@ -27,8 +27,7 @@ template<> struct make_sized_batch<double, 2> { using type = batch<double>; };
 #include <xsimd/xsimd.hpp>
 #endif
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // float and double take xsimd's register barrier, and so does a batch of them. x87 long double
 // has no "+x" or "+w" form, so it and any class keep "+m". An array of batches goes element by
@@ -64,5 +63,4 @@ ADM_COMPAT_INLINE void value_barrier(T& v) noexcept {
 #endif
 }
 
-}  // namespace detail
-}  // namespace admiral
+}  // namespace admiral::detail

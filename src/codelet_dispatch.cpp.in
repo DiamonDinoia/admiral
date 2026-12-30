@@ -9,8 +9,7 @@
 
 #include "admiral/detail/macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // The dense range of the catalog.
 using codelet_catalog_seq = @ADM_CODELET_SEQUENCE@;
@@ -170,7 +169,6 @@ template void codelet_dispatch<float,  false>(const std::complex<float>*,  std::
 template void codelet_dispatch<double, true >(const std::complex<double>*, std::complex<double>*, std::size_t);
 template void codelet_dispatch<double, false>(const std::complex<double>*, std::complex<double>*, std::size_t);
 
-} // namespace detail
-} // namespace admiral
+} // namespace admiral::detail
 
 #include "admiral/detail/undef_macros.hpp"

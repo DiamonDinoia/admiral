@@ -34,8 +34,7 @@
 #  include <concepts>
 #endif
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<typename T>
 class real_adm_plan {
@@ -813,7 +812,6 @@ extern template class real_adm_plan<double>;
 extern template class nd_real_plan<float>;
 extern template class nd_real_plan<double>;
 
-}
 }
 
 #include "undef_macros.hpp"

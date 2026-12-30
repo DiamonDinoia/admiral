@@ -4,8 +4,7 @@
 
 #include <cstddef>
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // The index of the row of length n, or kRouteNone. An index, not a pointer: gcc under ASan does
 // not fold the null test of the address of a table in a constant expression.
@@ -91,5 +90,4 @@ template<typename T, std::size_t K>
     return i != kRouteNone && (sizeof(T) == 4 ? t[i].f32 : t[i].f64);
 }
 
-} // namespace detail
-} // namespace admiral
+} // namespace admiral::detail

@@ -125,8 +125,7 @@
 
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // True when the pool of a plan lives for one transform, so its start and join are in its price.
 [[nodiscard]] constexpr bool is_cold(pool_price pp, admiral::effort eff) {
@@ -968,7 +967,6 @@ void plan_impl<T>::execute_many(std::complex<T>* data, std::size_t n, std::size_
 extern template class plan_impl<float>;
 extern template class plan_impl<double>;
 
-}
 }
 
 #include "undef_macros.hpp"

@@ -18,14 +18,12 @@
 
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 // One forward DFT of N per lane, out of place, on vp::plane arrays (src/codelet_dispatch.cpp.in).
 // N must be a catalog size of at most kColCodeletMax; any other N transforms nothing.
 template<typename T>
 void tile_codelet_dispatch(const xsimd::batch<T>* xre, const xsimd::batch<T>* xim,
                            xsimd::batch<T>* yre, xsimd::batch<T>* yim, std::size_t N);
-}
 }
 
 namespace vp {
@@ -460,8 +458,7 @@ std::pair<plane<V>, plane<V>> multipass_run(const multipass_tables<T>& tab, lane
 
 } // namespace vp
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // The vector for a tile with half of the lines of a 512-bit vector, else void. The passes take the
 // same instructions, and the planes are half as large. No lane is empty, so it needs no masks.
@@ -1060,7 +1057,6 @@ private:
     }
 };
 
-} // namespace detail
-} // namespace admiral
+} // namespace admiral::detail
 
 #include "undef_macros.hpp"

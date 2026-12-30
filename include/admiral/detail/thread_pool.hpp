@@ -38,8 +38,7 @@ inline constexpr bool is_chunk_body_v =
     std::is_invocable_v<F&, std::size_t, std::size_t, std::size_t>;
 }
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Elements. measured: Rome, Icelake, Genoa, 2026-09.
 inline constexpr std::size_t kThreadMinElems = std::size_t{1} << 15;
@@ -1008,6 +1007,5 @@ inline void parallel_for(thread_pool* pool, std::size_t n, std::size_t total_ele
     } else {
         body(std::size_t{0}, n, std::size_t{0});
     }
-}
 }
 }

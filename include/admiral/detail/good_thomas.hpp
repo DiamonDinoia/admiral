@@ -19,8 +19,7 @@
 #include "simd_swizzle.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 [[nodiscard]] ADM_CONSTEVAL bool good_thomas_coprime(std::size_t a, std::size_t b) noexcept {
     return std::gcd(a, b) == 1;
@@ -372,7 +371,6 @@ extern template void good_thomas_run<double, false>(const std::complex<double>*,
 extern template void good_thomas_run<float, false>(const std::complex<float>*, std::complex<float>*, std::size_t, float) noexcept;
 extern template void good_thomas_run<double, false>(const std::complex<double>*, std::complex<double>*, std::size_t, double) noexcept;
 
-}
 }
 
 #include "undef_macros.hpp"

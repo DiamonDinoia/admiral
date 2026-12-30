@@ -18,8 +18,7 @@
 
 #include "admiral/detail/macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<typename T, bool Forward>
 struct aos_sink {
@@ -675,7 +674,6 @@ void col_codelet_apply(const std::complex<T>* in, std::size_t in_inner,
         return;  // the granule driver hands leftover columns back to col_codelet_body
     }
     col_codelet_body<N, T>(in, in_inner, out, out_inner, ncols, scale, Forward);
-}
 }
 }
 

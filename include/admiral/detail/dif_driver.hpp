@@ -21,8 +21,7 @@
 
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<typename T>
 struct dif_rt {
@@ -473,7 +472,6 @@ template<typename T>
 void dif_execute_in_place(bool forward, const std::complex<T>* in, std::complex<T>* out,
                           std::size_t N, const dif_twiddle_set<T>& tw, T scale = T(1)) {
     with_direction(forward, [&](auto fwd) { dif_execute_in_place<T, fwd>(in, out, N, tw, scale); });
-}
 }
 }
 

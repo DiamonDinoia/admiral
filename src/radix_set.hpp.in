@@ -10,8 +10,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 inline constexpr bool dif_wide_radices = poet::vector_register_count() >= 32;
 using dif_radix_set = std::conditional_t<
@@ -19,5 +18,4 @@ using dif_radix_set = std::conditional_t<
     std::integer_sequence<std::size_t, 2, @ADM_RADICES_WIDE_CSV@>,
     std::integer_sequence<std::size_t, 2, @ADM_RADICES_NARROW_CSV@>>;
 
-} // namespace detail
-} // namespace admiral
+} // namespace admiral::detail

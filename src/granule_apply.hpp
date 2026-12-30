@@ -16,8 +16,7 @@
 
 #include "admiral/detail/math.hpp"  // scale_inplace
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Existing residual owner the drivers hand their leftovers to (one tail owner,
 // no duplicated tail code). codelet_apply comes from codelet_entry.hpp. The
@@ -110,7 +109,6 @@ void granule_col_apply(const std::complex<T>* in, std::size_t in_inner,
         granule_cols_run<N, T, Forward, true, V>(in, in_inner, out, out_inner, ncols, scale);
 }
 
-}
 }
 
 #include "admiral/detail/undef_macros.hpp"

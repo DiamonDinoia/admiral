@@ -24,8 +24,7 @@
 // Last include: real_recombine.hpp defines and undefines the same macros.
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 template<typename T>
 inline std::complex<T> scalar_twiddle(std::size_t k, std::size_t n, bool forward) {
@@ -652,7 +651,6 @@ private:
     bool fast_fwd_ = false, fast_inv_ = false;
 };
 
-}
 }
 
 #include "undef_macros.hpp"

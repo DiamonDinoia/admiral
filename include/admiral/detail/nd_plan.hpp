@@ -34,8 +34,7 @@
 #include "vecpass.hpp"
 #include "macros.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 enum class line_route : std::uint8_t {
     col_dif,
@@ -1246,7 +1245,6 @@ void nd_runtime_plan<T>::execute_nd(const std::complex<T>* src, std::complex<T>*
 extern template class nd_runtime_plan<float>;
 extern template class nd_runtime_plan<double>;
 
-}
 }
 
 #include "undef_macros.hpp"

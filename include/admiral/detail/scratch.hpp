@@ -11,8 +11,7 @@
 
 #include "cache.hpp"
 
-namespace admiral {
-namespace detail {
+namespace admiral::detail {
 
 // Smallest default stack of a new thread on the target: 64 KiB under Emscripten, 128 KiB on musl
 // (Linux without glibc or bionic), 512 KiB elsewhere (macOS; glibc and Windows give more).
@@ -167,5 +166,4 @@ private:
         aligned_buffer<T> heap;
     } m;
 };
-}
 }

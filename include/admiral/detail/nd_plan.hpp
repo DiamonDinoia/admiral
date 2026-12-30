@@ -474,8 +474,6 @@ void apply_lines_lane_dft(const nd_axis_state<T>& st, const std::complex<T>* src
         pool, nruns * ntiles, total_elems, [&](std::size_t b, std::size_t e, std::size_t tid) {
             soa_scratch<T, 2> sc(2 * st.lanes->extent() * W,
                                  ws_elems ? ws + tid * ws_elems : nullptr, ws_elems);
-            const vp::lane_planes<V> planes(reinterpret_cast<V*>(sc.buf(0)),
-                                            reinterpret_cast<V*>(sc.buf(1)));
             for (std::size_t u = b; u < e; ++u) {
                 const std::size_t c0 = (u % ntiles) * W, cols = std::min(W, run_len - c0);
                 const std::complex<T>* const s = src + src_base(u / ntiles) + c0 * src_batch;
@@ -489,10 +487,15 @@ void apply_lines_lane_dft(const nd_axis_state<T>& st, const std::complex<T>* src
                     }
                     continue;
                 }
-                load_lines<T>(s, src_line, src_batch, cols, len, planes.re, planes.im);
-                const auto [re, im] =
-                    st.forward ? st.lanes->run(planes) : st.lanes->run_inverse(planes);
-                store_lines<T>(d, dst_line, dst_batch, cols, len, re, im, fct);
+                with_lanes<T>(cols, [&](auto v) {
+                    using L = decltype(v);
+                    const vp::lane_planes<L> planes(reinterpret_cast<L*>(sc.buf(0)),
+                                                    reinterpret_cast<L*>(sc.buf(1)));
+                    load_lines<T>(s, src_line, src_batch, cols, len, planes.re, planes.im);
+                    const auto [re, im] =
+                        st.forward ? st.lanes->run(planes) : st.lanes->run_inverse(planes);
+                    store_lines<T>(d, dst_line, dst_batch, cols, len, re, im, fct);
+                });
             }
         });
 }

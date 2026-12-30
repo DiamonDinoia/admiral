@@ -434,10 +434,29 @@ std::pair<plane<V>, plane<V>> multipass_run(const multipass_tables<T>& tab, lane
 namespace admiral {
 namespace detail {
 
+// The vector for a tile with half of the lines of a 512-bit vector, else void. The passes take the
+// same instructions, and the planes are half as large. No lane is empty, so it needs no masks.
+// A class: MSVC 14.44 evaluates the sizeof of an alias template before T is known.
+template<typename T>
+struct half_batch {
+    using type = std::conditional_t<sizeof(xsimd::batch<T>) == 64,
+                                    xsimd::make_sized_batch_t<T, xsimd::batch<T>::size / 2>, void>;
+};
+template<typename T>
+using half_lanes = typename half_batch<T>::type;
+
+// Calls f(V{}) for the vector V of a tile of `lines` lines.
+template<typename T, typename F>
+ADM_ALWAYS_INLINE void with_lanes(std::size_t lines, const F& f) {
+    if constexpr (!std::is_void_v<half_lanes<T>>)
+        if (lines == half_lanes<T>::size)
+            return f(half_lanes<T>{});
+    f(xsimd::batch<T>{});
+}
+
 // A DFT of n in each lane of a vector: a codelet for a short catalog length, else a chain.
 template<typename T>
 class lane_dft {
-    using V = xsimd::batch<T>;
     std::size_t n_;
     bool codelet_;
     vp::multipass_tables<T> tab_;
@@ -445,7 +464,7 @@ class lane_dft {
 public:
     explicit lane_dft(std::size_t n)
         : n_(n), codelet_(n > 1 && n <= kColCodeletMax && is_codelet_catalog(n)) {
-        if (codelet_)
+        if (codelet_ && std::is_void_v<half_lanes<T>>)
             return;
         const dif_factor_plan chain = vp::lane_chain<T>(n);
         if (chain.count != 0 || n == 1)
@@ -456,19 +475,21 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return n_; }
     // Vectors in each of the four planes of run. Planes at a power of two apart share L1 sets, so
     // the distance is not a multiple of a page. measured: SPR, 1024 and 4096, 1.3 to 1.7 times.
-    [[nodiscard]] std::size_t extent() const noexcept {
-        return (codelet_ ? n_ : tab_.extent()) + 8;
-    }
+    [[nodiscard]] std::size_t extent() const noexcept { return std::max(n_, tab_.extent()) + 8; }
 
     // As multipass_run.
+    template<typename V>
     std::pair<vp::plane<V>, vp::plane<V>> run(const vp::lane_planes<V>& p) const {
-        if (!codelet_)
-            return vp::multipass_run<T, V>(tab_, p);
-        tile_codelet_dispatch<T>(p.re.p, p.im.p, p.re2.p, p.im2.p, n_);
-        return {p.re2, p.im2};
+        if constexpr (std::is_same_v<V, xsimd::batch<T>>)
+            if (codelet_) {
+                tile_codelet_dispatch<T>(p.re.p, p.im.p, p.re2.p, p.im2.p, n_);
+                return {p.re2, p.im2};
+            }
+        return vp::multipass_run<T, V>(tab_, p);
     }
+    template<typename V>
     std::pair<vp::plane<V>, vp::plane<V>> run_inverse(const vp::lane_planes<V>& p) const {
-        const auto [im, re] = run({p.im, p.re, p.im2, p.re2});
+        const auto [im, re] = run(vp::lane_planes<V>(p.im, p.re, p.im2, p.re2));
         return {re, im};
     }
 };
@@ -479,7 +500,6 @@ public:
 // conj(X[f]).
 template<typename T>
 class real_lane_dft {
-    using V = xsimd::batch<T>;
     struct pass {
         std::size_t p, m;
         std::size_t tw, cs; // first entry of the pass in tw_ and cs_
@@ -523,6 +543,7 @@ public:
     }
 
     // The values in the plane re to the bins in the planes re2 and im2.
+    template<typename V>
     void run(const vp::lane_planes<V>& q) const {
         std::size_t step = 1;
         for (const pass& f : passes_) {
@@ -542,9 +563,9 @@ public:
             // A convolution writes past its line, so the lines go from the last to the first.
             for (std::size_t k = h; k > 0; --k) {
                 const auto [re, im] = f.line.run(line(q, m * k));
-                each_bin(m, step * k, step * f.p, [&](std::size_t j, std::size_t bin, V sign) {
+                each_bin(m, step * k, step * f.p, [&](std::size_t j, std::size_t bin, T sign) {
                     q.re2[bin] = re[j];
-                    q.im2[bin] = im[j] * sign;
+                    q.im2[bin] = im[j] * V(sign);
                 });
             }
             step *= f.p;
@@ -552,7 +573,7 @@ public:
         for (std::size_t a = 0; a < rest_n_; ++a)
             q.im[a] = V(T(0));
         const auto [re, im] = rest_->run(line(q, 0));
-        each_bin(rest_n_ / 2 + 1, 0, step, [&](std::size_t j, std::size_t bin, V) {
+        each_bin(rest_n_ / 2 + 1, 0, step, [&](std::size_t j, std::size_t bin, T) {
             q.re2[bin] = re[j];
             q.im2[bin] = im[j];
         });
@@ -560,11 +581,12 @@ public:
 
     // The bins in the planes re2 and im2 to n times the values in the plane re. The imaginary part
     // of bin 0 has no effect.
+    template<typename V>
     void run_inverse(const vp::lane_planes<V>& q) const {
         const auto load_line = [&](std::size_t to, std::size_t m, std::size_t f0, std::size_t df) {
-            each_bin(m, f0, df, [&](std::size_t j, std::size_t bin, V sign) {
+            each_bin(m, f0, df, [&](std::size_t j, std::size_t bin, T sign) {
                 q.re[to + j] = q.re2[bin];
-                q.im[to + j] = q.im2[bin] * sign;
+                q.im[to + j] = q.im2[bin] * V(sign);
             });
         };
         std::size_t step = n_ / rest_n_;
@@ -596,6 +618,7 @@ public:
 
 private:
     // The planes of a line at `at`: its scratch is behind the bins.
+    template<typename V>
     [[nodiscard]] vp::lane_planes<V> line(const vp::lane_planes<V>& q, std::size_t at) const {
         return {q.re + at, q.im + at, q.re2 + bins(), q.im2 + bins()};
     }
@@ -605,9 +628,9 @@ private:
     void each_bin(std::size_t m, std::size_t f0, std::size_t df, const F& f) const {
         std::size_t j = 0, bin = f0;
         for (; j < m && 2 * bin < n_; ++j, bin += df)
-            f(j, bin, V(T(1)));
+            f(j, bin, T(1));
         for (; j < m; ++j, bin += df)
-            f(j, n_ - bin, V(T(-1)));
+            f(j, n_ - bin, T(-1));
     }
 };
 
@@ -615,47 +638,49 @@ private:
 // Lanes without a line read zero.
 //
 // Neighbour lines, element p at line + p * stride.
-template<typename T>
+template<typename T, typename V>
 void load_columns(const std::complex<T>* line, std::size_t stride, std::size_t cols, std::size_t n,
-                  vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im) {
-    constexpr std::size_t W = xsimd::batch<T>::size;
+                  vp::plane<V> re, vp::plane<V> im) {
+    constexpr std::size_t W = V::size;
     if (cols == W) {
         for (std::size_t p = 0; p < n; ++p)
             aos_deinterleave<T>(reinterpret_cast<const T*>(line + p * stride), re[p], im[p]);
         return;
     }
-    const auto m = make_aos_prefix_masks<T>(cols);
-    with_direction(2 * cols > W, [&](auto hi) {
-        for (std::size_t p = 0; p < n; ++p)
-            aos_deinterleave_masked<hi, T>(reinterpret_cast<const T*>(line + p * stride), re[p],
-                                           im[p], m);
-    });
+    if constexpr (std::is_same_v<V, xsimd::batch<T>>) {
+        const auto m = make_aos_prefix_masks<T>(cols);
+        with_direction(2 * cols > W, [&](auto hi) {
+            for (std::size_t p = 0; p < n; ++p)
+                aos_deinterleave_masked<hi, T>(reinterpret_cast<const T*>(line + p * stride), re[p],
+                                               im[p], m);
+        });
+    }
 }
 
-template<typename T>
+template<typename T, typename V>
 void store_columns(std::complex<T>* line, std::size_t stride, std::size_t cols, std::size_t n,
-                   vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im, T scale) {
-    using V = xsimd::batch<T>;
+                   vp::plane<V> re, vp::plane<V> im, T scale) {
     const V f(scale);
     if (cols == V::size) {
         for (std::size_t p = 0; p < n; ++p)
             aos_interleave<T>(reinterpret_cast<T*>(line + p * stride), re[p] * f, im[p] * f);
         return;
     }
-    const auto m = make_aos_prefix_masks<T>(cols);
-    with_direction(2 * cols > V::size, [&](auto hi) {
-        for (std::size_t p = 0; p < n; ++p)
-            aos_interleave_masked<hi, T>(reinterpret_cast<T*>(line + p * stride), re[p] * f,
-                                         im[p] * f, m);
-    });
+    if constexpr (std::is_same_v<V, xsimd::batch<T>>) {
+        const auto m = make_aos_prefix_masks<T>(cols);
+        with_direction(2 * cols > V::size, [&](auto hi) {
+            for (std::size_t p = 0; p < n; ++p)
+                aos_interleave_masked<hi, T>(reinterpret_cast<T*>(line + p * stride), re[p] * f,
+                                             im[p] * f, m);
+        });
+    }
 }
 
 // Contiguous lines at a distance `dist`, n >= W / 2. The last block ends at n and can move values
 // of the block before it again.
-template<typename T>
+template<typename T, typename V>
 void load_rows(const std::complex<T>* rows, std::size_t dist, std::size_t count, std::size_t n,
-               vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im) {
-    using V = xsimd::batch<T>;
+               vp::plane<V> re, vp::plane<V> im) {
     constexpr std::size_t W = V::size, H = W / 2;
     for (std::size_t b = 0; b < n; b += H) {
         const std::size_t p = std::min(b, n - H);
@@ -671,10 +696,9 @@ void load_rows(const std::complex<T>* rows, std::size_t dist, std::size_t count,
     }
 }
 
-template<typename T>
+template<typename T, typename V>
 void store_rows(std::complex<T>* rows, std::size_t dist, std::size_t count, std::size_t n,
-                vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im, T scale) {
-    using V = xsimd::batch<T>;
+                vp::plane<V> re, vp::plane<V> im, T scale) {
     constexpr std::size_t W = V::size, H = W / 2;
     const V f(scale);
     for (std::size_t b = 0; b < n; b += H) {
@@ -691,10 +715,9 @@ void store_rows(std::complex<T>* rows, std::size_t dist, std::size_t count, std:
 }
 
 // Contiguous real lines at a distance `dist`, n >= W, as load_rows and store_rows.
-template<typename T>
+template<typename T, typename V>
 void load_real_rows(const T* rows, std::size_t dist, std::size_t count, std::size_t n,
-                    vp::plane<xsimd::batch<T>> re) {
-    using V = xsimd::batch<T>;
+                    vp::plane<V> re) {
     constexpr std::size_t W = V::size;
     for (std::size_t b = 0; b < n; b += W) {
         const std::size_t p = std::min(b, n - W);
@@ -706,10 +729,9 @@ void load_real_rows(const T* rows, std::size_t dist, std::size_t count, std::siz
     }
 }
 
-template<typename T>
-void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n,
-                     vp::plane<xsimd::batch<T>> re, T scale) {
-    using V = xsimd::batch<T>;
+template<typename T, typename V>
+void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n, vp::plane<V> re,
+                     T scale) {
     constexpr std::size_t W = V::size;
     const V f(scale);
     for (std::size_t b = 0; b < n; b += W) {
@@ -724,37 +746,37 @@ void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n
 
 // The values x[g * dist] for g < W / 2, interleaved. Vector inserts, because a vector load of what
 // scalar stores wrote just before waits for the stores.
-template<typename T, std::size_t... I>
-ADM_ALWAYS_INLINE xsimd::batch<T> load_spread(const std::complex<T>* x, std::size_t dist,
-                                              std::index_sequence<I...>) {
+template<typename V, typename T, std::size_t... I>
+ADM_ALWAYS_INLINE V load_spread(const std::complex<T>* x, std::size_t dist,
+                                std::index_sequence<I...>) {
     if constexpr (sizeof(T) == 4) {
         const auto bits = [](const std::complex<T>& v) {
             double d;
             std::memcpy(&d, &v, sizeof(d));
             return d;
         };
-        return xsimd::bitwise_cast<T>(xsimd::batch<double>(bits(x[I * dist])...));
+        return xsimd::bitwise_cast<T>(
+            xsimd::batch<double, typename V::arch_type>(bits(x[I * dist])...));
     } else {
-        return xsimd::batch<T>(reinterpret_cast<const T*>(x + I / 2 * dist)[I % 2]...);
+        return V(reinterpret_cast<const T*>(x + I / 2 * dist)[I % 2]...);
     }
 }
 
 // Lines with a distance `stride` between elements and `dist` between lines. No stride 1 means that
 // neither the elements nor the lines are neighbours.
-template<typename T>
+template<typename T, typename V>
 void load_lines(const std::complex<T>* src, std::size_t stride, std::size_t dist, std::size_t count,
-                std::size_t n, vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im) {
-    using V = xsimd::batch<T>;
+                std::size_t n, vp::plane<V> re, vp::plane<V> im) {
     if (dist == 1)
         return load_columns<T>(src, stride, count, n, re, im);
     if (stride == 1)
         return load_rows<T>(src, dist, count, n, re, im);
     if (count == V::size) {
-        constexpr std::make_index_sequence<xsimd::batch<double>::size> each{};
+        constexpr std::make_index_sequence<sizeof(V) / sizeof(double)> each{};
         for (std::size_t p = 0; p < n; ++p) {
             const std::complex<T>* const x = src + p * stride;
-            const V lo = load_spread(x, dist, each);
-            const V hi = load_spread(x + V::size / 2 * dist, dist, each);
+            const V lo = load_spread<V>(x, dist, each);
+            const V hi = load_spread<V>(x + V::size / 2 * dist, dist, each);
             aos_split(lo, hi, re[p], im[p]);
         }
         return;
@@ -767,11 +789,9 @@ void load_lines(const std::complex<T>* src, std::size_t stride, std::size_t dist
     }
 }
 
-template<typename T>
+template<typename T, typename V>
 void store_lines(std::complex<T>* dst, std::size_t stride, std::size_t dist, std::size_t count,
-                 std::size_t n, vp::plane<xsimd::batch<T>> re, vp::plane<xsimd::batch<T>> im,
-                 T scale) {
-    using V = xsimd::batch<T>;
+                 std::size_t n, vp::plane<V> re, vp::plane<V> im, T scale) {
     if (dist == 1)
         return store_columns<T>(dst, stride, count, n, re, im, scale);
     if (stride == 1)

@@ -35,10 +35,15 @@ void check_lanes(const lane_dft<T>& dft, std::size_t stride, std::size_t dist, s
     const std::complex<T> guard(T(-7), T(9));
     std::vector<std::complex<T>> out(total + 1, guard);
     const auto sc = std::make_unique<V[]>(4 * dft.extent());
-    const vp::lane_planes<V> p(sc.get(), sc.get() + 2 * dft.extent());
-    admiral::detail::load_lines<T>(in.data(), stride, dist, count, n, p.re, p.im);
-    const auto r = forward ? dft.run(p) : dft.run_inverse(p);
-    admiral::detail::store_lines<T>(out.data(), stride, dist, count, n, r.first, r.second, T(0.5));
+    admiral::detail::with_lanes<T>(count, [&](auto v) {
+        using L = decltype(v);
+        L* const buf = reinterpret_cast<L*>(sc.get());
+        const vp::lane_planes<L> p(buf, buf + 2 * dft.extent());
+        admiral::detail::load_lines<T>(in.data(), stride, dist, count, n, p.re, p.im);
+        const auto r = forward ? dft.run(p) : dft.run_inverse(p);
+        admiral::detail::store_lines<T>(out.data(), stride, dist, count, n, r.first, r.second,
+                                        T(0.5));
+    });
 
     INFO("n " << n << " stride " << stride << " dist " << dist << " count " << count
               << (forward ? " forward" : " inverse"));
@@ -77,7 +82,8 @@ TEMPLATE_TEST_CASE("lane DFT matches a direct DFT of each line", "[transforms][l
                     check_lanes<T>(dft, 2 * W, 2, count, forward);
                 }
             if (n >= W / 2)
-                check_lanes<T>(dft, 1, n + 3, W, forward);
+                for (const std::size_t count : {W / 2, W})
+                    check_lanes<T>(dft, 1, n + 3, count, forward);
         }
     }
 }
@@ -196,7 +202,8 @@ TEMPLATE_TEST_CASE("real plan runs odd rows in lanes", "[transforms][lanes][nume
     constexpr std::size_t W = xsimd::batch<T>::size;
     for (const std::size_t n :
          {std::size_t{17}, std::size_t{31}, std::size_t{129}, std::size_t{315}})
-        for (const std::size_t rows : {std::size_t{1}, W, 2 * W + 1, 2 * W + W / 2 + 1}) {
+        for (const std::size_t rows :
+             {std::size_t{1}, W, 2 * W + 1, 2 * W + W / 2, 2 * W + W / 2 + 1}) {
             INFO("n " << n << " rows " << rows);
             const std::size_t nh = n / 2 + 1;
             const std::vector<std::size_t> shape{rows, n};
@@ -235,8 +242,10 @@ TEMPLATE_TEST_CASE("nd plan runs rough axes in lanes", "[transforms][lanes][nume
     using T = TestType;
     constexpr std::size_t W = xsimd::batch<T>::size;
     const std::vector<std::vector<std::size_t>> shapes = {
-        {W, 127},        {127, W},     {127, 129},         {3 * W + W / 2, 67},
-        {67, 2 * W + 1}, {16, 17, 31}, {5, 37, 2 * W + 3},
+        {W, 127},        {127, W},
+        {127, 129},      {3 * W + W / 2, 67},
+        {67, 2 * W + 1}, {67, 2 * W + W / 2},
+        {16, 17, 31},    {5, 37, 2 * W + 3},
     };
     for (const auto& shape : shapes)
         for (const bool forward : {true, false}) {

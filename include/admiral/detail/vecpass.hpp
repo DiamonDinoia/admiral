@@ -4,6 +4,7 @@
 #include <admiral/detail/twiddles.hpp>
 #include <admiral/detail/portable_trig.hpp>
 #include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstring>
 #include <optional>
@@ -782,6 +783,144 @@ void store_lines(std::complex<T>* dst, std::size_t stride, std::size_t dist, std
             dst[p * stride + g * dist] = t[g];
     }
 }
+
+// One real line of odd length n = a b in the lanes of a vector. W neighbour columns x[c + b j]
+// share a real DFT of a. W rows of its bins k = 0..a / 2, times w_n^(k c), share a DFT of b that
+// makes the bins k + a i. A bin above n / 2 goes to its mirror.
+template<typename T>
+class real_line_dft {
+    using V = xsimd::batch<T>;
+    static constexpr std::size_t W = V::size;
+    std::size_t a_, b_, pitch_, extent_;
+    real_lane_dft<T> cols_;
+    lane_dft<T> rows_;
+    aligned_buffer<T> tw_; // row k: the real parts of w_n^(k c), then the imaginary parts
+
+public:
+    // The length a of the cheapest split of n, or 0 if a complex DFT of n costs less. Costs are in
+    // points of a complex vector times octaves. An empty lane costs the same as a full one, and a
+    // real DFT costs half. derived: a row vector takes at most 11 shuffles for its transposes and
+    // its mirror, one per cycle, and an octave takes two cycles. A complex DFT without a dif chain
+    // runs two or more DFTs. The bound on a keeps the mirrored stores inside the output.
+    [[nodiscard]] static std::size_t split(std::size_t n) {
+        const auto octaves = [](std::size_t d) { return std::log2(static_cast<double>(d)); };
+        const auto tiles = [](std::size_t lines) {
+            return static_cast<double>((lines + W - 1) / W);
+        };
+        const bool chain = dif_chain_shape_ok<T>(n, dif_elected_chain<T>(n));
+        double cost = static_cast<double>(n) / double(W) * octaves(n) * (chain ? 1.0 : 2.0);
+        std::size_t best = 0;
+        for (std::size_t d = 3; d * d <= n; d += 2)
+            for (const std::size_t a : {d, n / d}) {
+                const std::size_t b = n / a;
+                if (n % d != 0 || a + 1 < W || b < W)
+                    continue;
+                const double c = double(a) * tiles(b) * octaves(a) / 2.0 +
+                                 double(b) * tiles(a / 2 + 1) * (octaves(b) + 5.5);
+                if (c < cost && vp::lane_chain<T>(a, false).count != 0 &&
+                    vp::lane_chain<T>(b).count != 0) {
+                    cost = c;
+                    best = a;
+                }
+            }
+        return best;
+    }
+
+    real_line_dft(std::size_t a, std::size_t b)
+        : a_(a), b_(b), pitch_((b + W - 1) / W * W), extent_(0), cols_(a), rows_(b),
+          tw_(make_aligned_buffer<T>(2 * pitch_ * cols_.bins())) {
+        extent_ = std::max(cols_.extent(), rows_.extent());
+        portable_trig::turns_memo memo;
+        for (std::size_t k = 0; k < cols_.bins(); ++k)
+            for (std::size_t c = 0; c < b; ++c) {
+                const auto [sn, cs] = portable_trig::sincos_turns<true>(k * c, a * b, &memo);
+                tw_[2 * pitch_ * k + c] = static_cast<T>(cs);
+                tw_[2 * pitch_ * k + pitch_ + c] = static_cast<T>(sn);
+            }
+    }
+
+    // Vectors in the scratch of run.
+    [[nodiscard]] std::size_t scratch() const noexcept {
+        return 4 * extent_ + 2 * pitch_ / W * cols_.bins();
+    }
+
+    void run(const T* x, std::complex<T>* out, V* sc) const {
+        const vp::lane_planes<V> q(sc, sc + 2 * extent_);
+        T* const z = reinterpret_cast<T*>(sc + 4 * extent_);
+        const std::size_t h = cols_.bins();
+        for (std::size_t c = 0; c < b_; c += W) {
+            const std::size_t at = std::min(c, b_ - W);
+            for (std::size_t j = 0; j < a_; ++j)
+                q.re[j] = V::load_unaligned(x + j * b_ + at);
+            cols_.run(q);
+            for (std::size_t k = 0; k < h; ++k) {
+                const T* const w = tw_.get() + 2 * pitch_ * k + at;
+                T* const to = z + 2 * pitch_ * k + at;
+                const V wr = V::load_unaligned(w), wi = V::load_unaligned(w + pitch_);
+                const V re = q.re2[k], im = q.im2[k];
+                piece_fnma(wi, im, wr * re).store_unaligned(to);
+                piece_fma(wr, im, wi * re).store_unaligned(to + pitch_);
+            }
+        }
+        // The unused lanes of the last rows also reach the mirror bins. The stores after them
+        // write those bins again.
+        for (std::size_t t = (h + W - 1) / W; t-- > 0;) {
+            const std::size_t k = t * W, rows = std::min(W, h - k);
+            const T* const from = z + 2 * pitch_ * k;
+            load_real_rows<T>(from, 2 * pitch_, rows, b_, q.re);
+            load_real_rows<T>(from + pitch_, 2 * pitch_, rows, b_, q.im);
+            const auto [re, im] = rows_.run(q);
+            for (std::size_t i = b_ / 2 + 1; i < b_; ++i)
+                aos_interleave<T>(mirror(out, i, k), reversed(re[i]), -reversed(im[i]));
+            store_columns<T>(out + k, a_, rows, b_ / 2 + 1, re, im, T(1));
+        }
+    }
+
+    // The imaginary part of bin 0 has no effect.
+    void run_inverse(const std::complex<T>* in, T* x, T fct, V* sc) const {
+        const vp::lane_planes<V> q(sc, sc + 2 * extent_);
+        T* const z = reinterpret_cast<T*>(sc + 4 * extent_);
+        const std::size_t h = cols_.bins();
+        for (std::size_t k = 0; k < h; k += W) {
+            const std::size_t rows = std::min(W, h - k);
+            load_columns<T>(in + k, a_, rows, b_ / 2 + 1, q.re, q.im);
+            if (k == 0)
+                q.im[0] = xsimd::insert(q.im[0], T(0), xsimd::index<0>{});
+            for (std::size_t i = b_ / 2 + 1; i < b_; ++i) {
+                V re, im;
+                aos_deinterleave<T>(mirror(in, i, k), re, im);
+                q.re[i] = reversed(re);
+                q.im[i] = -reversed(im);
+            }
+            const auto [re, im] = rows_.run_inverse(q);
+            T* const to = z + 2 * pitch_ * k;
+            store_real_rows<T>(to, 2 * pitch_, rows, b_, re, fct);
+            store_real_rows<T>(to + pitch_, 2 * pitch_, rows, b_, im, fct);
+        }
+        for (std::size_t c = 0; c < b_; c += W) {
+            const std::size_t at = std::min(c, b_ - W);
+            for (std::size_t k = 0; k < h; ++k) {
+                const T* const w = tw_.get() + 2 * pitch_ * k + at;
+                const T* const from = z + 2 * pitch_ * k + at;
+                const V wr = V::load_unaligned(w), wi = V::load_unaligned(w + pitch_);
+                const V re = V::load_unaligned(from), im = V::load_unaligned(from + pitch_);
+                q.re2[k] = piece_fma(wi, im, wr * re);
+                q.im2[k] = piece_fnma(wi, re, wr * im);
+            }
+            cols_.run_inverse(q);
+            for (std::size_t j = 0; j < a_; ++j)
+                q.re[j].store_unaligned(x + j * b_ + at);
+        }
+    }
+
+private:
+    // The mirrors of the bins k + W - 1 + a i, .., k + a i.
+    template<typename C>
+    auto mirror(C* bins, std::size_t i, std::size_t k) const {
+        using R = std::conditional_t<std::is_const_v<C>, const T, T>;
+        return reinterpret_cast<R*>(bins + a_ * (b_ - i) - k - (W - 1));
+    }
+};
 
 } // namespace detail
 } // namespace admiral

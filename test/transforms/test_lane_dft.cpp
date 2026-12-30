@@ -145,6 +145,49 @@ TEMPLATE_TEST_CASE("real lane DFT matches a direct DFT of each line",
     }
 }
 
+// One real line of n = a b against a direct DFT, and back with a c2r, from the smallest a and b on.
+// The values around the output stay as they were.
+TEMPLATE_TEST_CASE("real line DFT matches a direct DFT", "[transforms][lanes][numerics]", float,
+                   double) {
+    using T = TestType;
+    using V = xsimd::batch<T>;
+    using line_dft = admiral::detail::real_line_dft<T>;
+    constexpr std::size_t W = V::size, lo = std::max<std::size_t>(W - 1, 3), hi = W + 1;
+    const std::vector<std::pair<std::size_t, std::size_t>> splits{
+        {lo, hi}, {lo, 4 * W + 1}, {hi, hi}, {2 * W - 1, hi}, {2 * W + 1, 3 * W - 1}, {59, 67}};
+    for (const std::size_t n : {std::size_t{4095}, std::size_t{4097}}) {
+        const std::size_t a = line_dft::split(n);
+        CHECK((a != 0 && n % a == 0));
+    }
+    CHECK(line_dft::split(4099) == 0); // a prime
+    for (const auto& [a, b] : splits) {
+        const std::size_t n = a * b, nh = n / 2 + 1;
+        INFO("a " << a << " b " << b);
+        const line_dft dft(a, b);
+        const auto sc = std::make_unique<V[]>(dft.scratch());
+        const auto in = make_real_input<T>(n, 0x11e);
+        const std::complex<T> guard(T(-7), T(9));
+        std::vector<std::complex<T>> bins(nh + 2, guard), full(n);
+        dft.run(in.data(), bins.data() + 1, sc.get());
+        CHECK((bins.front() == guard && bins.back() == guard));
+        CHECK(bins[1].imag() == T(0));
+        for (std::size_t k = 0; k < n; ++k)
+            full[k] = k < nh ? bins[k + 1] : std::conj(bins[n - k + 1]);
+        require_close_pointwise(full, reference_dft<T, long double>({in.begin(), in.end()}, true));
+
+        auto spec = make_input<T>(nh, 0xb1c);
+        spec[0].imag(std::numeric_limits<T>::infinity());
+        std::vector<T> back(n + 2, T(-7));
+        dft.run_inverse(spec.data(), back.data() + 1, T(0.5), sc.get());
+        CHECK((back.front() == T(-7) && back.back() == T(-7)));
+        spec[0].imag(T(0));
+        for (std::size_t k = 0; k < n; ++k)
+            full[k] = (k < nh ? spec[k] : std::conj(spec[n - k])) * T(0.5);
+        require_close_pointwise(std::vector<std::complex<T>>(back.begin() + 1, back.end() - 1),
+                                reference_dft<T, long double>(full, false));
+    }
+}
+
 // Odd rows of a real plan: whole tiles, a partial one and rows that are too few for a tile. A row
 // with a NaN does not change the bits of the others.
 TEMPLATE_TEST_CASE("real plan runs odd rows in lanes", "[transforms][lanes][numerics]", float,

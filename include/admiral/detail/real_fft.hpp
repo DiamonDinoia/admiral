@@ -372,6 +372,10 @@ private:
 
     void r2c_odd(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
                  std::size_t rows, thread_pool* pool) const {
+        if (const real_line_dft<T>* const line = lazy_line())
+            return line_rows(pool, rows, [&](std::size_t r, V* sc) {
+                line->run(in + r * idist, out + r * odist, sc);
+            });
         const plan_impl<T>& fwd = lazy_fwd();
         parallel_for(pool, rows, rows * N_, [&](std::size_t b, std::size_t e, std::size_t) {
             const auto cbuf = detail::make_aligned_buffer<std::complex<T>>(N_);
@@ -392,6 +396,10 @@ private:
 
     void c2r_odd(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
                  std::size_t rows, T fct, thread_pool* pool) const {
+        if (const real_line_dft<T>* const line = lazy_line())
+            return line_rows(pool, rows, [&](std::size_t r, V* sc) {
+                line->run_inverse(in + r * idist, out + r * odist, fct, sc);
+            });
         const plan_impl<T>& inv = lazy_inv();
         parallel_for(pool, rows, rows * N_, [&](std::size_t b, std::size_t e, std::size_t) {
             const auto cbuf = detail::make_aligned_buffer<std::complex<T>>(N_);
@@ -416,6 +424,30 @@ private:
                 }
                 for (; i < N_; ++i) xr[i] = c[i].real();
             }
+        });
+    }
+
+    // The lane DFT of one odd row, built at the first such row. Null if the complex twin is faster.
+    const real_line_dft<T>* lazy_line() const {
+        if (!line_ready_.load(std::memory_order_acquire)) ADM_UNLIKELY
+            build_line();
+        return line_.get();
+    }
+    ADM_NOINLINE ADM_COLD void build_line() const {
+        std::lock_guard<std::mutex> lock(build_mtx_);
+        if (line_ready_.load(std::memory_order_relaxed))
+            return;
+        if (const std::size_t a = real_line_dft<T>::split(N_))
+            line_ = std::make_unique<const real_line_dft<T>>(a, N_ / a);
+        line_ready_.store(true, std::memory_order_release);
+    }
+    // body(r, scratch) for each row r. Out of line: its frame would slow the short rows.
+    template<typename Body>
+    ADM_NOINLINE void line_rows(thread_pool* pool, std::size_t rows, const Body& body) const {
+        parallel_for(pool, rows, rows * N_, [&](std::size_t b, std::size_t e, std::size_t) {
+            const auto sc = make_aligned_buffer<T>(line_->scratch() * W);
+            for (std::size_t r = b; r < e; ++r)
+                body(r, reinterpret_cast<V*>(sc.get()));
         });
     }
 
@@ -525,8 +557,10 @@ private:
     mutable twin_slot fwd_, inv_;
     mutable std::mutex build_mtx_;
     mutable std::once_flag lanes_once_;
+    mutable std::atomic<bool> line_ready_{false};
     mutable std::unique_ptr<const lane_dft<T>> lanes_;           // of N / 2, for an even N
     mutable std::unique_ptr<const real_lane_dft<T>> real_lanes_; // of an odd N
+    mutable std::unique_ptr<const real_line_dft<T>> line_;       // of one row of an odd N
     r2c_small_fn<T> small_fwd_;
     c2r_small_fn<T> small_inv_;
 };

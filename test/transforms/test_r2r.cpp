@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -207,7 +208,131 @@ TEMPLATE_TEST_CASE("r2r runs in place", "[r2r]", float, double) {
     }
 }
 
+// cols > 1 transforms the middle axis of rows x N x cols. Each column is compared with the long
+// double matrix of the kind, out of place and in place, serial and on 4 threads.
+TEMPLATE_TEST_CASE("r2r along the middle axis matches the direct matrix", "[r2r]", float, double) {
+    std::vector<std::size_t> sizes;
+    for (std::size_t N = 1; N <= 64; ++N)
+        sizes.push_back(N);
+    sizes.insert(sizes.end(), {97, 101, 128, 211, 256});
+    for (const std::size_t N : sizes) {
+        for (const admiral::r2r_kind kind : kKinds) {
+            if (N < min_size(kind))
+                continue;
+            std::vector<long double> matrix(N * N); // column j is the transform of e_j
+            std::vector<TestType> unit(N, TestType(0));
+            for (std::size_t j = 0; j < N; ++j) {
+                unit[j] = TestType(1);
+                const auto col = oracle(kind, unit);
+                unit[j] = TestType(0);
+                for (std::size_t k = 0; k < N; ++k)
+                    matrix[k * N + j] = col[k];
+            }
+            for (const std::size_t cols : {1u, 2u, 3u, 7u, 8u, 17u}) {
+                const std::size_t rows = cols % 2 == 0 ? 3 : 2, total = rows * N * cols;
+                const auto x = make_real_input<TestType>(
+                    total, 5u + admiral::detail::width_cast<unsigned>(total));
+                std::vector<long double> want(total, 0.0L);
+                for (std::size_t r = 0; r < rows; ++r)
+                    for (std::size_t k = 0; k < N; ++k)
+                        for (std::size_t j = 0; j < N; ++j)
+                            for (std::size_t c = 0; c < cols; ++c)
+                                want[(r * N + k) * cols + c] +=
+                                    matrix[k * N + j] *
+                                    static_cast<long double>(x[(r * N + j) * cols + c]);
+                for (const std::size_t threads : {1u, 4u}) {
+                    const admiral::plan_r2r<TestType> p(N, kind, rows, {threads}, cols);
+                    CHECK(p.size() == total);
+                    std::vector<TestType> y(total), rt(total);
+                    p.forward(x.data(), y.data());
+                    auto inplace = x;
+                    p.forward(inplace.data(), inplace.data());
+                    p.inverse(y.data(), rt.data(), rt_scale<TestType>(kind, N));
+                    CAPTURE(N, cols, threads, static_cast<int>(kind));
+                    CHECK(relerrtwonorm(want, y) < r2r_tol<TestType>());
+                    CHECK(inplace == y);
+                    CHECK(relerrtwonorm(x, rt) < r2r_tol<TestType>());
+                }
+            }
+        }
+    }
+}
+
+// Long columns and many columns, so the plan splits the columns into chunks with an odd last
+// one. The line route, which the direct sums check, is the reference.
+TEMPLATE_TEST_CASE("r2r along the middle axis matches the line route at large sizes", "[r2r]",
+                   float, double) {
+    const std::size_t shapes[][3] = {{1009, 1, 35},  {4096, 1, 9},    {65536, 1, 17},
+                                     {100, 2, 5001}, {1024, 1, 1001}, {3, 500, 3}};
+    for (const auto& [N, rows, cols] : shapes) {
+        for (const admiral::r2r_kind kind : kKinds) {
+            const std::size_t total = rows * N * cols;
+            const auto x = make_real_input<TestType>(total, 17u + static_cast<unsigned>(N));
+            std::vector<TestType> want(total), column(N), out(N);
+            const admiral::plan_r2r<TestType> line(N, kind);
+            for (std::size_t r = 0; r < rows; ++r)
+                for (std::size_t c = 0; c < cols; ++c) {
+                    for (std::size_t j = 0; j < N; ++j)
+                        column[j] = x[(r * N + j) * cols + c];
+                    line.forward(column.data(), out.data());
+                    for (std::size_t j = 0; j < N; ++j)
+                        want[(r * N + j) * cols + c] = out[j];
+                }
+            for (const std::size_t threads : {1u, 4u}) {
+                const admiral::plan_r2r<TestType> p(N, kind, rows, {threads}, cols);
+                std::vector<TestType> got(total), rt(total);
+                p.forward(x.data(), got.data());
+                p.inverse(got.data(), rt.data(), rt_scale<TestType>(kind, N));
+                CAPTURE(N, rows, cols, threads, static_cast<int>(kind));
+                CHECK(relerrtwonorm(want, got) < r2r_tol<TestType>());
+                CHECK(relerrtwonorm(x, rt) < r2r_tol<TestType>());
+            }
+        }
+    }
+}
+
+// The columns of a middle axis are independent: a NaN or a large column does not reach another.
+TEMPLATE_TEST_CASE("r2r keeps the columns of a middle axis independent", "[r2r]", float, double) {
+    const TestType big = std::is_same_v<TestType, float> ? TestType(1e20L) : TestType(1e100L);
+    for (const std::size_t N : {8u, 9u, 16u, 101u, 128u, 255u}) {
+        for (const admiral::r2r_kind kind : kKinds) {
+            for (const std::size_t cols : {2u, 3u, 5u, 16u, 33u}) {
+                const auto x = make_real_input<TestType>(
+                    N * cols, 29u + admiral::detail::width_cast<unsigned>(N * cols));
+                const std::size_t bad = cols / 2;
+                auto nans = x, large = x;
+                for (std::size_t j = 0; j < N; ++j) {
+                    nans[j * cols + bad] = std::numeric_limits<TestType>::quiet_NaN();
+                    large[j * cols + bad] *= big;
+                }
+                const admiral::plan_r2r<TestType> p(N, kind, 1, {}, cols);
+                std::vector<TestType> a(N * cols), b(N * cols);
+                p.forward(nans.data(), a.data());
+                p.forward(large.data(), b.data());
+                for (std::size_t c = 0; c < cols; ++c) {
+                    if (c == bad)
+                        continue;
+                    std::vector<TestType> column(N), from_nans(N), from_large(N);
+                    bool finite = true;
+                    for (std::size_t j = 0; j < N; ++j) {
+                        column[j] = x[j * cols + c];
+                        from_nans[j] = a[j * cols + c];
+                        from_large[j] = b[j * cols + c];
+                        finite = finite && std::isfinite(from_nans[j]);
+                    }
+                    const auto want = oracle(kind, column);
+                    CAPTURE(N, cols, c, static_cast<int>(kind));
+                    CHECK(finite);
+                    CHECK(relerrtwonorm(want, from_large) < r2r_tol<TestType>());
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("plan_r2r rejects empty sizes and mismatched spans", "[r2r]") {
+    CHECK_THROWS_AS(admiral::plan_r2r<double>(8, admiral::r2r_kind::dct2, 1, {}, 0),
+                    admiral::size_error);
     CHECK_THROWS_AS(admiral::plan_r2r<double>(0, admiral::r2r_kind::dct2), admiral::size_error);
     CHECK_THROWS_AS(admiral::plan_r2r<double>(8, admiral::r2r_kind::dct2, 0),
                     admiral::size_error);

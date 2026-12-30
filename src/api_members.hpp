@@ -125,8 +125,9 @@ std::size_t plan_r2c<T>::cplx_size() const noexcept {
 }
 
 template<typename T>
-plan_r2r<T>::plan_r2r(std::size_t size, r2r_kind kind, std::size_t rows, const options& opts)
-    : m{ops<T>().r2r(size, kind, rows, opts)} {}
+plan_r2r<T>::plan_r2r(std::size_t size, r2r_kind kind, std::size_t rows, const options& opts,
+                      std::size_t cols)
+    : m{ops<T>().r2r(size, kind, rows, opts, cols)} {}
 
 template<typename T>
 plan_r2r<T>::~plan_r2r() = default;

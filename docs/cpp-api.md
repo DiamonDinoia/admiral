@@ -9,7 +9,7 @@ The error types are in `admiral/errors.hpp`. All other types are in `admiral/adm
 |------|-------------|
 | `plan<T>` | Complex transform of any rank. `T` is `float`, `double` or `long double`. |
 | `plan_r2c<T>` | Real-to-complex transform in FFTW's packed layout. The last axis shrinks to `n/2 + 1`. |
-| `plan_r2r<T>` | DCT and DST of one kind, on one line or on `rows` adjacent lines. `float` and `double` only. |
+| `plan_r2r<T>` | DCT and DST of one kind, on lines or along the middle axis of a 3-D array. `float` and `double` only. |
 | `axis_plan<T>` | Transform of one axis, optionally inside a sub-box. `float` and `double` only. |
 | `strides_plan<T>` | Out-of-place transform of `nbatch` strided lines. `float` and `double` only. |
 | `options` | Holds `nthreads`, `eff` and `pin_threads`. Each plan and each one-shot accepts it. |
@@ -62,7 +62,7 @@ A one-shot builds a plan, runs it once and frees it. `fct` works as in a plan. T
 
 | Signature | Description |
 |------|---------|
-| `plan_r2r(size_t n, r2r_kind kind, size_t rows = 1, const options& = {})` | Plan for `rows` contiguous lines of length `n`. `dct1` needs `n >= 2`. |
+| `plan_r2r(size_t n, r2r_kind kind, size_t rows = 1, const options& = {}, size_t cols = 1)` | Plan for the middle axis of a row-major `rows x n x cols` array. With `cols = 1` these are `rows` contiguous lines. `dct1` needs `n >= 2`. |
 | `forward(span<const T> in, span<T> out, T fct = 1)` | Applies the unnormalized kind, multiplied by `fct`. |
 | `inverse(span<const T> in, span<T> out, T fct = 1)` | Applies the unnormalized inverse kind, multiplied by `fct`. For a round trip, use the `fct` of the table below. |
 | `forward(const T* in, T* out, T fct = 1)` | Pointer overload. No size check. |
@@ -70,6 +70,8 @@ A one-shot builds a plan, runs it once and frees it. `fct` works as in a plan. T
 | `size()` | Element count the plan expects. |
 
 The kinds are unnormalized, as in FFTW and in `scipy.fft` without a `norm` argument.
+
+For axis `a` of a row-major array, `rows` is the product of the extents before `a`, and `cols` is the product of the extents after `a`. `in` can equal `out`. The columns are independent. A NaN or a large value in one column does not change another column.
 
 | `forward` kind | FFTW kind | `inverse` kind | Round-trip `fct` |
 |------|------|------|------|

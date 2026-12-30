@@ -399,19 +399,22 @@ struct real_body final : real_state<T>, nd_real_plan<T> {
 template<typename T>
 struct r2r_body final : r2r_state<T>, r2r_plan<T> {
     using engine = r2r_plan<T>;
-    r2r_body(std::size_t N, r2r_kind kind, std::size_t rows, const admiral::options& opts)
+    r2r_body(std::size_t N, r2r_kind kind, std::size_t rows, const admiral::options& opts,
+             std::size_t cols = 1)
         : engine{N,
                  kind,
                  rows,
                  opts.eff,
                  opts.nthreads != 0
                      ? resolve_nthreads(opts.nthreads)
-                     : batch_thread_width(sat_elems(N, rows),
-                                          batch_work<T>{1, double(rows) * line_work_cyc<T>(N)}, 1,
-                                          opts.eff == admiral::effort::fast
-                                              ? sat_elems(sat_elems(N, rows), sizeof(T))
-                                              : 0),
-                 opts.pin_threads} {}
+                     : batch_thread_width(
+                           sat_elems(sat_elems(N, rows), cols),
+                           batch_work<T>{1, double(rows) * double(cols) * line_work_cyc<T>(N)}, 1,
+                           opts.eff == admiral::effort::fast
+                               ? sat_elems(sat_elems(sat_elems(N, rows), cols), sizeof(T))
+                               : 0),
+                 opts.pin_threads,
+                 cols} {}
 
     [[nodiscard]] std::size_t size() const noexcept override { return engine::size(); }
     void forward(const T* in, T* out, T fct) const override { engine::forward(in, out, fct); }
@@ -530,7 +533,8 @@ constexpr tier_ops<T> make_engine_ops() {
         t.axis = &make_state<axis_state<T>, axis_body<T>, S, size_t, bool, const options&>;
         t.strides = &make_state<strides_state<T>, strides_body<T>, size_t, size_t, size_t, size_t,
                                 size_t, size_t, const options&>;
-        t.r2r = &make_state<r2r_state<T>, r2r_body<T>, size_t, r2r_kind, size_t, const options&>;
+        t.r2r = &make_state<r2r_state<T>, r2r_body<T>, size_t, r2r_kind, size_t, const options&,
+                            size_t>;
     }
     t.one_1d = &one_shot_1d<T>;
     t.one_nd = &one_shot_nd<T>;

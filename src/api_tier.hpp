@@ -72,7 +72,8 @@ struct tier_ops {
     std::unique_ptr<strides_state<T>> (*strides)(std::size_t, std::size_t, std::size_t,
                                                  std::size_t, std::size_t, std::size_t,
                                                  const options&);
-    std::unique_ptr<r2r_state<T>> (*r2r)(std::size_t, r2r_kind, std::size_t, const options&);
+    std::unique_ptr<r2r_state<T>> (*r2r)(std::size_t, r2r_kind, std::size_t, const options&,
+                                         std::size_t);
     void (*one_1d)(const std::complex<T>*, std::complex<T>*, std::size_t, bool, const options&, T);
     void (*one_nd)(std::complex<T>*, span<const std::size_t>, bool, const options&, T);
     void (*one_r2c)(const T*, std::complex<T>*, span<const std::size_t>, const options&, T);

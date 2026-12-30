@@ -300,9 +300,11 @@ template<typename T>
 class ADM_API plan_r2r {
     static_assert(detail::is_simd_precision_v<T>, "admiral: T must be float or double");
 public:
-    // Transforms `rows` contiguous lines of `size` reals each; `size()` is their product.
+    // Transforms the middle axis of a row-major `rows x size x cols` array of reals. With the
+    // default `cols` of 1 these are `rows` contiguous lines. `size()` is the product of the three.
+    // `in` can equal `out`. The columns are independent.
     [[nodiscard]] plan_r2r(std::size_t size, r2r_kind kind, std::size_t rows = 1,
-                           const options& opts = {});
+                           const options& opts = {}, std::size_t cols = 1);
 
     ~plan_r2r();
     plan_r2r(const plan_r2r&) = delete;

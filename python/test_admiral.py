@@ -1,4 +1,5 @@
 import copy
+import functools
 import gc
 import importlib.util
 import itertools
@@ -531,6 +532,26 @@ def test_trigonometric_arguments():
         for (f, t, norm), y in want.items():
             assert_close(getattr(admiral, f)(x, t, norm=norm), y, 9)
         assert_close(admiral.rfft(x), np.fft.rfft(long(x)), 9)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("axis", [0, 1])
+def test_lines_are_independent(axis, dtype):
+    """A line of NaN or of large values changes no digit of the other lines."""
+    calls = [(f, ()) for f in ("fft", "ifft", "rfft", "irfft")]
+    calls += [(f, (t,)) for f in ("dct", "idct", "dst", "idst") for t in (1, 2, 3, 4)]
+    for (name, args), n, m in itertools.product(calls, (8, 9, 101, 128), (2, 3, 8, 33)):
+        x = np.moveaxis(noise((n, m), dtype), 0, axis)
+        if name in ("fft", "ifft", "irfft"):
+            x = x.astype(np.result_type(dtype, 1j))
+        transform = functools.partial(getattr(admiral, name), axis=axis)
+        want = np.moveaxis(transform(x, *args), axis, 0)
+        for bad in (np.nan, 1e18):
+            y = np.moveaxis(x.copy(), axis, 0)
+            y[:, m // 2] *= bad
+            got = np.moveaxis(transform(np.moveaxis(y, 0, axis), *args), axis, 0)
+            for line in set(range(m)) - {m // 2}:
+                assert_close(got[:, line], want[:, line], n)
 
 
 def test_array_like_input():

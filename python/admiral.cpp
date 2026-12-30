@@ -16,6 +16,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -131,6 +132,26 @@ struct trigonometric {
     // The period of the signal that a line of n points stands for.
     [[nodiscard]] npy_intp period(npy_intp n) const {
         return 2 * (type != 1 ? n : sine ? n + 1 : n - 1);
+    }
+    // The factors for the ends of a line before and after the transform.
+    [[nodiscard]] std::pair<double, double> ends(bool forward) const {
+        // The inverse of type 2 is type 3.
+        const int t = forward || type % 3 == 1 ? type : 5 - type;
+        if (!ortho || t == 4 || (sine && t == 1))
+            return {1.0, 1.0};
+        return {t != 2 ? std::sqrt(2.0) : 1.0, t != 3 ? std::sqrt(0.5) : 1.0};
+    }
+    // Scales the ends of m lines of n points.
+    template<typename T>
+    void scale_ends(T* x, npy_intp line, npy_intp elem, npy_intp m, npy_intp n, double by) const {
+        if (by == 1.0)
+            return;
+        for (npy_intp i = 0; i < m; ++i, x += line) {
+            if (!sine)
+                x[0] *= static_cast<T>(by);
+            if (sine || type == 1)
+                x[(n - 1) * elem] *= static_cast<T>(by);
+        }
     }
 };
 
@@ -418,43 +439,58 @@ private:
         });
     }
 
-    // The engine works in place on blocks of contiguous lines, in b or in a buffer.
+    // The engine transforms the middle axis of a contiguous array directly. For another layout, it
+    // works in place on blocks of contiguous lines, in b or in a buffer.
     void add_trigonometric(dims others, const dim& t, const trigonometric& kind) {
         using admiral::r2r_kind;
         static constexpr r2r_kind kinds[2][4] = {
             {r2r_kind::dct1, r2r_kind::dct2, r2r_kind::dct3, r2r_kind::dct4},
             {r2r_kind::dst1, r2r_kind::dst2, r2r_kind::dst3, r2r_kind::dst4}};
+        const r2r_kind id = kinds[kind.sine][kind.type - 1];
+        const dim cols = take_batch(others, [&](const dim& d) {
+            return d.a == rs && d.b == rs && t.a == d.n * rs && t.b == d.n * rs;
+        });
+        if (cols.n > 1) {
+            const npy_intp plane = t.n * t.b;
+            const dim rows =
+                take_batch(others, [&](const dim& d) { return d.a == plane && d.b == plane; });
+            add_pass(std::move(others), kOneLine, 1, [&](npy_intp, const admiral::options& opts) {
+                auto p =
+                    std::make_shared<admiral::plan_r2r<T>>(u(t.n), id, u(rows.n), opts, u(cols.n));
+                return [=](char* a, char* b, bool forward, T fct) {
+                    const auto [before, after] = kind.ends(forward);
+                    if (before != 1.0 && a != b) {
+                        std::memcpy(b, a, u(rows.n * plane));
+                        a = b;
+                    }
+                    const auto scale = [&](double by) {
+                        for (npy_intp i = 0; i < rows.n; ++i)
+                            kind.scale_ends(r(b + i * plane), 1, cols.n, cols.n, t.n, by);
+                    };
+                    scale(before);
+                    forward ? p->forward(r(a), r(b), fct) : p->inverse(r(a), r(b), fct);
+                    scale(after);
+                };
+            });
+            return;
+        }
         const npy_intp nb = t.n * rs;
         const dim v = take_batch(others, [](const dim&) { return true; });
         const bool in_b = (t.n == 1 || t.b == rs) && (v.n == 1 || v.b == nb);
         const bool across = std::abs(v.b) < std::abs(t.b);
         const npy_intp most = std::max(kBlockBytes / nb, kCacheLine / rs);
         add_pass(std::move(others), v, most, [&](npy_intp m, const admiral::options& opts) {
-            auto p = std::make_shared<admiral::plan_r2r<T>>(u(t.n), kinds[kind.sine][kind.type - 1],
-                                                            u(m), opts);
+            auto p = std::make_shared<admiral::plan_r2r<T>>(u(t.n), id, u(m), opts);
             return [=](char* a, char* b, bool forward, T fct) {
                 const auto buffer = in_b ? nullptr : std::make_unique<T[]>(u(m * t.n));
                 T* const lines = in_b ? r(b) : buffer.get();
                 char* const l = reinterpret_cast<char*>(lines);
-                const auto scale_ends = [&](T by) {
-                    for (npy_intp i = 0; i < m; ++i) {
-                        T* const line = lines + i * t.n;
-                        if (!kind.sine)
-                            line[0] *= by;
-                        if (kind.sine || kind.type == 1)
-                            line[t.n - 1] *= by;
-                    }
-                };
-                // The inverse of type 2 is type 3.
-                const int type = forward || kind.type % 3 == 1 ? kind.type : 5 - kind.type;
-                const bool ends = kind.ortho && !(kind.sine && type == 1);
+                const auto [before, after] = kind.ends(forward);
                 if (l != a)
                     copy_lines<T>(a, v.a, t.a, l, nb, rs, m, t.n, across);
-                if (ends && (type == 1 || type == 3))
-                    scale_ends(std::sqrt(T(2)));
+                kind.scale_ends(lines, t.n, 1, m, t.n, before);
                 forward ? p->forward(lines, lines, fct) : p->inverse(lines, lines, fct);
-                if (ends && (type == 1 || type == 2))
-                    scale_ends(std::sqrt(T(0.5)));
+                kind.scale_ends(lines, t.n, 1, m, t.n, after);
                 if (l != b)
                     copy_lines<T>(l, nb, rs, b, v.b, t.b, m, t.n, across);
             };

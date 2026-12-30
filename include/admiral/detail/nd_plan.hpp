@@ -104,9 +104,7 @@ inline constexpr std::size_t kE2Len64MinL3PerCoreBytes = std::size_t{2} << 20;
 
 [[nodiscard]] inline std::size_t e2_len_cap() { return e2_len_cap_of(cpu_cache()); }
 
-// The dif gate of make_nd_axis_state, named for callers that must know the line route
-// before the axis state exists (strides_plan decides its slab pool width in its
-// constructor, while the axis states themselves build lazily).
+// The dif gate of make_nd_axis_state.
 [[nodiscard]] constexpr bool axis_dif_wanted(std::size_t length, bool innermost, bool col_ok) {
     return !innermost && col_ok && is_11_smooth(length);
 }
@@ -346,12 +344,16 @@ template<typename T>
                              allow_col_dif);
 }
 
+// The strided side of a move: a gather reads it, a scatter writes it.
+template<bool Gather, typename T>
+using move_line_t = std::conditional_t<Gather, const std::complex<T>, std::complex<T>>;
+
 // Tile the strip gather/scatter with the tree's own W x W complex blocks
 // (four_step_tile_transpose). Pure data movement: bits cannot change. The p tail and
-// any gw % W != 0 group keep the scalar loops.
+// the last gw % W lines keep the scalar loops.
 template<bool Gather, typename T>
-void move_run_scalar(std::complex<T>* line, std::size_t inner, std::size_t p_lo, std::size_t len,
-                     std::size_t gw, std::complex<T>* buf, std::size_t pitch) {
+void move_run_scalar(move_line_t<Gather, T>* line, std::size_t inner, std::size_t p_lo,
+                     std::size_t len, std::size_t gw, std::complex<T>* buf, std::size_t pitch) {
     for (std::size_t p = p_lo; p < len; ++p)
         for (std::size_t g = 0; g < gw; ++g) {
             if constexpr (Gather) buf[g * pitch + p] = line[p * inner + g];
@@ -360,8 +362,8 @@ void move_run_scalar(std::complex<T>* line, std::size_t inner, std::size_t p_lo,
 }
 
 template<bool Gather, typename T>
-void move_run_tiled(std::complex<T>* line, std::size_t inner, std::size_t len, std::size_t gw,
-                    std::complex<T>* buf, std::size_t pitch) {
+void move_run_tiled(move_line_t<Gather, T>* line, std::size_t inner, std::size_t len,
+                    std::size_t gw, std::complex<T>* buf, std::size_t pitch) {
     using V = xsimd::batch<T>;
     constexpr std::size_t W = V::size;
     const std::size_t pfull = len - len % W;
@@ -375,19 +377,35 @@ void move_run_tiled(std::complex<T>* line, std::size_t inner, std::size_t len, s
                 four_step_tile_transpose<T>(strip, pitch, tile, inner);
         }
     }
-    move_run_scalar<Gather>(line, inner, pfull, len, gw, buf, pitch);
+    move_run_scalar<Gather, T>(line, inner, pfull, len, gw, buf, pitch);
 }
 
 template<bool Gather, typename T>
-void move_run(std::complex<T>* line, std::size_t inner, std::size_t len, std::size_t gw,
-              std::complex<T>* buf) {
-    const std::size_t pitch = transpose_pitch<T>(len);
+void move_run(move_line_t<Gather, T>* line, std::size_t inner, std::size_t len, std::size_t gw,
+              std::complex<T>* buf, std::size_t pitch) {
     constexpr std::size_t W = xsimd::batch<T>::size;
-    if (gw % W == 0 && len >= W) {
-        move_run_tiled<Gather>(line, inner, len, gw, buf, pitch);
+    const std::size_t gfull = len >= W ? gw - gw % W : 0;
+    if (gfull)
+        move_run_tiled<Gather, T>(line, inner, len, gfull, buf, pitch);
+    move_run_scalar<Gather, T>(line + gfull, inner, 0, len, gw - gfull, buf + gfull * pitch, pitch);
+}
+
+// move_run for lines at any distance `batch`. Lines that are not neighbours move one at a time:
+// at a critical distance the elements of a group share one L1 set.
+template<bool Gather, typename T>
+void move_lines(move_line_t<Gather, T>* line, std::size_t inner, std::size_t batch, std::size_t len,
+                std::size_t gw, std::complex<T>* buf, std::size_t pitch) {
+    if (batch == 1) {
+        move_run<Gather, T>(line, inner, len, gw, buf, pitch);
         return;
     }
-    move_run_scalar<Gather>(line, inner, 0, len, gw, buf, pitch);
+    for (std::size_t g = 0; g < gw; ++g)
+        for (std::size_t p = 0; p < len; ++p) {
+            if constexpr (Gather)
+                buf[g * pitch + p] = line[p * inner + g * batch];
+            else
+                line[p * inner + g * batch] = buf[g * pitch + p];
+        }
 }
 
 // Lines per lane-route slab: a slab row is 4 cache lines of output, so the row copy writes
@@ -557,9 +575,9 @@ apply_lines_strided(std::complex<T>* data, std::size_t len, std::size_t inner, b
             const std::size_t c0 = (u % ngroups) * group;
             const std::size_t gw = std::min(group, run_len - c0);
             auto* const line = data + line_base(u / ngroups) + c0;
-            move_run<true>(line, inner, len, gw, buf);
+            move_run<true, T>(line, inner, len, gw, buf, pitch);
             st.plan->execute_many(buf, gw, pitch, fct);
-            move_run<false>(line, inner, len, gw, buf);
+            move_run<false, T>(line, inner, len, gw, buf, pitch);
         }
     });
 }
@@ -572,12 +590,42 @@ apply_lines_strided_oop(const std::complex<T>* src, std::size_t src_line, std::s
                         thread_pool* pool, std::size_t nruns, std::size_t run_len,
                         std::size_t total_elems, SrcBase src_base, DstBase dst_base) {
     const std::size_t nthreads = pool_size(pool);
-    const bool batch_ok = src_batch == 1 && dst_batch == 1;
+    // The source geometry alone picks the route, so the bits do not depend on the output layout.
     const line_plan lp = resolve_line_plan<T>(st, len, src_line, run_len, nruns, nthreads,
-                                              src == dst, pool != nullptr, batch_ok);
+                                              src == dst, pool != nullptr, src_batch == 1);
     if (lp.route == line_route::col_dif) {
         const std::size_t Bt = lp.tile, ntiles = lp.units;
         const std::size_t nunits = nruns * ntiles;
+        if (dst_batch != 1) {
+            constexpr std::size_t W = xsimd::batch<T>::size;
+            parallel_for(pool, nunits, total_elems, [&](std::size_t b, std::size_t e, std::size_t) {
+                soa_scratch<T, 4> sc(st.col_codelet ? 0 : len * Bt);
+                soa_scratch<std::complex<T>, 1> rows(len * Bt);
+                for (std::size_t u = b; u < e; ++u) {
+                    const std::size_t c0 = (u % ntiles) * Bt;
+                    const std::size_t bc = std::min(Bt, run_len - c0);
+                    const std::complex<T>* const sline = src + src_base(u / ntiles) + c0;
+                    std::complex<T>* const dline = dst + dst_base(u / ntiles) + c0 * dst_batch;
+                    if (st.col_codelet)
+                        col_codelet_dispatch<T>(forward, sline, src_line, rows.buf(0), bc, bc, len,
+                                                fct);
+                    else
+                        col_dif_dispatch<T>(forward, rows.buf(0), len, bc, bc, sc.buf(0), sc.buf(1),
+                                            sc.buf(2), sc.buf(3), st.dtw, fct, sline, src_line);
+                    if (dst_line == 1) {
+                        // W whole lines at a time: the lines of dst can share one L1 set.
+                        for (std::size_t g = 0; g < bc; g += W)
+                            move_run<true, T>(rows.buf(0) + g, bc, len, std::min(W, bc - g),
+                                              dline + g * dst_batch, dst_batch);
+                        continue;
+                    }
+                    for (std::size_t g = 0; g < bc; ++g)
+                        for (std::size_t p = 0; p < len; ++p)
+                            dline[p * dst_line + g * dst_batch] = rows.buf(0)[p * bc + g];
+                }
+            });
+            return;
+        }
         parallel_for(pool, nunits, total_elems, [&](std::size_t b, std::size_t e, std::size_t) {
             std::size_t run = b / ntiles, tile = b % ntiles;
             const std::complex<T>* sline = src + src_base(run);
@@ -600,23 +648,23 @@ apply_lines_strided_oop(const std::complex<T>* src, std::size_t src_line, std::s
     const std::size_t group = lp.tile;
     const std::size_t ngroups = lp.units;
     const std::size_t nunits = nruns * ngroups;
-    const std::size_t pitch = st.pitch;
+    // Contiguous output lines: each group moves straight to its place in dst and transforms there.
+    const bool rows_out = dst_line == 1;
+    const std::size_t pitch = rows_out ? dst_batch : st.pitch;
     parallel_for(pool, nunits, total_elems, [&](std::size_t b, std::size_t e, std::size_t) {
-        soa_scratch<T, 1> scratch(2 * pitch * group);
-        auto* const buf = reinterpret_cast<std::complex<T>*>(scratch.buf(0));
+        soa_scratch<T, 1> scratch(rows_out ? 0 : 2 * pitch * group);
         for (std::size_t u = b; u < e; ++u) {
             const std::size_t c0 = (u % ngroups) * group;
             const std::size_t gw = std::min(group, run_len - c0);
             const std::size_t r = u / ngroups;
             const std::complex<T>* const sline = src + src_base(r) + c0 * src_batch;
             std::complex<T>* const dline = dst + dst_base(r) + c0 * dst_batch;
-            for (std::size_t p = 0; p < len; ++p)
-                for (std::size_t g = 0; g < gw; ++g)
-                    buf[g * pitch + p] = sline[p * src_line + g * src_batch];
+            std::complex<T>* const buf =
+                rows_out ? dline : reinterpret_cast<std::complex<T>*>(scratch.buf(0));
+            move_lines<true, T>(sline, src_line, src_batch, len, gw, buf, pitch);
             st.plan->execute_many(buf, gw, pitch, fct);
-            for (std::size_t p = 0; p < len; ++p)
-                for (std::size_t g = 0; g < gw; ++g)
-                    dline[p * dst_line + g * dst_batch] = buf[g * pitch + p];
+            if (!rows_out)
+                move_lines<false, T>(dline, dst_line, dst_batch, len, gw, buf, pitch);
         }
     });
 }

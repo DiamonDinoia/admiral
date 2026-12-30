@@ -83,7 +83,7 @@ f32 200x200x3 est nd=16 real=16 batch=16 slab=16 r2r=16
 f64 200x200x3 est nd=16 real=16 batch=16 slab=16 r2r=16
 ld 200x200x3 est scalar=16 scalar_real=16
 f32 200x200x3 fast nd=1 real=1 batch=1 slab=1 r2r=1
-f64 200x200x3 fast nd=8 real=8 batch=8 slab=4 r2r=1
+f64 200x200x3 fast nd=8 real=8 batch=8 slab=8 r2r=1
 ld 200x200x3 fast scalar=4 scalar_real=4
 f32 2x65536 est nd=16 real=16 batch=16 slab=16 r2r=16
 f64 2x65536 est nd=16 real=16 batch=16 slab=16 r2r=16

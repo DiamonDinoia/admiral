@@ -87,6 +87,30 @@ TEMPLATE_TEST_CASE("strides_plan matches per-line plan", "[transforms][strides]"
     }
 }
 
+// Contiguous output lines from strided input lines: a step along the axis, a step along the batch,
+// and Fortran order. The batches give whole and partial vectors of lines, 512 is a critical pitch.
+TEMPLATE_TEST_CASE("strides_plan contiguous output lines match per-line plan",
+                   "[transforms][strides][numerics]", float, double) {
+    using T = TestType;
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    for (const bool forward : {true, false})
+        for (const std::size_t len : {std::size_t{37}, std::size_t{64}, std::size_t{195},
+                                      std::size_t{256}, std::size_t{1024}})
+            for (const std::size_t nb : {std::size_t{1}, W, 2 * W + 1, 8 * W + 3}) {
+                check<T>(len, nb, 2, 2 * len, 1, len, forward);
+                check<T>(len, nb, 2, 4096, 1, len + 3, forward);
+                check<T>(len, nb, nb, 1, 1, len, forward);
+                check<T>(len, nb, 512, 1, 1, len + 3, forward);
+                check<T>(len, nb, 3 * nb, 3, 1, len, forward, false, T(2.5));
+            }
+    admiral::options opts;
+    opts.nthreads = 4;
+    for (const bool forward : {true, false}) {
+        check<T>(256, 129, 2, 512, 1, 256, forward, false, T(2.5), opts);
+        check<T>(256, 129, 129, 1, 1, 256, forward, false, T(2.5), opts);
+    }
+}
+
 // The lane route (in_stride 1, out_dist 1, out_stride != 1): one slab, a per-line tail of W - 1
 // lines, and two slabs plus a partial slab and a tail, at a packed, a padded and a power-of-two
 // out stride. A host where lane_route_wanted is false runs the same cases on the per-line plan.

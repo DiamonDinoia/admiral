@@ -268,28 +268,6 @@ struct strides_body final : strides_state<T> {
             split_batch_threads<T>(opts.nthreads, *total, n, len_, pool, opts.pin_threads,
                                    opts.eff == admiral::effort::fast);
         lanes = istride == 1 && ostride != 1 && odist == 1 && lane_route_wanted<T>(len_, n);
-        // The pool is immutable after this constructor (run() reads it unsynchronised), so
-        // the slab width is decided here. Route election is direction-independent
-        // (choose_line_route reads dif, and col_codelet only below 8 lines, where no pool is),
-        // so the check probes the dif flag the lazy build would set instead of a built state.
-        nd_axis_state<T> probe;
-        probe.dif = axis_dif_wanted(len_, false, istride != 1);
-        const bool need_slab = (len_ > 1 && istride != 1 && idist == 1 && odist != 1 &&
-                                slab_route(probe));
-        if (need_slab && pool && opts.nthreads == 0) {
-            // Two dispatches: the transform into the slab, then the copy out of it. The work
-            // counts the transform only.
-            const std::size_t n1 = batch_thread_width(
-                *total, batch_work<T>{2, double(n) * line_work_cyc<T>(len_)}, 1,
-                opts.eff == admiral::effort::fast ? sat_elems(*total, sizeof(std::complex<T>)) : 0);
-            if (n1 > 1 && n1 != pool->size())
-                pool = std::make_unique<thread_pool>(n1, opts.pin_threads,
-                                                     opts.eff == admiral::effort::fast);
-        }
-    }
-
-    [[nodiscard]] bool slab_route(const nd_axis_state<T>& st) const {
-        return choose_line_route<T>(st, len, nbatch) == line_route::col_dif;
     }
 
 private:
@@ -346,22 +324,6 @@ public:
                                          dst[p * out_stride + (r0 + g) * out_dist] =
                                              rows[g * pitch + p];
                              }
-                         });
-            return;
-        }
-        if (in_dist == 1 && out_dist != 1 && slab_route(st)) {
-            detail::soa_scratch<std::complex<T>, 1> slab_sc(len * nbatch);
-            std::complex<T>* const slab = slab_sc.buf(0);
-            apply_lines_strided_oop<T>(src, in_stride, in_dist, slab, nbatch,
-                                       1, len, is_forward, st, fct,
-                                       pool.get(), 1, nbatch, len * nbatch,
-                                       [](std::size_t) { return std::size_t{0}; },
-                                       [](std::size_t) { return std::size_t{0}; });
-            parallel_for(pool.get(), nbatch, len * nbatch,
-                         [&](std::size_t b, std::size_t e, std::size_t) {
-                             for (std::size_t l = b; l < e; ++l)
-                                 for (std::size_t p = 0; p < len; ++p)
-                                     dst[p * out_stride + l * out_dist] = slab[p * nbatch + l];
                          });
             return;
         }

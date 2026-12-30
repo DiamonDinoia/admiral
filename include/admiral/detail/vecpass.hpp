@@ -59,28 +59,30 @@ struct pass_info {
 // Largest prime of the direct pass. derived: with m = p - 1, the direct DFT takes m^2 + 4m real
 // operations, and a Rader pass 6m plus two DFTs of 5m log2(m).
 inline constexpr std::size_t kDirectPrimeMax = 61;
-// Calls f(rows, k) for blocks of 4 output pairs k.. of a direct pass with h pairs, and of 2 if at
-// most 2 remain. The last block ends at h and can repeat a pair. For h of 1 or 3 it starts at 0.
-// derived: a pair has two sums, and two FMA units of latency 4 need 8 of them in flight.
-template<typename F>
+// Output pairs of a direct pass that share a loop. derived: two FMA units of latency 4 need 8 sums
+// in flight. A real pair has two sums. A complex pair has four, and 16 registers hold two pairs.
+inline constexpr std::size_t kRealPairs = 4, kPairs = poet::vector_register_count() < 32 ? 2 : 4;
+// Calls f(rows, k) for blocks of K output pairs k.. of a direct pass with h pairs, and of 2 if at
+// most K / 2 remain. The last block ends at h and can repeat a pair. It can start at 0 for h < K.
+template<std::size_t K, typename F>
 ADM_ALWAYS_INLINE void direct_blocks(std::size_t h, const F& f) {
     std::size_t k = 1;
-    for (; k + 2 <= h; k += 4)
-        f(admiral::detail::IC<4>{}, std::min(k, h - 3));
+    for (; k + K / 2 <= h; k += K)
+        f(admiral::detail::IC<K>{}, std::min(k, h + 1 - K));
     if (k <= h)
         f(admiral::detail::IC<2>{}, h - 1);
 }
 
-// Appends the factors of the direct DFT of p: for each block of pairs, cos(2 pi j k / p) for
-// j = 1..h, then the sines.
-template<typename T>
+// Appends the factors of the direct DFT of p: for each block of K pairs k and each j = 1..h,
+// the values cos(2 pi j k / p), then the sines.
+template<std::size_t K, typename T>
 void push_direct(std::size_t p, std::vector<T>& out) {
     const std::size_t h = (p - 1) / 2;
     std::vector<std::complex<T>> w(p);
     admiral::detail::turns_fill(p, false, p, [](std::size_t j) { return j; }, w.data());
-    direct_blocks(h, [&](auto rows, std::size_t k) {
-        for (const bool sine : {false, true})
-            for (std::size_t j = 1; j <= h; ++j)
+    direct_blocks<K>(h, [&](auto rows, std::size_t k) {
+        for (std::size_t j = 1; j <= h; ++j)
+            for (const bool sine : {false, true})
                 for (std::size_t i = 0; i < rows; ++i) {
                     const std::complex<T> v = w[j * (k + i) % p];
                     out.push_back(sine ? v.imag() : v.real());
@@ -159,7 +161,7 @@ struct multipass_tables {
             }
             if (is_rough_prime(ip) && ip <= kDirectPrimeMax) {
                 pi.aux = direct_cs.size();
-                push_direct(ip, direct_cs);
+                push_direct<kPairs>(ip, direct_cs);
             } else if (is_rough_prime(ip)) {
                 pi.aux = raders.size();
                 raders.emplace_back(ip);
@@ -205,17 +207,6 @@ struct rader_tables {
 
 namespace detail {
 
-// a[i] + sum of wa[j][i] * sa[j] over j < h, and the same for b.
-template<std::size_t K, typename T, typename V>
-ADM_ALWAYS_INLINE void direct_sums(std::size_t h, const T* wa, const V* sa, V* a, const T* wb,
-                                   const V* sb, V* b) {
-    for (std::size_t j = 0; j < h; ++j, wa += K, wb += K)
-        poet::static_for<0, K>([&](auto i) {
-            a[i] = admiral::detail::piece_fma(V(wa[i]), sa[j], a[i]);
-            b[i] = admiral::detail::piece_fma(V(wb[i]), sb[j], b[i]);
-        });
-}
-
 // The direct DFT of a prime p known at run time, on the sums and differences of the mirrored
 // inputs. cs: multipass_tables::direct_cs of p.
 template<typename T, typename V, typename Out>
@@ -237,7 +228,7 @@ ADM_ALWAYS_INLINE void direct_butterfly(std::size_t p, const T* cs, const stride
         i0 += si[j];
     }
     out(0, r0, i0);
-    direct_blocks(h, [&](auto rows, std::size_t k) {
+    direct_blocks<kPairs>(h, [&](auto rows, std::size_t k) {
         constexpr std::size_t K = rows;
         V ar[K], ai[K], br[K], bi[K];
         for (std::size_t i = 0; i < K; ++i) {
@@ -245,9 +236,14 @@ ADM_ALWAYS_INLINE void direct_butterfly(std::size_t p, const T* cs, const stride
             ai[i] = xi;
             br[i] = bi[i] = V(T(0));
         }
-        direct_sums<K>(h, cs, sr, ar, cs, si, ai);
-        direct_sums<K>(h, cs + h * K, dr, br, cs + h * K, di, bi);
-        cs += 2 * h * K;
+        for (std::size_t j = 0; j < h; ++j, cs += 2 * K)
+            poet::static_for<0, K>([&](auto i) {
+                const V c(cs[i]), s(cs[K + i]);
+                ar[i] = admiral::detail::piece_fma(c, sr[j], ar[i]);
+                ai[i] = admiral::detail::piece_fma(c, si[j], ai[i]);
+                br[i] = admiral::detail::piece_fma(s, dr[j], br[i]);
+                bi[i] = admiral::detail::piece_fma(s, di[j], bi[i]);
+            });
         for (std::size_t i = 0; i < K; ++i) {
             out(k + i, ar[i] + bi[i], ai[i] - br[i]);
             out(p - k - i, ar[i] - bi[i], ai[i] + br[i]);
@@ -260,15 +256,18 @@ ADM_ALWAYS_INLINE void direct_butterfly(std::size_t p, const T* cs, const stride
 template<typename T, typename V, typename Out>
 ADM_ALWAYS_INLINE void direct_real_sums(std::size_t h, const T* cs, V x0, const V* s, const V* d,
                                         const Out& out) {
-    direct_blocks(h, [&](auto rows, std::size_t k) {
+    direct_blocks<kRealPairs>(h, [&](auto rows, std::size_t k) {
         constexpr std::size_t K = rows;
         V a[K], b[K];
         for (std::size_t i = 0; i < K; ++i) {
             a[i] = x0;
             b[i] = V(T(0));
         }
-        direct_sums<K>(h, cs, s, a, cs + h * K, d, b);
-        cs += 2 * h * K;
+        for (std::size_t j = 0; j < h; ++j, cs += 2 * K)
+            poet::static_for<0, K>([&](auto i) {
+                a[i] = admiral::detail::piece_fma(V(cs[i]), s[j], a[i]);
+                b[i] = admiral::detail::piece_fma(V(cs[K + i]), d[j], b[i]);
+            });
         for (std::size_t i = 0; i < K; ++i)
             out(k + i, a[i], b[i]);
     });
@@ -486,7 +485,7 @@ public:
             for (; ct_is_prime(p) && rest_n_ % p == 0; rest_n_ /= p) {
                 const std::size_t m = rest_n_ / p, step = n / rest_n_;
                 passes_.push_back({p, m, tw_.size(), cs_.size(), lane_dft<T>(m)});
-                vp::push_direct(p, cs_);
+                vp::push_direct<vp::kRealPairs>(p, cs_);
                 for (std::size_t a = 0; a < m; ++a)
                     for (std::size_t k = 1; k <= p / 2; ++k) {
                         const auto [sn, cs] =

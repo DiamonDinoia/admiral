@@ -293,7 +293,9 @@ TEMPLATE_TEST_CASE("columns of one cache line take a tile", "[transforms][lanes]
         return admiral::detail::make_nd_axis_state<T>(length, columns, true, /*innermost=*/false)
                    .lanes != nullptr;
     };
-    const bool fits = 4 * 2048 * sizeof(xsimd::batch<T>) <= admiral::detail::cpu_cache().l2 &&
+    const std::size_t l2 = admiral::detail::cpu_cache().l2;
+    const bool fits = 4 * 2048 * sizeof(xsimd::batch<T>) <= l2 &&
+                      3 * 2048 * admiral::detail::kCacheLine <= l2 &&
                       admiral::detail::lane_tile_pays<T>(line);
     if (2048 * admiral::detail::kCacheLine > admiral::detail::cpu_cache().l1d)
         CHECK(takes_tile(2048, line) == fits);

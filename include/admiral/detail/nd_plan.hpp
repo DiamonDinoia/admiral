@@ -157,11 +157,12 @@ template<typename T>
 }
 
 // True if `lines` columns fill one cache line and the rows of a power of two exceed the L1. The
-// rows that a wide radix reads then share one set of the L1. A tile copies them to padded planes.
+// rows that a wide radix reads then share one set of the L1. A tile copies them to padded planes,
+// two cache lines for each row, and the L2 must hold both.
 template<typename T>
 [[nodiscard]] inline bool line_rows_collide(std::size_t length, std::size_t lines) {
     return has_single_bit(length) && lines * sizeof(std::complex<T>) == kCacheLine &&
-           length * kCacheLine > cpu_cache().l1d;
+           length * kCacheLine > cpu_cache().l1d && 3 * length * kCacheLine <= cpu_cache().l2;
 }
 
 // True for an axis of `lines` lines whose column chain is absent or collides, and for contiguous

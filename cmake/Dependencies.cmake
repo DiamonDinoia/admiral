@@ -134,6 +134,13 @@ if(NOT TARGET snmalloc)
     else()
         set(_adm_snmalloc_cxx17 OFF)
     endif()
+    # fork() waits until no thread holds a lock of snmalloc. Without this the child can copy a
+    # held lock, and its first allocation then hangs. Windows has no fork.
+    if(WIN32)
+        set(_adm_snmalloc_fork OFF)
+    else()
+        set(_adm_snmalloc_fork ON)
+    endif()
     CPMAddPackage(
         NAME snmalloc
         GITHUB_REPOSITORY microsoft/snmalloc
@@ -144,6 +151,7 @@ if(NOT TARGET snmalloc)
             "SNMALLOC_HEADER_ONLY_LIBRARY ON"
             "SNMALLOC_BUILD_TESTING OFF"
             "SNMALLOC_USE_CXX17 ${_adm_snmalloc_cxx17}"
+            "SNMALLOC_PTHREAD_FORK_PROTECTION ${_adm_snmalloc_fork}"
     )
 
     if(snmalloc_ADDED)

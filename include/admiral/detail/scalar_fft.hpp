@@ -547,12 +547,11 @@ private:
           outer_(half_spectrum_shape(shape, nh_), shape.size() - 1, nthreads, price_build),
           fwd_leaf_(pick_small<r2c_small_pick<T>>(n_)),
           inv_leaf_(pick_small<c2r_small_pick<T>>(n_)),
-          pool_(nthreads > 1 ? std::make_unique<thread_pool>(nthreads, pin) : nullptr) {
-        // The per-call entry decision (the row shape and the codelet pick are fixed for the
-        // plan's life), bound at build, not per call (nd_runtime_plan's fast_run idiom).
-        fast_fwd_ = rows_ == 1 && fwd_leaf_ != nullptr;
-        fast_inv_ = rows_ == 1 && inv_leaf_ != nullptr;
-    }
+          pool_(nthreads > 1 ? std::make_unique<thread_pool>(nthreads, pin) : nullptr),
+          // The per-call entry decision (the row shape and the codelet pick are fixed for the
+          // plan's life), bound at build, not per call (nd_runtime_plan's fast_run idiom).
+          fast_fwd_(rows_ == 1 && fwd_leaf_ != nullptr),
+          fast_inv_(rows_ == 1 && inv_leaf_ != nullptr) {}
 
 public:
 
@@ -644,11 +643,11 @@ private:
     std::size_t n_, nh_, rows_;
     R2c inner_;
     scalar_nd_c2c<T, Eng> outer_;
-    r2c_small_fn<T> fwd_leaf_ = nullptr;
-    c2r_small_fn<T> inv_leaf_ = nullptr;
+    r2c_small_fn<T> fwd_leaf_;
+    c2r_small_fn<T> inv_leaf_;
     std::unique_ptr<thread_pool> pool_;
     // The bound fast-entry answers; see the constructor.
-    bool fast_fwd_ = false, fast_inv_ = false;
+    bool fast_fwd_, fast_inv_;
 };
 
 }

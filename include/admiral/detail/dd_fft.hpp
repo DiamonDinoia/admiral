@@ -360,8 +360,8 @@ template<std::size_t... Ns>
 
 class dd_roots {
 public:
-    explicit dd_roots(std::size_t n) : n_(n), ct_(ct_table_find(n, ct_catalog_t{})) {
-        b_ = dd_root_block(n_);
+    explicit dd_roots(std::size_t n)
+        : n_(n), b_(dd_root_block(n)), ct_(ct_table_find(n, ct_catalog_t{})) {
         if (ct_ != nullptr) return;
         const std::size_t nc = (n_ + b_ - 1) / b_;
         coarse_.resize(nc);
@@ -392,8 +392,8 @@ private:
                                                            const ct_sincos_v<ct_dd_plain>& b) {
         return {a.s * b.c + a.c * b.s, a.c * b.c - a.s * b.s};
     }
-    std::size_t n_, b_ = 1;
-    const dd_const* ct_ = nullptr;
+    std::size_t n_, b_;
+    const dd_const* ct_;
     std::vector<ct_sincos_v<ct_dd_plain>> coarse_, fine_;
 };
 

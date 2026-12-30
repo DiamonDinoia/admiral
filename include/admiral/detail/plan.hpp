@@ -327,7 +327,7 @@ private:
                      ? large_route_pool_cap(bytes, nt)
                      : 1;
         }
-        measured_choice ch = elect(nt);
+        const measured_choice ch = elect(nt);
         if (ch.route != route_kind::four_step_large)
             return {ch, 1, dif_override};
         return {ch, nt, dif_override};

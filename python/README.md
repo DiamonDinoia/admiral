@@ -23,7 +23,7 @@ plan.forward(x, y)                       # into the memory of y
 - **Any size.** Primes do not fall back to an `O(n^2)` method. The tests compare the results with `long double` references.
 - **Threads.** Large transforms use several threads. Free-threaded Python works.
 
-Wheels: Python 3.10 to 3.15, 3.14t and 3.15t, on Linux x86_64, Linux arm64 and macOS arm64. The module needs numpy 1.25 or newer.
+Wheels: Python 3.10 to 3.15, 3.14t and 3.15t, on Linux (x86_64, arm64; glibc and musl), macOS (arm64, x86_64) and Windows x86_64. The module needs numpy 1.25 or newer.
 
 The [Python API](https://diamondinoia.com/admiral/python-api.html) lists all arguments.
 The [examples](https://github.com/DiamonDinoia/admiral/tree/master/examples/python) are complete programs.

@@ -5,7 +5,7 @@ The section "Copies" lists the cases that need extra memory.
 
 ## Install
 
-The wheels need Python 3.10 or newer on Linux (x86-64, arm64) or macOS (arm64). The Linux wheels select the engine for the CPU at run time.
+The wheels need Python 3.10 or newer on Linux (x86-64, arm64; glibc and musl), macOS (arm64, x86-64) or Windows (x86-64). The arm64 macOS wheel has one engine. Each other wheel selects the engine for the CPU at run time.
 
 ```bash
 pip install pyadmiral

@@ -31,6 +31,7 @@
 #include "scratch.hpp"
 #include "thread_pool.hpp"
 #include "twiddles.hpp"
+#include "vecpass.hpp"
 #include "macros.hpp"
 
 namespace admiral {
@@ -57,6 +58,10 @@ struct nd_axis_state {
     bool col_codelet = false;
     dif_twiddle_set<T> dtw;
     std::optional<plan_impl<T>> plan;
+    // Set if the lines run W at a time in the lanes of a vector. It then replaces the line route,
+    // and `plan` does the lines that are too few for a tile.
+    std::unique_ptr<const lane_dft<T>> lanes;
+    bool forward = true;
     std::size_t pitch = 0;
 
     // Line-route plan for a non-innermost axis: which chain the axis takes and its tile/group
@@ -123,6 +128,41 @@ template<typename T>
     return whole || length <= kColCodeletRestMax || (granule && cols >= 24);
 }
 
+// A tile of the lane DFT costs the same at any count of lines, and the plan of one line fills
+// about half of a vector.
+template<typename T>
+[[nodiscard]] constexpr bool lane_tile_pays(std::size_t lines) {
+    return 2 * lines >= xsimd::batch<T>::size;
+}
+
+// True if the chain of one line loses fewer cycles to empty lanes than a tile of contiguous lines
+// needs for its transposes. derived: a W x W transpose moves W / 2 points of W lines with W log2(W)
+// shuffles, one per cycle, and a tile has one at each end.
+template<typename T>
+[[nodiscard]] inline bool line_fills_lanes(const plan_impl<T>& plan) {
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    if (plan.route() != plan_impl<T>::route_kind::iterative_dif)
+        return false;
+    const std::size_t N = plan.size();
+    const dif_factor_plan chain = dif_elected_chain<T>(N);
+    double waste = 0.0;
+    for (std::size_t i = 0, n = N; i < chain.count; n /= chain[i++])
+        waste +=
+            dif_stage_cost<T>(N, n, chain[i]) * (1.0 - 1.0 / dif_lane_waste<T>(N, n, chain[i]));
+    return waste * double(W) < 4.0 * double(countr_zero(W)) * double(N);
+}
+
+// True for an axis of `lines` lines that has no column chain, and for contiguous lines no codelet
+// across rows and no full lanes in the plan of one line. The planes of a tile must fit the L2.
+template<typename T>
+[[nodiscard]] inline bool lane_dft_wanted(const plan_impl<T>& plan, std::size_t lines,
+                                          bool contiguous) {
+    const std::size_t length = plan.size();
+    return !is_11_smooth(length) && lane_tile_pays<T>(lines) &&
+           4 * length * sizeof(xsimd::batch<T>) <= cpu_cache().l2 &&
+           !(contiguous && (batch_takes_codelet(length) || line_fills_lanes(plan)));
+}
+
 // nthreads runs the plan of one line, col_threads share the columns of the axis.
 template<typename T>
 [[nodiscard]] inline nd_axis_state<T>
@@ -133,6 +173,7 @@ make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool 
                    pool_price pp = pool_price::by_effort, std::size_t race_rows = 1) {
     nd_axis_state<T> st;
     st.length = length;
+    st.forward = is_forward;
     st.pitch = transpose_pitch<T>(length);
     std::optional<portable_trig::turns_memo> local_memo;
     if (memo == nullptr) {
@@ -166,6 +207,11 @@ make_nd_axis_state(std::size_t length, std::size_t inner, bool is_forward, bool 
         st.dtw = build_dif_twiddle_set<T>(length, &chain, false, memo, is_forward, !is_forward);
     }
     st.plan.emplace(length, is_forward, nthreads, nullptr, eff, pin, memo, pp, race_rows);
+    if (lane_dft_wanted(*st.plan, innermost ? race_rows : inner, innermost || !col_ok)) {
+        auto lanes = std::make_unique<const lane_dft<T>>(length);
+        if (lanes->supported())
+            st.lanes = std::move(lanes);
+    }
     return st;
 }
 
@@ -252,8 +298,12 @@ struct line_plan {
 // 0 when its scratch stays on the stack or the route is not plan-cached.
 template<typename T>
 [[nodiscard]] inline std::size_t nd_ws_need(const nd_axis_state<T>& st) noexcept {
-    if (!st.route_cached) return 0;
     std::size_t n;
+    if (st.lanes) {
+        n = st.lanes->extent() * xsimd::batch<T>::size;
+        return n > SBO_MAX ? soa_scratch<T, 4>::heap_elems(n) : 0;
+    }
+    if (!st.route_cached) return 0;
     if (st.route == line_route::col_dif) {
         if (st.col_codelet) return 0;
         n = st.length * st.tile;
@@ -408,6 +458,45 @@ void move_lines(move_line_t<Gather, T>* line, std::size_t inner, std::size_t bat
         }
 }
 
+// The lines of an axis with a lane DFT, W to a unit. The unit does not depend on the thread count
+// or on the output layout, so the bits do not either.
+template<typename T, typename SrcBase, typename DstBase>
+void apply_lines_lane_dft(const nd_axis_state<T>& st, const std::complex<T>* src,
+                          std::size_t src_line, std::size_t src_batch, std::complex<T>* dst,
+                          std::size_t dst_line, std::size_t dst_batch, T fct, thread_pool* pool,
+                          std::size_t nruns, std::size_t run_len, std::size_t total_elems,
+                          SrcBase src_base, DstBase dst_base, T* ws = nullptr) {
+    using V = xsimd::batch<T>;
+    constexpr std::size_t W = V::size;
+    const std::size_t len = st.length, ntiles = (run_len + W - 1) / W;
+    const std::size_t ws_elems = ws ? nd_ws_need(st) : 0;
+    parallel_for(
+        pool, nruns * ntiles, total_elems, [&](std::size_t b, std::size_t e, std::size_t tid) {
+            soa_scratch<T, 4> sc(st.lanes->extent() * W, ws_elems ? ws + tid * ws_elems : nullptr,
+                                 ws_elems);
+            const auto plane = [&](std::size_t k) { return reinterpret_cast<V*>(sc.buf(k)); };
+            const vp::lane_planes<V> planes(plane(0), plane(1), plane(2), plane(3));
+            for (std::size_t u = b; u < e; ++u) {
+                const std::size_t c0 = (u % ntiles) * W, cols = std::min(W, run_len - c0);
+                const std::complex<T>* const s = src + src_base(u / ntiles) + c0 * src_batch;
+                std::complex<T>* const d = dst + dst_base(u / ntiles) + c0 * dst_batch;
+                if (!lane_tile_pays<T>(cols)) {
+                    auto* const line = reinterpret_cast<std::complex<T>*>(sc.buf(0));
+                    for (std::size_t g = 0; g < cols; ++g) {
+                        move_run<true, T>(s + g * src_batch, src_line, len, 1, line, len);
+                        st.plan->execute(span<std::complex<T>>(line, len), fct);
+                        move_run<false, T>(d + g * dst_batch, dst_line, len, 1, line, len);
+                    }
+                    continue;
+                }
+                load_lines<T>(s, src_line, src_batch, cols, len, planes.re, planes.im);
+                const auto [re, im] =
+                    st.forward ? st.lanes->run(planes) : st.lanes->run_inverse(planes);
+                store_lines<T>(d, dst_line, dst_batch, cols, len, re, im, fct);
+            }
+        });
+}
+
 // Lines per lane-route slab: a slab row is 4 cache lines of output, so the row copy writes
 // whole lines at any out stride. Lines. measured: Rome, Icelake, 2026-12-22.
 template<typename T>
@@ -516,6 +605,11 @@ apply_lines_strided(std::complex<T>* data, std::size_t len, std::size_t inner, b
                     const nd_axis_state<T>& st, T fct, thread_pool* pool, std::size_t nruns,
                     std::size_t run_len, std::size_t total_elems, LineBase line_base,
                     T* ws = nullptr) {
+    if (st.lanes) {
+        apply_lines_lane_dft<T>(st, data, inner, 1, data, inner, 1, fct, pool, nruns, run_len,
+                                total_elems, line_base, line_base, ws);
+        return;
+    }
     const std::size_t nthreads = pool_size(pool);
     const line_plan lp = resolve_line_plan<T>(st, len, inner, run_len, nruns, nthreads, true,
                                               pool != nullptr);
@@ -589,6 +683,11 @@ apply_lines_strided_oop(const std::complex<T>* src, std::size_t src_line, std::s
                         std::size_t len, bool forward, const nd_axis_state<T>& st, T fct,
                         thread_pool* pool, std::size_t nruns, std::size_t run_len,
                         std::size_t total_elems, SrcBase src_base, DstBase dst_base) {
+    if (st.lanes) {
+        apply_lines_lane_dft<T>(st, src, src_line, src_batch, dst, dst_line, dst_batch, fct, pool,
+                                nruns, run_len, total_elems, src_base, dst_base);
+        return;
+    }
     const std::size_t nthreads = pool_size(pool);
     // The source geometry alone picks the route, so the bits do not depend on the output layout.
     const line_plan lp = resolve_line_plan<T>(st, len, src_line, run_len, nruns, nthreads,
@@ -675,7 +774,11 @@ void nd_apply_axis(std::complex<T>* data, std::size_t total, std::size_t len, st
                    thread_pool* pool = nullptr, T* ws = nullptr) {
     if (len <= 1) return;
     const std::size_t outer = st.plan_nruns;
-    if (innermost)
+    const auto zero = [](std::size_t) { return std::size_t{0}; };
+    if (innermost && st.lanes)
+        apply_lines_lane_dft<T>(st, data, 1, len, data, 1, len, axis_fct, pool, 1, outer, total,
+                                zero, zero, ws);
+    else if (innermost)
         apply_lines_contiguous<T>(data, len, st, axis_fct, pool, outer, total,
                                   [len](std::size_t r) { return r * len; }, len);
     else
@@ -1084,11 +1187,11 @@ void nd_runtime_plan<T>::execute_nd(const std::complex<T>* src, std::complex<T>*
     const T row_fct = axis_fct(sp, ndim - 1);
     const std::size_t plane = m.fuse_planes ? len * m.shape[ndim - 2] : m.total;
     const nd_ws_lease<T> ws(m.ws.get());
+    const auto zero = [](std::size_t) { return std::size_t{0}; };
     for (std::size_t off = 0; off < m.total; off += plane) {
         const std::complex<T>* const ps = src + off;
         std::complex<T>* const pd = dst + off;
-        parallel_for(m.pool.get(), plane / len, plane,
-                     [&](std::size_t b, std::size_t e, std::size_t) {
+        const auto rows = [&](std::size_t b, std::size_t e, std::size_t) {
             // The in-place row pass reaches codelet_dispatch_many at every catalog length
             // (plan_impl::execute_many), so this twin must too: same bits in both modes.
             if (batch_takes_codelet(len)) {
@@ -1100,7 +1203,12 @@ void nd_runtime_plan<T>::execute_nd(const std::complex<T>* src, std::complex<T>*
             }
             for (std::size_t r = b; r < e; ++r)
                 in_st.plan->execute(ps + r * len, pd + r * len, row_fct);
-        });
+        };
+        if (in_st.lanes)
+            apply_lines_lane_dft<T>(in_st, ps, 1, len, pd, 1, len, row_fct, m.pool.get(), 1,
+                                    plane / len, plane, zero, zero, ws.get());
+        else
+            parallel_for(m.pool.get(), plane / len, plane, rows);
         if (m.fuse_planes)
             nd_apply_axis<T>(pd, plane, m.shape[ndim - 2], len, false, m.is_forward,
                              m.axes[ndim - 2], axis_fct(sp, ndim - 2), nullptr, ws.get());

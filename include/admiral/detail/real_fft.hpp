@@ -106,13 +106,6 @@ private:
     using V = xsimd::batch<T>;
     static constexpr std::size_t W = V::size;
 
-    static bool multipass_supported(const admiral::detail::dif_factor_plan& fp) {
-        if (fp.count == 0) return false;
-        for (std::size_t p = 0; p < fp.count; ++p)
-            if (!in_seq(admiral::detail::dif_radix_set{}, fp.radices[p])) return false;
-        return true;
-    }
-
     // A tile runs W rows in the W lanes of each vector, so its passes fill every lane at any M.
     // The one-row route fills a vector from the power-of-two part of M. Tiles pay a transpose
     // at both ends, so they run only where that part is below W.
@@ -169,11 +162,12 @@ private:
         const bool par = pool && ntiles >= 2 * pool->size() && total_elems >= kThreadMinElems;
         if (par) {
             pool->parallel_for(ntiles, [&](std::size_t b, std::size_t e, std::size_t) {
-                auto sc = detail::make_unique_for_overwrite<V[]>(4 * M_);
-                for (std::size_t t = b; t < e; ++t) body(t, sc.get());
+                auto sc = detail::make_unique_for_overwrite<V[]>(4 * lanes_->extent());
+                for (std::size_t t = b; t < e; ++t)
+                    body(t, sc.get());
             });
         } else {
-            auto sc = detail::make_unique_for_overwrite<V[]>(4 * M_);
+            auto sc = detail::make_unique_for_overwrite<V[]>(4 * lanes_->extent());
             for (std::size_t t = 0; t < ntiles; ++t) body(t, sc.get());
         }
     }
@@ -195,8 +189,9 @@ private:
     void r2c_even_tile(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
                        V* scratch) const {
         const std::size_t M = M_, half = N_ / 2;
-        V* cur_re = scratch;         V* cur_im = scratch + M;
-        V* nxt_re = scratch + 2 * M; V* nxt_im = scratch + 3 * M;
+        const vp::lane_planes<V> planes(scratch, lanes_->extent());
+        V* const cur_re = planes.re;
+        V* const cur_im = planes.im;
 
         constexpr std::size_t H = W / 2;
         std::size_t j = 0;
@@ -215,7 +210,7 @@ private:
             cur_re[j] = V::load_aligned(zr);
             cur_im[j] = V::load_aligned(zi);
         }
-        const auto G = tile_dft<true>(cur_re, cur_im, nxt_re, nxt_im);
+        const auto G = lanes_->run(planes);
         const V* Gre = G.first;
         const V* Gim = G.second;
 
@@ -255,8 +250,9 @@ private:
     void c2r_even_tile(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
                        T fct, V* scratch) const {
         const std::size_t M = M_;
-        V* cur_re = scratch;         V* cur_im = scratch + M;
-        V* nxt_re = scratch + 2 * M; V* nxt_im = scratch + 3 * M;
+        const vp::lane_planes<V> planes(scratch, lanes_->extent());
+        V* const cur_re = planes.re;
+        V* const cur_im = planes.im;
 
         // The recombine applies fct, as c2r_even_recombine does.
         const V hv(fct);
@@ -300,7 +296,7 @@ private:
             cur_re[k] = Zr;
             cur_im[k] = Zi;
         }
-        const auto G = tile_dft<false>(cur_re, cur_im, nxt_re, nxt_im);
+        const auto G = lanes_->run_inverse(planes);
         const V* Gre = G.first;
         const V* Gim = G.second;
 
@@ -463,32 +459,15 @@ private:
         });
     }
 
-    // A catalog half length up to the col cap runs fixed codelets across the lanes, with its
-    // twiddles in the code; any other runs the multipass tables.
-    bool tile_codelet() const { return M_ <= kColCodeletMax && is_codelet_catalog(M_); }
-
-    // The c2c of M on the tile planes. The inverse is the forward DFT on swapped planes.
-    template<bool Forward>
-    std::pair<const V*, const V*> tile_dft(V* cur_re, V* cur_im, V* nxt_re, V* nxt_im) const {
-        if (!tile_codelet())
-            return vp::multipass_run<T, Forward, V>(tab_, cur_re, cur_im, nxt_re, nxt_im);
-        if (Forward) tile_codelet_dispatch<T>(cur_re, cur_im, nxt_re, nxt_im, M_);
-        else         tile_codelet_dispatch<T>(cur_im, cur_re, nxt_im, nxt_re, M_);
-        return {nxt_re, nxt_im};
-    }
-
-    // The batched tile tables matter only when a call brings at least W rows; a per-call
-    // numpy rfft brings one. The supported check and the table build wait for the first
-    // tile-capable call. The tables hold the same values whenever they build.
+    // The lane DFT matters only when a call brings at least W rows; a per-call numpy rfft brings
+    // one. So it builds at the first tile-capable call. The tables hold the same values whenever
+    // they build.
     bool tiles_batched() const {
-        std::call_once(tab_once_, [this] {
-            if (M_ < 2) return;
-            if (tile_codelet()) { batched_ = true; return; }
-            const auto fp = admiral::detail::dif_elected_chain<T>(M_);
-            batched_ = multipass_supported(fp);
-            if (batched_) tab_.build(M_, fp);
+        std::call_once(lanes_once_, [this] {
+            if (M_ >= 2)
+                lanes_.emplace(M_);
         });
-        return batched_;
+        return lanes_ && lanes_->supported();
     }
 
     std::size_t N_;
@@ -521,9 +500,8 @@ private:
     }
     mutable twin_slot fwd_, inv_;
     mutable std::mutex build_mtx_;
-    mutable bool batched_ = false;
-    mutable std::once_flag tab_once_;
-    mutable vp::multipass_tables<T> tab_;
+    mutable std::once_flag lanes_once_;
+    mutable std::optional<lane_dft<T>> lanes_;
     r2c_small_fn<T> small_fwd_;
     c2r_small_fn<T> small_inv_;
 };

@@ -286,7 +286,7 @@ public:
                 *dst = *src * fct, src += in_dist, dst += out_dist;
             return;
         }
-        if (in_stride == 1) {
+        if (in_stride == 1 && !st.lanes) {
             if (out_stride == 1) {
                 parallel_for(pool.get(), nbatch, len * nbatch,
                              [&](std::size_t b, std::size_t e, std::size_t) {

@@ -444,6 +444,12 @@ TEMPLATE_TEST_CASE("strides_plan bits do not depend on the output layout",
         // case at N = 12/24 pins the output-layout invariance under the dialect.
         require_output_layout_stable<T>(12, 4, 4, 1, forward);
         require_output_layout_stable<T>(24, 2, 2, 1, forward);
+        // The lane DFT: whole tiles, a partial one and lines that are too few for a tile.
+        for (const std::size_t nb : {std::size_t{8}, std::size_t{23}, std::size_t{33}}) {
+            require_output_layout_stable<T>(37, nb, nb, 1, forward);
+            require_output_layout_stable<T>(134, nb, 1, 134, forward);
+            require_output_layout_stable<T>(134, nb, 2, 268, forward);
+        }
     }
 }
 

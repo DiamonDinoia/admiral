@@ -156,14 +156,23 @@ template<typename T>
     return waste * double(W) < 4.0 * double(countr_zero(W)) * double(N);
 }
 
-// True for an axis of `lines` lines that has no column chain, and for contiguous lines no tile
-// codelet and no full lanes in the plan of one line. The planes of a tile must fit the L2.
+// True if `lines` columns fill one cache line and the rows of a power of two exceed the L1. The
+// rows that a wide radix reads then share one set of the L1. A tile copies them to padded planes.
+template<typename T>
+[[nodiscard]] inline bool line_rows_collide(std::size_t length, std::size_t lines) {
+    return has_single_bit(length) && lines * sizeof(std::complex<T>) == kCacheLine &&
+           length * kCacheLine > cpu_cache().l1d;
+}
+
+// True for an axis of `lines` lines whose column chain is absent or collides, and for contiguous
+// lines no tile codelet and no full lanes in the plan of one line. The planes of a tile must fit
+// the L2.
 template<typename T>
 [[nodiscard]] inline bool lane_dft_wanted(const plan_impl<T>& plan, std::size_t lines,
                                           bool contiguous) {
     const std::size_t length = plan.size();
-    return !is_11_smooth(length) && lane_tile_pays<T>(lines) &&
-           4 * length * sizeof(xsimd::batch<T>) <= cpu_cache().l2 &&
+    return (!is_11_smooth(length) || (!contiguous && line_rows_collide<T>(length, lines))) &&
+           lane_tile_pays<T>(lines) && 4 * length * sizeof(xsimd::batch<T>) <= cpu_cache().l2 &&
            !(contiguous &&
              ((length <= kColCodeletMax && is_codelet_catalog(length)) || line_fills_lanes(plan)));
 }

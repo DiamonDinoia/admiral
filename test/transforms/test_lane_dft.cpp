@@ -241,12 +241,14 @@ TEMPLATE_TEST_CASE("nd plan runs rough axes in lanes", "[transforms][lanes][nume
                    double) {
     using T = TestType;
     constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr std::size_t line = admiral::detail::kCacheLine / sizeof(std::complex<T>);
     const std::vector<std::vector<std::size_t>> shapes = {
         {W, 127},        {127, W},
         {127, 129},      {3 * W + W / 2, 67},
         {67, 2 * W + 1}, {67, 2 * W + W / 2},
         {16, 17, 31},    {5, 37, 2 * W + 3},
         {W + 1, 65},     {W, 585},
+        {2048, line},
     };
     for (const auto& shape : shapes)
         for (const bool forward : {true, false}) {
@@ -281,4 +283,19 @@ TEMPLATE_TEST_CASE("contiguous lines with empty lanes take a tile", "[transforms
     CHECK(!takes_tile(13 * W * W));
     if constexpr (poet::vector_register_count() < 32)
         CHECK(takes_tile(4095));
+}
+
+TEMPLATE_TEST_CASE("columns of one cache line take a tile", "[transforms][lanes]", float, double) {
+    using T = TestType;
+    constexpr std::size_t line = admiral::detail::kCacheLine / sizeof(std::complex<T>);
+    const auto takes_tile = [](std::size_t length, std::size_t columns) {
+        return admiral::detail::make_nd_axis_state<T>(length, columns, true, /*innermost=*/false)
+                   .lanes != nullptr;
+    };
+    const bool fits = 4 * 2048 * sizeof(xsimd::batch<T>) <= admiral::detail::cpu_cache().l2 &&
+                      admiral::detail::lane_tile_pays<T>(line);
+    if (2048 * admiral::detail::kCacheLine > admiral::detail::cpu_cache().l1d)
+        CHECK(takes_tile(2048, line) == fits);
+    CHECK(!takes_tile(2000, line));
+    CHECK(!takes_tile(2048, 8 * line));
 }

@@ -42,7 +42,8 @@
 //       per_call_pool_pays (not fits_l2_half)
 //       Why: the pool wake needs work per thread, and a cold pool on an L2-resident array loses.
 //   L2  nt == 1: bytes above large_route_serial_bytes (probe), large_shape_ok
-//       Why: the line is a host property.
+//       Why: the line is a host property. effort::fast takes the middle rung, because the probe
+//       costs more than a one-shot transform.
 //   L3  large_shape_ok: serial needs a large power of two in the length, threaded a balanced
 //       split, n1 | n2
 //       Why: the strides of a large power of two collide in the cache sets of the dif chain. The
@@ -99,6 +100,7 @@
 
 #include "cxx_compat.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -448,11 +450,22 @@ private:
     // process on first consultation. The probe makes this nt-variant and admits-variant
     // non-constexpr; route_available never consults the line, so no constant-evaluated
     // call site moves.
-    static std::size_t large_route_serial_bytes() {
+    static std::size_t large_route_serial_bytes(bool price_build = false) {
+        // The middle rung costs 1.03 of the probed route on the mean, and the probe 150 ms.
+        if (price_build)
+            return detail::large_route_serial_line(1);
         constexpr std::size_t elem = sizeof(std::complex<T>);
         if (const std::size_t ov = detail::large_route_serial_override(elem)) return ov;
-        static const std::size_t line = probe_large_route_serial();
-        return line;
+        // No guard of a static here: a fork by another thread would copy it to the child closed.
+        static std::atomic<std::size_t> line{0};
+        std::size_t v = line.load(std::memory_order_relaxed);
+        if (v == 0) ADM_UNLIKELY {
+            const std::size_t probed = probe_large_route_serial();
+            // Two threads can probe at the same time. All calls return the first answer.
+            if (line.compare_exchange_strong(v, probed, std::memory_order_relaxed))
+                v = probed;
+        }
+        return v;
     }
 
     static std::size_t large_route_bytes(std::size_t nthreads) {
@@ -477,7 +490,8 @@ private:
         return sp.valid() && sp.n2 % sp.n1 == 0;
     }
 
-    static bool large_route_admits(std::size_t size, std::size_t nthreads, bool cold_pool = false) {
+    static bool large_route_admits(std::size_t size, std::size_t nthreads, bool cold_pool = false,
+                                   bool price_build = false) {
         const std::size_t bytes = size * sizeof(std::complex<T>);
         // The threaded line needs no probe, so it rejects a small length before the split.
         if (nthreads > 1)
@@ -485,7 +499,7 @@ private:
                    (!cold_pool || per_call_pool_pays(bytes));
         // The shape test comes first, so only a length that can take the route runs the probe. No
         // plan below the probe floor does.
-        return large_shape_ok(size, 1) && bytes > large_route_serial_bytes();
+        return large_shape_ok(size, 1) && bytes > large_route_serial_bytes(price_build);
     }
 
     // Runs the serial dif-vs-four_step_large ladder on this host. The probe is bounded by
@@ -548,7 +562,7 @@ private:
             return route_kind::codelet;
         // Input: the probed serial line, or L2 and the pool width threaded. The catalog
         // sizes above sit far under every line, so they skip this test.
-        if (large_route_admits(size, nthreads, cold_pool))
+        if (large_route_admits(size, nthreads, cold_pool, price_build))
             return route_kind::four_step_large;
         // Input (sizeof T, W, regs): an 11-smooth length takes the elected chain, baked or
         // from the DP.

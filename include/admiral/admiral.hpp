@@ -42,8 +42,8 @@ enum class r2r_kind { dct2, dct3, dst2, dst3, dct1, dst1, dct4, dst4 };
 // (f64) or 2^20 (f32) runs a timing probe, once per process (`probe_large_route_serial`). The probe
 // answer picks the size where the large route starts. `fast` also prices the plan build into that
 // model, so a plan built for one run picks the cheapest build+execute route, not the cheapest
-// execute. `measure` also times the top candidates at construction, so the route depends on the
-// host.
+// execute. It uses a fixed size in place of the probe. `measure` also times the top candidates at
+// construction, so the route depends on the host.
 // Each plan times its own candidates: two plans of one shape can elect different routes.
 enum class effort { estimate, measure, fast };
 

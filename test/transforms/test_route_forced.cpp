@@ -534,6 +534,26 @@ TEST_CASE("serial four_step_large admission follows the injected line",
     REQUIRE(large_route_serial_override(8) == 0);
 }
 
+TEST_CASE("effort::fast takes the middle rung, not the probe answer",
+          "[route][four_step_large][gate]") {
+    using namespace admiral::detail;
+    const auto large = [](auto t, std::size_t n, admiral::effort eff) {
+        using P = plan_impl<decltype(t)>;
+        return P(n, true, 1, nullptr, eff).route() == P::route_kind::four_step_large;
+    };
+    // The injected answer is on the other side of the length each time.
+    for (const std::size_t line : {std::size_t{1} << 10, std::size_t{64} << 20}) {
+        const large_route_serial_override_scope pin(line, line);
+        const bool admits = line < std::size_t{8} << 20;
+        REQUIRE(large(double{}, 1 << 19, admiral::effort::estimate) == admits);
+        REQUIRE(large(float{}, 1 << 21, admiral::effort::estimate) == admits);
+        REQUIRE_FALSE(large(double{}, 1 << 19, admiral::effort::fast)); // 8 MiB
+        REQUIRE(large(double{}, 1 << 20, admiral::effort::fast));       // 16 MiB
+        REQUIRE_FALSE(large(float{}, 1 << 20, admiral::effort::fast));
+        REQUIRE(large(float{}, 1 << 21, admiral::effort::fast));
+    }
+}
+
 TEST_CASE("large-route serial probe: ladder and line", "[route][four_step_large][gate]") {
     using namespace admiral::detail;
     constexpr std::size_t mib = std::size_t{1} << 20;

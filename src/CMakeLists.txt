@@ -187,7 +187,7 @@ endif()
 include(CheckCXXCompilerFlag)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set(_adm_col_numerics -ffp-contract=on)
+    set(_adm_col_numerics ${ADM_CLANG_OPT}-ffp-contract=on)
     # Overriding -ffast-math here is the whole point of the pin, and newer clangs report it
     # (AppleClang included: its ID is "AppleClang", not "Clang"). Probe for the suppression
     # rather than version-gating so older compilers that do not know it do not choke on it.
@@ -225,12 +225,13 @@ endif()
 # default but defines no __FAST_MATH__, so only this flag, not kDdStrictFp, catches it.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
     set_property(SOURCE ${_adm_api_ld} APPEND PROPERTY COMPILE_OPTIONS
-        -fno-fast-math -ffp-contract=off)
+        ${ADM_CLANG_OPT}-fno-fast-math ${ADM_CLANG_OPT}-ffp-contract=off)
     # Fast math also kept the x87 engine's complex products inline; without it each one calls
     # __mulxc3, and the x87 lines run at half speed.
     check_cxx_compiler_flag("-fcx-limited-range" ADM_HAVE_CX_LIMITED_RANGE)
     if(ADM_USE_FAST_MATH AND ADM_HAVE_CX_LIMITED_RANGE)
-        set_property(SOURCE ${_adm_api_ld} APPEND PROPERTY COMPILE_OPTIONS -fcx-limited-range)
+        set_property(SOURCE ${_adm_api_ld} APPEND PROPERTY COMPILE_OPTIONS
+            ${ADM_CLANG_OPT}-fcx-limited-range)
     endif()
     if(ADM_HAVE_WNO_OVERRIDING_OPTION)
         set_property(SOURCE ${_adm_api_ld} APPEND PROPERTY COMPILE_OPTIONS -Wno-overriding-option)
@@ -278,7 +279,8 @@ if(ADM_DISPATCH)
         set(_adm_obj_ext .o)
     endif()
     file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/floor.list
-         CONTENT "$<JOIN:$<TARGET_OBJECTS:admiral_engine>,\n>\n$<JOIN:$<TARGET_OBJECTS:admiral_codelets>,\n>\n")
+         CONTENT "$<JOIN:$<TARGET_OBJECTS:admiral_engine>,\n>\n$<JOIN:$<TARGET_OBJECTS:admiral_codelets>,\n>\n"
+         NEWLINE_STYLE LF)
     foreach(tag ${ADM_TIER_TAGS})
         set(eng admiral_engine_${tag})
         adm_add_engine(${eng} ${ADM_TIER_SOURCES} ${ADM_CODELET_GENERATED}
@@ -293,7 +295,8 @@ if(ADM_DISPATCH)
         endif()
 
         file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tier_${tag}.list
-             CONTENT "$<JOIN:$<TARGET_OBJECTS:${eng}>,\n>\n")
+             CONTENT "$<JOIN:$<TARGET_OBJECTS:${eng}>,\n>\n"
+             NEWLINE_STYLE LF)
         set(renamed "")
         foreach(src ${ADM_TIER_SOURCES} ${ADM_CODELET_GENERATED}
                     ${CMAKE_CURRENT_BINARY_DIR}/codelet_dispatch.cpp)

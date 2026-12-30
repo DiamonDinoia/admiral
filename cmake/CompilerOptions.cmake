@@ -20,17 +20,23 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_G
     target_compile_options(admiral_optimization_flags INTERFACE -fno-tree-vectorize)
 endif()
 
+# clang-cl drops the GCC spelling of an FP or -O option with only a warning.
+set(ADM_CLANG_OPT "")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(ADM_CLANG_OPT /clang:)
+endif()
+
 add_library(admiral_fast_math_flags INTERFACE)
 if(ADM_USE_FAST_MATH)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(admiral_fast_math_flags INTERFACE
-            -ffast-math
-            -fno-math-errno
-            -ffinite-math-only
+            ${ADM_CLANG_OPT}-ffast-math
+            ${ADM_CLANG_OPT}-fno-math-errno
+            ${ADM_CLANG_OPT}-ffinite-math-only
             # No reassociation: the codelets run faster without it at 16 vector registers, and
             # the template copies that the linker merges across TUs get one flag set.
             # Contraction stays on: xsimd's 128-bit AVX2 fma is a product and a sum.
-            -fno-associative-math
+            ${ADM_CLANG_OPT}-fno-associative-math
         )
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
         target_compile_options(admiral_fast_math_flags INTERFACE /fp:fast)
@@ -60,7 +66,8 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         message(WARNING "Binary will be optimized for this CPU and may not run on others")
     endif()
     message(STATUS "Target arch: ${_adm_arch_flag}=${ADM_TARGET_ARCH}")
-elseif(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^([xX]86|AMD64|amd64)")
+elseif(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^([xX]86|AMD64|amd64)"
+       AND NOT ADM_TARGET_ARCH STREQUAL "x86-64")
     target_compile_options(admiral_optimization_flags INTERFACE /arch:AVX2)
     message(STATUS "Target arch: /arch:AVX2")
 else()
@@ -79,6 +86,9 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
         target_compile_options(admiral_optimization_flags INTERFACE
             -fomit-frame-pointer
         )
+    endif()
+    if(ADM_CLANG_OPT)
+        target_compile_options(admiral_optimization_flags INTERFACE /clang:-O3)
     endif()
 endif()
 

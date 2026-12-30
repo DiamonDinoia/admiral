@@ -76,7 +76,8 @@ The flag follows these rules.
 - GCC and Clang read `CMAKE_SYSTEM_PROCESSOR` to choose the flag. The flag gets the option value unchanged.
 - The flag is `-mcpu=` when `CMAKE_SYSTEM_PROCESSOR` starts with `arm`, `powerpc` or `ppc`, and for `aarch64` on Apple.
 - The flag is `-march=` for all other processors, including `aarch64` on Linux. With `native`, `-mtune=native` is also added.
-- MSVC gets `/arch:AVX2` when `CMAKE_SYSTEM_PROCESSOR` is x86 or AMD64. Other MSVC combinations, such as ARM64, get no flag.
+- `cl` gets `/arch:AVX2` when `CMAKE_SYSTEM_PROCESSOR` is x86 or AMD64, unless the value is `x86-64`. Other `cl` targets, such as ARM64, get no flag.
+- clang-cl gets `-march=`. It gets each floating-point option with the `/clang:` prefix, because it drops the GCC spelling.
 
 ### `ADM_USE_FAST_MATH`
 
@@ -89,7 +90,7 @@ Default: `ON`. Adds `-ffast-math`. `OFF` keeps strict IEEE semantics.
 
 ### `ADM_DISPATCH`
 
-Default: `OFF`. Compiles the engine once for each ISA tier above the floor (`cmake/tiers/`). Each plan runs the best tier that the CPU supports. `ADM_TARGET_ARCH` must name the floor tier (`x86-64` on x86-64). Needs `nm` and `objcopy`, and does not work with `CMAKE_INTERPROCEDURAL_OPTIMIZATION`.
+Default: `OFF`. Compiles the engine once for each ISA tier above the floor (`cmake/tiers/`). Each plan runs the best tier that the CPU supports. `ADM_TARGET_ARCH` must name the floor tier (`x86-64` on x86-64). Needs `nm` and `objcopy`. On Windows it needs clang-cl. It does not work with `CMAKE_INTERPROCEDURAL_OPTIMIZATION`.
 
 ```{literalinclude} ../scripts/options.sh
 :start-after: [doc:opt-ADM_DISPATCH]

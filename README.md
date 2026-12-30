@@ -37,7 +37,7 @@ ctest --test-dir build/release   # runs the examples
 ```
 
 The `dev` preset builds the tests instead of the benchmarks. `ctest --preset dev` runs them.
-From Python, `pip install .` builds a module that transforms numpy arrays in their own memory:
+From Python, `pip install pyadmiral` installs a module that transforms numpy arrays in their own memory:
 
 ```python
 import admiral
@@ -107,7 +107,7 @@ Against ducc0 (`c4dda23`), over 11 N-D shapes per precision:
 | C++ | `<admiral/admiral.hpp>` | `admiral::admiral` or `admiral::admiral_static` |
 | C | `<admiral/admiral.h>` | `admiral::admiral_c` or `admiral::admiral_c_static` |
 | FFTW | `<admiral/fftw3.h>` | `admiral::fftw` or `admiral::fftw_static` |
-| Python | `import admiral` | `pip install .` |
+| Python | `import admiral` | `pip install pyadmiral` |
 
 [docs/install.md](docs/install.md) shows how to install the library and link it from CMake.
 

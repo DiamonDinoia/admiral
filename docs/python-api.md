@@ -120,5 +120,7 @@ Threads start at 2^15 points. One real line runs on one thread, and so do comple
 A call releases the GIL for arrays of 1024 elements or more.
 A later `os.sched_setaffinity` does not move the threads of a plan.
 Several Python threads can use one plan at the same time.
+One-off calls and separate plans in several Python threads do not divide the CPUs among them.
+With `k` such threads, set `nthreads` to the number of CPUs divided by `k`.
 The module also runs on free-threaded Python and does not enable the GIL there.
 A plan works in the child after `os.fork()`.

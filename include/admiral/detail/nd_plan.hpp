@@ -136,8 +136,8 @@ template<typename T>
 }
 
 // True if the chain of one line loses fewer cycles to empty lanes than a tile of contiguous lines
-// needs for its transposes. derived: a W x W transpose moves W / 2 points of W lines with W log2(W)
-// shuffles, one per cycle, and a tile has one at each end. A CPU without mask registers has 16
+// needs for its two copies. derived: a copy moves W / 2 points of W lines with a W x W transpose of
+// W log2(W) shuffles and with W stores, one of each per cycle. A CPU without mask registers has 16
 // vector registers and stores a rest of lanes with vmaskmov, so its chain must have a factor W:
 // then no pass but the last one has a rest.
 template<typename T>
@@ -153,7 +153,7 @@ template<typename T>
     for (std::size_t i = 0, n = N; i < chain.count; n /= chain[i++])
         waste +=
             dif_stage_cost<T>(N, n, chain[i]) * (1.0 - 1.0 / dif_lane_waste<T>(N, n, chain[i]));
-    return waste * double(W) < 4.0 * double(countr_zero(W)) * double(N);
+    return waste * double(W) < 4.0 * double(countr_zero(W) + 1) * double(N);
 }
 
 // True if `lines` columns fill one cache line and the rows of a power of two exceed the L1. The

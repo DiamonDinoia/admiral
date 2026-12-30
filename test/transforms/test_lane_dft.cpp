@@ -1,6 +1,7 @@
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <admiral/admiral.hpp>
 #include <admiral/detail/nd_plan.hpp>
 #include <admiral/detail/real_fft.hpp>
 
@@ -298,4 +299,47 @@ TEMPLATE_TEST_CASE("columns of one cache line take a tile", "[transforms][lanes]
         CHECK(takes_tile(2048, line) == fits);
     CHECK(!takes_tile(2000, line));
     CHECK(!takes_tile(2048, 8 * line));
+    // The columns fill half of the L2, which leaves no space for their planes.
+    CHECK(!takes_tile(l2 / (2 * admiral::detail::kCacheLine), line));
+}
+
+// Contiguous lines on the tile, chain and split routes, and columns on the tile and chain routes.
+TEMPLATE_TEST_CASE("a line does not change its neighbours", "[transforms][lanes]", float, double) {
+    using T = TestType;
+    using limits = std::numeric_limits<T>;
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    constexpr std::size_t line = admiral::detail::kCacheLine / sizeof(std::complex<T>);
+    struct batch {
+        std::size_t n, stride, dist, count;
+    };
+    std::vector<batch> batches = {{2048, line, 1, line}, {8192, line, 1, line}, {127, W, 1, W}};
+    for (const std::size_t n : {65u, 174u, 204u, 348u, 645u, 1032u, 4095u, 4097u, 10610u, 22406u})
+        batches.push_back({n, 1, n, W + W / 2});
+    for (const batch& b : batches)
+        for (const bool forward : {true, false}) {
+            CAPTURE(b.n, b.stride, forward);
+            const admiral::strides_plan<T> plan(b.n, b.count, b.stride, b.dist, b.stride, b.dist);
+            const auto run = [&](const std::vector<std::complex<T>>& x) {
+                std::vector<std::complex<T>> y(x.size());
+                forward ? plan.forward(x.data(), y.data()) : plan.inverse(x.data(), y.data());
+                return y;
+            };
+            const auto in = make_input<T>(b.n * b.count, 0x7a);
+            const auto want = run(in);
+            for (const T v : {limits::quiet_NaN(), limits::max()}) {
+                auto x = in;
+                for (std::size_t p = 0; p < b.n; ++p)
+                    x[p * b.stride + b.dist] = v;
+                const auto got = run(x);
+                std::size_t changed = 0, own = 0;
+                for (std::size_t g = 0; g < b.count; ++g)
+                    for (std::size_t p = 0; p < b.n; ++p) {
+                        const std::size_t i = p * b.stride + g * b.dist;
+                        (g == 1 ? own : changed) +=
+                            std::memcmp(&got[i], &want[i], sizeof(got[i])) != 0;
+                    }
+                CHECK(changed == 0);
+                CHECK(own == b.n);
+            }
+        }
 }

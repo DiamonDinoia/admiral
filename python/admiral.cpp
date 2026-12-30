@@ -394,10 +394,11 @@ private:
     }
 
     void add_real_contiguous(dims others, const std::vector<std::size_t>& shape) {
-        npy_intp na = rs, nc = cs;
-        for (const std::size_t n : shape) {
-            na *= static_cast<npy_intp>(n);
-            nc *= static_cast<npy_intp>(&n == &shape.back() ? n / 2 + 1 : n);
+        const auto n = static_cast<npy_intp>(shape.back());
+        npy_intp na = n * rs, nc = (n / 2 + 1) * cs;
+        for (std::size_t i = 0; i + 1 < shape.size(); ++i) {
+            na *= static_cast<npy_intp>(shape[i]);
+            nc *= static_cast<npy_intp>(shape[i]);
         }
         const dim v = take_batch(others, [&](const dim& d) {
             return whole(d.a, rs) && whole(d.b, cs) && d.a >= na && d.b >= nc;

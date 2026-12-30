@@ -1453,15 +1453,6 @@ private:
     std::unique_ptr<dd_rader<T>> rader_;
 };
 
-struct dd_rev_lane {
-    static constexpr std::size_t get(std::size_t i, std::size_t n) { return n - 1 - i; }
-};
-
-ADM_ALWAYS_INLINE dd_batch dd_reverse(dd_batch v) {
-    return xsimd::swizzle(
-        v, xsimd::make_batch_constant<std::uint64_t, dd_rev_lane, dd_batch::arch_type>());
-}
-
 // Long double r2c and c2r with scalar_r2c_1d's interface. An even n runs the c2c of M = n / 2
 // on z_j = x_2j + i x_2j+1 and pairs bin k with bin M - k on the grid:
 // 2 X_k = Z_k + conj(Z_(M-k)) - i w_n^k (Z_k - conj(Z_(M-k))). The doubled bins keep the grid
@@ -1568,8 +1559,8 @@ private:
             };
             const std::size_t ia = kDdW + k0, ib = kDdW + m_ - k0 - (kDdW - 1);
             const gdd ar{row(0, ia), row(1, ia)}, ai{row(2, ia), row(3, ia)};
-            const gdd br{dd_reverse(row(0, ib)), dd_reverse(row(1, ib))};
-            const gdd bi{dd_reverse(row(2, ib)), dd_reverse(row(3, ib))};
+            const gdd br{reversed(row(0, ib)), reversed(row(1, ib))};
+            const gdd bi{reversed(row(2, ib)), reversed(row(3, ib))};
             gdd wr, wi;
             dd_load(tw_.get() + k0 / kDdW * kDdElem, wr, wi);
             // -i (Z_k - conj(Z_(M-k))).
@@ -1630,8 +1621,8 @@ private:
             // X_(M-k0-l) to lane l: the run that ends at X_(M-k0), reversed.
             const std::size_t ia = kDdW + k0, ib = kDdW + m_ - k0 - (kDdW - 1);
             const gdd ar{row(0, ia), row(1, ia)}, ai{row(2, ia), row(3, ia)};
-            const gdd br{dd_reverse(row(0, ib)), dd_reverse(row(1, ib))};
-            const gdd bi{dd_reverse(row(2, ib)), dd_reverse(row(3, ib))};
+            const gdd br{reversed(row(0, ib)), reversed(row(1, ib))};
+            const gdd bi{reversed(row(2, ib)), reversed(row(3, ib))};
             gdd wr, wi;
             dd_load(tw_.get() + k0 / kDdW * kDdElem, wr, wi);
             gdd tr = ar - br, ti = ai + bi;

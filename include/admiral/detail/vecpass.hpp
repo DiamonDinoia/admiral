@@ -5,6 +5,7 @@
 #include <admiral/detail/portable_trig.hpp>
 #include <algorithm>
 #include <complex>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -59,7 +60,7 @@ struct pass_info {
 // operations, and a Rader pass 6m plus two DFTs of 5m log2(m).
 inline constexpr std::size_t kDirectPrimeMax = 61;
 // Calls f(rows, k) for blocks of 4 output pairs k.. of a direct pass with h pairs, and of 2 if at
-// most 2 remain. The last block ends at h and can repeat a pair.
+// most 2 remain. The last block ends at h and can repeat a pair. For h of 1 or 3 it starts at 0.
 // derived: a pair has two sums, and two FMA units of latency 4 need 8 of them in flight.
 template<typename F>
 ADM_ALWAYS_INLINE void direct_blocks(std::size_t h, const F& f) {
@@ -68,6 +69,23 @@ ADM_ALWAYS_INLINE void direct_blocks(std::size_t h, const F& f) {
         f(admiral::detail::IC<4>{}, std::min(k, h - 3));
     if (k <= h)
         f(admiral::detail::IC<2>{}, h - 1);
+}
+
+// Appends the factors of the direct DFT of p: for each block of pairs, cos(2 pi j k / p) for
+// j = 1..h, then the sines.
+template<typename T>
+void push_direct(std::size_t p, std::vector<T>& out) {
+    const std::size_t h = (p - 1) / 2;
+    std::vector<std::complex<T>> w(p);
+    admiral::detail::turns_fill(p, false, p, [](std::size_t j) { return j; }, w.data());
+    direct_blocks(h, [&](auto rows, std::size_t k) {
+        for (const bool sine : {false, true})
+            for (std::size_t j = 1; j <= h; ++j)
+                for (std::size_t i = 0; i < rows; ++i) {
+                    const std::complex<T> v = w[j * (k + i) % p];
+                    out.push_back(sine ? v.imag() : v.real());
+                }
+    });
 }
 
 // A pass radix without a compile-time butterfly.
@@ -141,7 +159,7 @@ struct multipass_tables {
             }
             if (is_rough_prime(ip) && ip <= kDirectPrimeMax) {
                 pi.aux = direct_cs.size();
-                push_direct(ip);
+                push_direct(ip, direct_cs);
             } else if (is_rough_prime(ip)) {
                 pi.aux = raders.size();
                 raders.emplace_back(ip);
@@ -151,22 +169,6 @@ struct multipass_tables {
             passes.push_back(pi);
             l1 *= ip;
         }
-    }
-
-private:
-    // For each block of pairs: cos(2 pi j k / p) for j = 1..h, then the sines.
-    void push_direct(std::size_t p) {
-        const std::size_t h = (p - 1) / 2;
-        std::vector<std::complex<T>> w(p);
-        admiral::detail::turns_fill(p, false, p, [](std::size_t j) { return j; }, w.data());
-        direct_blocks(h, [&](auto rows, std::size_t k) {
-            for (const bool sine : {false, true})
-                for (std::size_t j = 1; j <= h; ++j)
-                    for (std::size_t i = 0; i < rows; ++i) {
-                        const std::complex<T> v = w[j * (k + i) % p];
-                        direct_cs.push_back(sine ? v.imag() : v.real());
-                    }
-        });
     }
 };
 
@@ -250,6 +252,66 @@ ADM_ALWAYS_INLINE void direct_butterfly(std::size_t p, const T* cs, const stride
             out(k + i, ar[i] + bi[i], ai[i] - br[i]);
             out(p - k - i, ar[i] - bi[i], ai[i] + br[i]);
         }
+    });
+}
+
+// out(k, a, b) for k = 1..h: a = x0 + sum of s[j] cos(2 pi (j + 1) k / p), b = sum of d[j] times
+// the sine. Also k = 0 for h of 1 or 3.
+template<typename T, typename V, typename Out>
+ADM_ALWAYS_INLINE void direct_real_sums(std::size_t h, const T* cs, V x0, const V* s, const V* d,
+                                        const Out& out) {
+    direct_blocks(h, [&](auto rows, std::size_t k) {
+        constexpr std::size_t K = rows;
+        V a[K], b[K];
+        for (std::size_t i = 0; i < K; ++i) {
+            a[i] = x0;
+            b[i] = V(T(0));
+        }
+        direct_sums<K>(h, cs, s, a, cs + h * K, d, b);
+        cs += 2 * h * K;
+        for (std::size_t i = 0; i < K; ++i)
+            out(k + i, a[i], b[i]);
+    });
+}
+
+// Bins 0..h of the p real values x[j * step], with half of the work of direct_butterfly.
+template<typename T, typename V, typename Out>
+ADM_ALWAYS_INLINE void direct_real_forward(std::size_t p, const T* cs, const V* x, std::size_t step,
+                                           const Out& out) {
+    V s[kDirectPrimeMax / 2], d[kDirectPrimeMax / 2];
+    const std::size_t h = (p - 1) / 2;
+    const V x0 = x[0];
+    V r0 = x0;
+    for (std::size_t j = 0; j < h; ++j) {
+        const V u = x[step * (j + 1)], v = x[step * (p - 1 - j)];
+        s[j] = u + v;
+        d[j] = u - v;
+        r0 += s[j];
+    }
+    out(0, r0, V(T(0)));
+    direct_real_sums(h, cs, x0, s, d, [&](std::size_t k, V a, V b) { out(k, a, V(T(0)) - b); });
+}
+
+// The inverse: p times the value j from the bins 0..h. The imaginary part of bin 0 has no effect.
+template<typename T, typename V, typename Out>
+ADM_ALWAYS_INLINE void direct_real_inverse(std::size_t p, const T* cs, const strided_planes<V>& x,
+                                           const Out& out) {
+    V s[kDirectPrimeMax / 2], d[kDirectPrimeMax / 2];
+    const std::size_t h = (p - 1) / 2;
+    const V x0 = x.re[0];
+    V r0 = x0;
+    for (std::size_t k = 0; k < h; ++k) {
+        const V r = x.re[x.step * (k + 1)], i = x.im[x.step * (k + 1)];
+        s[k] = r + r;
+        d[k] = i + i;
+        r0 += s[k];
+    }
+    out(0, r0);
+    direct_real_sums(h, cs, x0, s, d, [&](std::size_t j, V a, V b) {
+        if (j == 0)
+            return;
+        out(j, a - b);
+        out(p - j, a + b);
     });
 }
 
@@ -374,7 +436,7 @@ public:
         if (codelet_)
             return;
         const dif_factor_plan chain = vp::lane_chain<T>(n);
-        if (chain.count != 0)
+        if (chain.count != 0 || n == 1)
             tab_.build(n, chain);
     }
 
@@ -396,6 +458,143 @@ public:
     std::pair<const V*, const V*> run_inverse(const vp::lane_planes<V>& p) const {
         const auto [im, re] = run({p.im, p.re, p.im2, p.re2});
         return {re, im};
+    }
+};
+
+// The DFT of n real values in each lane, n odd, with half of the work of a complex one. A pass of a
+// prime p = n / m makes the bins 0..p / 2 of the m real lines x[a + m j]. A lane DFT of m takes
+// each bin k > 0 to X[k + p i], and bin 0 is the real input of the next pass. X[n - f] =
+// conj(X[f]).
+template<typename T>
+class real_lane_dft {
+    using V = xsimd::batch<T>;
+    struct pass {
+        std::size_t p, m;
+        std::size_t tw, cs; // first entry of the pass in tw_ and cs_
+        lane_dft<T> line;
+    };
+    std::size_t n_, rest_n_;
+    std::vector<pass> passes_;
+    std::vector<std::complex<T>> tw_; // of each pass: w_(p m)^(a k) for k = 1..p / 2, then a
+    std::vector<T> cs_;
+    std::optional<lane_dft<T>> rest_; // the primes above the direct pass, as a complex DFT
+
+public:
+    explicit real_lane_dft(std::size_t n) : n_(n), rest_n_(n) {
+        portable_trig::turns_memo memo;
+        for (std::size_t p = vp::kDirectPrimeMax; p > 2; p -= 2)
+            for (; ct_is_prime(p) && rest_n_ % p == 0; rest_n_ /= p) {
+                const std::size_t m = rest_n_ / p, step = n / rest_n_;
+                passes_.push_back({p, m, tw_.size(), cs_.size(), lane_dft<T>(m)});
+                vp::push_direct(p, cs_);
+                for (std::size_t a = 0; a < m; ++a)
+                    for (std::size_t k = 1; k <= p / 2; ++k) {
+                        const auto [sn, cs] =
+                            portable_trig::sincos_turns<true>(a * k * step, n, &memo);
+                        tw_.emplace_back(static_cast<T>(cs), static_cast<T>(sn));
+                    }
+            }
+        rest_.emplace(rest_n_);
+    }
+
+    [[nodiscard]] bool supported() const noexcept {
+        return rest_->supported() && std::all_of(passes_.begin(), passes_.end(),
+                                                 [](const pass& f) { return f.line.supported(); });
+    }
+    [[nodiscard]] std::size_t bins() const noexcept { return n_ / 2 + 1; }
+    // Vectors in each of the four planes of run.
+    [[nodiscard]] std::size_t extent() const noexcept {
+        std::size_t e = std::max(n_, bins() + rest_->extent());
+        for (const pass& f : passes_)
+            e = std::max(e, bins() + f.line.extent());
+        return e;
+    }
+
+    // The values in the plane re to the bins in the planes re2 and im2.
+    void run(const vp::lane_planes<V>& q) const {
+        std::size_t step = 1;
+        for (const pass& f : passes_) {
+            const std::size_t m = f.m, h = f.p / 2;
+            const std::complex<T>* w = tw_.data() + f.tw;
+            for (std::size_t a = 0; a < m; ++a, w += h)
+                vp::detail::direct_real_forward(
+                    f.p, cs_.data() + f.cs, q.re + a, m, [&](std::size_t k, V r, V i) {
+                        if (k == 0) {
+                            q.re[a] = r;
+                            return;
+                        }
+                        const V wr(w[k - 1].real()), wi(w[k - 1].imag());
+                        q.re[m * k + a] = piece_fnma(wi, i, wr * r);
+                        q.im[m * k + a] = piece_fma(wr, i, wi * r);
+                    });
+            // A convolution writes past its line, so the lines go from the last to the first.
+            for (std::size_t k = h; k > 0; --k) {
+                const auto [re, im] = f.line.run(line(q, m * k));
+                each_bin(m, step * k, step * f.p, [&](std::size_t j, std::size_t bin, V sign) {
+                    q.re2[bin] = re[j];
+                    q.im2[bin] = im[j] * sign;
+                });
+            }
+            step *= f.p;
+        }
+        std::fill_n(q.im, rest_n_, V(T(0)));
+        const auto [re, im] = rest_->run(line(q, 0));
+        each_bin(rest_n_ / 2 + 1, 0, step, [&](std::size_t j, std::size_t bin, V) {
+            q.re2[bin] = re[j];
+            q.im2[bin] = im[j];
+        });
+    }
+
+    // The bins in the planes re2 and im2 to n times the values in the plane re. The imaginary part
+    // of bin 0 has no effect.
+    void run_inverse(const vp::lane_planes<V>& q) const {
+        const auto load_line = [&](std::size_t to, std::size_t m, std::size_t f0, std::size_t df) {
+            each_bin(m, f0, df, [&](std::size_t j, std::size_t bin, V sign) {
+                q.re[to + j] = q.re2[bin];
+                q.im[to + j] = q.im2[bin] * sign;
+            });
+        };
+        std::size_t step = n_ / rest_n_;
+        load_line(0, rest_n_, 0, step);
+        q.im[0] = V(T(0));
+        const V* const r0 = rest_->run_inverse(line(q, 0)).first;
+        for (std::size_t a = 0; a < rest_n_; ++a)
+            q.re[a] = r0[a];
+        for (std::size_t n = passes_.size(); n-- > 0;) {
+            const pass& f = passes_[n];
+            const std::size_t m = f.m, h = f.p / 2;
+            step /= f.p;
+            for (std::size_t k = 1; k <= h; ++k) {
+                load_line(m * k, m, step * k, step * f.p);
+                const auto [re, im] = f.line.run_inverse(line(q, m * k));
+                const std::complex<T>* w = tw_.data() + f.tw + k - 1;
+                for (std::size_t a = 0; a < m; ++a, w += h) {
+                    const V r = re[a], i = im[a], wr(w->real()), wi(w->imag());
+                    q.re[m * k + a] = piece_fma(wi, i, wr * r);
+                    q.im[m * k + a] = piece_fnma(wi, r, wr * i);
+                }
+            }
+            for (std::size_t a = 0; a < m; ++a)
+                vp::detail::direct_real_inverse(f.p, cs_.data() + f.cs,
+                                                vp::strided_planes<V>{q.re + a, q.im + a, m},
+                                                [&](std::size_t j, V v) { q.re[m * j + a] = v; });
+        }
+    }
+
+private:
+    // The planes of a line at `at`: its scratch is behind the bins.
+    [[nodiscard]] vp::lane_planes<V> line(const vp::lane_planes<V>& q, std::size_t at) const {
+        return {q.re + at, q.im + at, q.re2 + bins(), q.im2 + bins()};
+    }
+    // f(j, bin, sign) for the m values j at the bins f0 + j df. Above n / 2 the bin is the mirror,
+    // and sign is -1.
+    template<typename F>
+    void each_bin(std::size_t m, std::size_t f0, std::size_t df, const F& f) const {
+        std::size_t j = 0, bin = f0;
+        for (; j < m && 2 * bin < n_; ++j, bin += df)
+            f(j, bin, V(T(1)));
+        for (; j < m; ++j, bin += df)
+            f(j, n_ - bin, V(T(-1)));
     }
 };
 
@@ -475,6 +674,38 @@ void store_rows(std::complex<T>* rows, std::size_t dist, std::size_t count, std:
         xsimd::transpose(t, t + W);
         for (std::size_t g = 0; g < count; ++g)
             t[g].store_unaligned(reinterpret_cast<T*>(rows + g * dist + p));
+    }
+}
+
+// Contiguous real lines at a distance `dist`, n >= W, as load_rows and store_rows.
+template<typename T>
+void load_real_rows(const T* rows, std::size_t dist, std::size_t count, std::size_t n,
+                    xsimd::batch<T>* re) {
+    using V = xsimd::batch<T>;
+    constexpr std::size_t W = V::size;
+    for (std::size_t b = 0; b < n; b += W) {
+        const std::size_t p = std::min(b, n - W);
+        V t[W];
+        for (std::size_t g = 0; g < W; ++g)
+            t[g] = g < count ? V::load_unaligned(rows + g * dist + p) : V(T(0));
+        xsimd::transpose(t, t + W);
+        poet::static_for<0, W>([&](auto q) { re[p + q] = t[q]; });
+    }
+}
+
+template<typename T>
+void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n,
+                     const xsimd::batch<T>* re, T scale) {
+    using V = xsimd::batch<T>;
+    constexpr std::size_t W = V::size;
+    const V f(scale);
+    for (std::size_t b = 0; b < n; b += W) {
+        const std::size_t p = std::min(b, n - W);
+        V t[W];
+        poet::static_for<0, W>([&](auto q) { t[q] = re[p + q] * f; });
+        xsimd::transpose(t, t + W);
+        for (std::size_t g = 0; g < count; ++g)
+            t[g].store_unaligned(rows + g * dist + p);
     }
 }
 

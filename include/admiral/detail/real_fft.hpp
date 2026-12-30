@@ -88,17 +88,17 @@ public:
         }
     }
 
-    // The rows of a batch plan (plan_r2c with howmany): whole W-row tiles where
-    // tiles_fill_lanes(), the route of r2c_many for the rest. The plan fixes the row count,
-    // so the bits of a row depend only on the plan and the row index.
+    // The rows of a batch plan (plan_r2c with howmany): tiles where they pay, the route of
+    // r2c_many for the rest. The plan fixes the row count, so the bits of a row depend only on
+    // the plan and the row index.
     void r2c_batch(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
                    std::size_t rows) const {
-        const std::size_t done = even_ ? r2c_tiles(in, idist, out, odist, rows, nullptr) : 0;
+        const std::size_t done = r2c_tiles(in, idist, out, odist, rows, nullptr);
         r2c_many(in + done * idist, idist, out + done * odist, odist, rows - done);
     }
     void c2r_batch(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
                    std::size_t rows, T fct) const {
-        const std::size_t done = even_ ? c2r_tiles(in, idist, out, odist, rows, fct, nullptr) : 0;
+        const std::size_t done = c2r_tiles(in, idist, out, odist, rows, fct, nullptr);
         c2r_many(in + done * idist, idist, out + done * odist, odist, rows - done, fct);
     }
 
@@ -115,40 +115,51 @@ private:
         return (M_ & (~M_ + 1)) < W;
     }
 
-    // Whole W-row tiles at row distances idist and odist; returns the rows done.
+    // The tiles for a call with this number of rows, 0 if they do not pay. An even length runs
+    // whole tiles, an odd one also a partial tile, if N fills one transpose and its planes fit the
+    // L2.
+    std::size_t tile_count(std::size_t rows) const {
+        if (even_) {
+            if (rows < W || !tiles_fill_lanes() || !tiles_batched())
+                return 0;
+            lazy_tables();
+            return rows / W;
+        }
+        const std::size_t n = rows / W + lane_tile_pays<T>(rows % W);
+        return n != 0 && N_ >= W && 4 * N_ * sizeof(V) <= cpu_cache().l2 && tiles_batched() ? n : 0;
+    }
+
+    // Tiles at row distances idist and odist; returns the rows done.
     std::size_t r2c_tiles(const T* in, std::size_t idist, std::complex<T>* out,
                           std::size_t odist, std::size_t rows, thread_pool* pool) const {
-        if (!(rows >= W && tiles_fill_lanes() && tiles_batched())) return 0;
-        lazy_tables();
-        const std::size_t ntiles = rows / W;
+        const std::size_t ntiles = tile_count(rows);
+        if (ntiles == 0)
+            return 0;
         run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
-            r2c_even_tile(in + t * W * idist, idist, out + t * W * odist, odist, sc);
+            const T* const x = in + t * W * idist;
+            std::complex<T>* const y = out + t * W * odist;
+            if (even_)
+                r2c_even_tile(x, idist, y, odist, sc);
+            else
+                r2c_odd_tile(x, idist, y, odist, std::min(W, rows - t * W), sc);
         });
-        return ntiles * W;
+        return std::min(ntiles * W, rows);
     }
 
     std::size_t c2r_tiles(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
                           std::size_t rows, T fct, thread_pool* pool) const {
-        if (!(rows >= W && tiles_fill_lanes() && tiles_batched())) return 0;
-        lazy_tables();
-        const std::size_t ntiles = rows / W;
+        const std::size_t ntiles = tile_count(rows);
+        if (ntiles == 0)
+            return 0;
         run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
-            c2r_even_tile(in + t * W * idist, idist, out + t * W * odist, odist, fct, sc);
+            const std::complex<T>* const x = in + t * W * idist;
+            T* const y = out + t * W * odist;
+            if (even_)
+                c2r_even_tile(x, idist, y, odist, fct, sc);
+            else
+                c2r_odd_tile(x, idist, y, odist, std::min(W, rows - t * W), fct, sc);
         });
-        return ntiles * W;
-    }
-
-    // Out of line, so the frame of the tile path stays off the odd route of r2c and c2r.
-    ADM_NOINLINE void r2c_even(const T* in, std::complex<T>* out, std::size_t rows,
-                               thread_pool* pool) const {
-        const std::size_t done = r2c_tiles(in, N_, out, Nh_, rows, pool);
-        r2c_even_scalar(in + done * N_, N_, out + done * Nh_, Nh_, rows - done);
-    }
-
-    ADM_NOINLINE void c2r_even(const std::complex<T>* in, T* out, std::size_t rows, T fct,
-                               thread_pool* pool) const {
-        const std::size_t done = c2r_tiles(in, Nh_, out, N_, rows, fct, pool);
-        c2r_even_scalar(in + done * Nh_, Nh_, out + done * N_, N_, rows - done, fct);
+        return std::min(ntiles * W, rows);
     }
 
 #if ADM_CXX20
@@ -159,17 +170,32 @@ private:
              std::enable_if_t<std::is_invocable_v<Body&, std::size_t, V*>, int> = 0>
 #endif
     void run_tiles(thread_pool* pool, std::size_t ntiles, std::size_t total_elems, Body&& body) const {
-        const bool par = pool && ntiles >= 2 * pool->size() && total_elems >= kThreadMinElems;
-        if (par) {
-            pool->parallel_for(ntiles, [&](std::size_t b, std::size_t e, std::size_t) {
-                auto sc = detail::make_unique_for_overwrite<V[]>(4 * lanes_->extent());
-                for (std::size_t t = b; t < e; ++t)
-                    body(t, sc.get());
-            });
-        } else {
-            auto sc = detail::make_unique_for_overwrite<V[]>(4 * lanes_->extent());
-            for (std::size_t t = 0; t < ntiles; ++t) body(t, sc.get());
-        }
+        // An even length with few tiles stays serial, as its one-row route does.
+        const bool par = !even_ || (pool && ntiles >= 2 * pool->size());
+        parallel_for(par ? pool : nullptr, ntiles, total_elems,
+                     [&](std::size_t b, std::size_t e, std::size_t) {
+                         auto sc = detail::make_unique_for_overwrite<V[]>(4 * tile_extent());
+                         for (std::size_t t = b; t < e; ++t)
+                             body(t, sc.get());
+                     });
+    }
+
+    std::size_t tile_extent() const { return even_ ? lanes_->extent() : real_lanes_->extent(); }
+
+    void r2c_odd_tile(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
+                      std::size_t rows, V* scratch) const {
+        const vp::lane_planes<V> planes(scratch, tile_extent());
+        load_real_rows<T>(in, idist, rows, N_, planes.re);
+        real_lanes_->run(planes);
+        store_rows<T>(out, odist, rows, Nh_, planes.re2, planes.im2, T(1));
+    }
+
+    void c2r_odd_tile(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
+                      std::size_t rows, T fct, V* scratch) const {
+        const vp::lane_planes<V> planes(scratch, tile_extent());
+        load_rows<T>(in, idist, rows, Nh_, planes.re2, planes.im2);
+        real_lanes_->run_inverse(planes);
+        store_real_rows<T>(out, odist, rows, N_, planes.re, fct);
     }
 
     static ADM_ALWAYS_INLINE std::pair<V, V> r2c_recombine(V zkr, V zki, V zcr, V zci, V hv, V twr,
@@ -464,10 +490,12 @@ private:
     // they build.
     bool tiles_batched() const {
         std::call_once(lanes_once_, [this] {
-            if (M_ >= 2)
-                lanes_.emplace(M_);
+            if (!even_)
+                real_lanes_ = std::make_unique<const real_lane_dft<T>>(N_);
+            else if (M_ >= 2)
+                lanes_ = std::make_unique<const lane_dft<T>>(M_);
         });
-        return lanes_ && lanes_->supported();
+        return even_ ? lanes_ && lanes_->supported() : real_lanes_->supported();
     }
 
     std::size_t N_;
@@ -501,7 +529,8 @@ private:
     mutable twin_slot fwd_, inv_;
     mutable std::mutex build_mtx_;
     mutable std::once_flag lanes_once_;
-    mutable std::optional<lane_dft<T>> lanes_;
+    mutable std::unique_ptr<const lane_dft<T>> lanes_;           // of N / 2, for an even N
+    mutable std::unique_ptr<const real_lane_dft<T>> real_lanes_; // of an odd N
     r2c_small_fn<T> small_fwd_;
     c2r_small_fn<T> small_inv_;
 };
@@ -556,17 +585,25 @@ dif_buf<std::complex<T>> real_adm_plan<T>::fill_recombine_tw(std::size_t N, bool
 template<typename T>
 void real_adm_plan<T>::r2c(const T* in, std::complex<T>* out, std::size_t rows,
                            thread_pool* pool) const {
-    if (even_) r2c_even(in, out, rows, pool);
-    else       r2c_odd(in, N_, out, Nh_, rows, pool);
+    const std::size_t done = r2c_tiles(in, N_, out, Nh_, rows, pool);
+    in += done * N_;
+    out += done * Nh_;
+    if (even_)
+        r2c_even_scalar(in, N_, out, Nh_, rows - done);
+    else
+        r2c_odd(in, N_, out, Nh_, rows - done, pool);
 }
 
 template<typename T>
 void real_adm_plan<T>::c2r(const std::complex<T>* in, T* out, std::size_t rows, T fct,
                            thread_pool* pool) const {
+    const std::size_t done = c2r_tiles(in, Nh_, out, N_, rows, fct, pool);
+    in += done * Nh_;
+    out += done * N_;
     if (even_)
-        c2r_even(in, out, rows, fct, pool);
+        c2r_even_scalar(in, Nh_, out, N_, rows - done, fct);
     else
-        c2r_odd(in, Nh_, out, N_, rows, fct, pool);
+        c2r_odd(in, Nh_, out, N_, rows - done, fct, pool);
 }
 
 template<typename T>

@@ -2,12 +2,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <admiral/detail/nd_plan.hpp>
+#include <admiral/detail/real_fft.hpp>
 
 #include "utils/reference.hpp"
 
 #include <algorithm>
 #include <complex>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -83,6 +85,104 @@ TEST_CASE("lane DFT refuses a prime that has no pass", "[transforms][lanes]") {
     // 1019 - 1 = 2 * 509 and 509 is above the direct primes.
     CHECK_FALSE(lane_dft<double>(1019).supported());
     CHECK_FALSE(lane_dft<double>(2 * 1019).supported());
+}
+
+// The bins 0..n / 2 of n real values in each lane against a direct DFT, and back with a c2r.
+TEMPLATE_TEST_CASE("real lane DFT matches a direct DFT of each line",
+                   "[transforms][lanes][numerics]", float, double) {
+    using T = TestType;
+    using V = xsimd::batch<T>;
+    constexpr std::size_t W = V::size;
+    for (const std::size_t n :
+         {3u,  5u,  7u,   9u,   11u,  13u,  15u,  27u,  31u,   45u,   59u,
+          61u, 67u, 127u, 129u, 201u, 243u, 257u, 961u, 4095u, 4097u, 4757u}) {
+        const admiral::detail::real_lane_dft<T> dft(n);
+        REQUIRE(dft.supported());
+        REQUIRE(dft.bins() == n / 2 + 1);
+        const std::vector<T> in = make_real_input<T>(n * W, 0x5ea1);
+        const auto sc = std::make_unique<V[]>(4 * dft.extent());
+        const vp::lane_planes<V> p(sc.get(), dft.extent());
+        for (std::size_t j = 0; j < n; ++j)
+            p.re[j] = V::load_unaligned(in.data() + j * W);
+        dft.run(p);
+        std::vector<std::complex<T>> bins(n * W);
+        for (std::size_t g = 0; g < W; ++g) {
+            INFO("n " << n << " lane " << g);
+            std::vector<std::complex<T>> x(n), got(n);
+            for (std::size_t j = 0; j < n; ++j)
+                x[j] = in[j * W + g];
+            for (std::size_t k = 0; k < n; ++k) {
+                const std::size_t b = std::min(k, n - k);
+                got[k] = {p.re2[b].get(g), k <= n / 2 ? p.im2[b].get(g) : -p.im2[b].get(g)};
+            }
+            CHECK(got[0].imag() == T(0));
+            require_close_pointwise(got, reference_dft<T, long double>(x, true));
+        }
+        // Other spectra than those of the forward pass, and a DC imaginary part without effect.
+        const auto spec = make_input<T>((n / 2 + 1) * W, 0xb1b);
+        for (std::size_t k = 0; k <= n / 2; ++k) {
+            alignas(V) T r[W], i[W];
+            for (std::size_t g = 0; g < W; ++g) {
+                r[g] = spec[k * W + g].real();
+                i[g] = k == 0 ? std::numeric_limits<T>::infinity() : spec[k * W + g].imag();
+            }
+            p.re2[k] = V::load_aligned(r);
+            p.im2[k] = V::load_aligned(i);
+        }
+        dft.run_inverse(p);
+        for (std::size_t g = 0; g < W; ++g) {
+            INFO("inverse n " << n << " lane " << g);
+            std::vector<std::complex<T>> x(n, spec[g].real()), got(n);
+            for (std::size_t k = 1; k <= n / 2; ++k) {
+                x[k] = spec[k * W + g];
+                x[n - k] = std::conj(x[k]);
+            }
+            for (std::size_t j = 0; j < n; ++j)
+                got[j] = p.re[j].get(g);
+            require_close_pointwise(got, reference_dft<T, long double>(x, false));
+        }
+    }
+}
+
+// Odd rows of a real plan: whole tiles, a partial one and rows that are too few for a tile. A row
+// with a NaN does not change the bits of the others.
+TEMPLATE_TEST_CASE("real plan runs odd rows in lanes", "[transforms][lanes][numerics]", float,
+                   double) {
+    using T = TestType;
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    for (const std::size_t n :
+         {std::size_t{17}, std::size_t{31}, std::size_t{129}, std::size_t{315}})
+        for (const std::size_t rows : {std::size_t{1}, W, 2 * W + 1, 2 * W + W / 2 + 1}) {
+            INFO("n " << n << " rows " << rows);
+            const std::size_t nh = n / 2 + 1;
+            const std::vector<std::size_t> shape{rows, n};
+            const admiral::detail::nd_real_plan<T> plan({shape.data(), shape.size()});
+            const auto in = make_real_input<T>(rows * n, 0x0dd);
+            std::vector<std::complex<T>> spec(rows * nh);
+            plan.forward(in.data(), spec.data());
+            const auto ref = reference_nd<T, long double>({in.begin(), in.end()}, shape, true);
+            std::vector<std::complex<T>> got(rows * n);
+            for (std::size_t r = 0; r < rows; ++r)
+                for (std::size_t k = 0; k < n; ++k)
+                    got[r * n + k] =
+                        k < nh ? spec[r * nh + k] : std::conj(spec[(rows - r) % rows * nh + n - k]);
+            require_close_pointwise(got, ref);
+            std::vector<T> back(rows * n);
+            plan.inverse(spec.data(), back.data(), T(1) / T(rows * n));
+            const std::vector<std::complex<T>> bc(back.begin(), back.end());
+            require_close_pointwise(bc,
+                                    std::vector<std::complex<long double>>(in.begin(), in.end()));
+
+            const std::vector<std::size_t> line{n};
+            const admiral::detail::nd_real_plan<T> many({line.data(), line.size()});
+            std::vector<std::complex<T>> a(rows * nh), b(rows * nh);
+            auto bad = in;
+            bad[n / 2] = std::numeric_limits<T>::quiet_NaN();
+            many.forward_many(in.data(), n, a.data(), nh, rows);
+            many.forward_many(bad.data(), n, b.data(), nh, rows);
+            CHECK(std::memcmp(a.data() + nh, b.data() + nh, (rows - 1) * nh * sizeof(a[0])) == 0);
+            CHECK(b[0].real() != b[0].real());
+        }
 }
 
 // Shapes with a rough axis on each side of the array, with whole and partial tiles.

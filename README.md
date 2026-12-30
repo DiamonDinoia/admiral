@@ -91,12 +91,14 @@ Use a recent compiler if you don't want to leave performance on the table.
 
 Measured on a Xeon w5-3435X (16 physical cores, AVX-512, `-march=native`). Speedup is the reference time divided by the Admiral time, so a value above 1 means Admiral is faster. [benchmark/](benchmark/README.md) shows how to rerun the measurement.
 
-Against ducc0 (`c4dda23`), over 11 N-D shapes per precision:
+Against ducc0 (`3b3e09c`), over 11 N-D shapes per precision, geometric mean of the forward transform out of place:
 
 | | 1 thread | 16 threads |
 |-|----------|------------|
-| 2-D | 1.12× (f64), 1.41× (f32) | 1.27× / 1.58× |
-| 3-D | 1.60× (f64), 1.67× (f32) | 2.67× / 3.53× |
+| 2-D (8 shapes) | 1.54× (f64), 1.36× (f32) | 1.49× / 1.47× |
+| 3-D and 4-D (3 shapes) | 1.87× (f64), 1.83× (f32) | 1.97× / 2.29× |
+
+On 1 thread, no shape is slower than ducc0. The least speedup is 1.06× (f32, 1024×1024). On 16 threads, a forward transform followed by an in-place backward transform runs at 0.87× to 3.1× the speed of ducc0. The shapes below 1 are 512×512 and 1024×1024, and for f64 also 64×64×64 and 1024×64.
 
 1-D threading starts at 2^15 elements.
 

@@ -7,7 +7,6 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
-#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -536,7 +535,7 @@ class real_lane_dft {
     std::vector<pass> passes_;
     std::vector<std::complex<T>> tw_; // of each pass: w_(p m)^(a k) for k = 1..p / 2, then a
     std::vector<T> cs_;
-    std::optional<lane_dft<T>> rest_; // the primes above the direct pass, as a complex DFT
+    lane_dft<T> rest_{1}; // the primes above the direct pass, as a complex DFT
 
 public:
     explicit real_lane_dft(std::size_t n) : n_(n), rest_n_(n) {
@@ -553,17 +552,17 @@ public:
                         tw_.emplace_back(static_cast<T>(cs), static_cast<T>(sn));
                     }
             }
-        rest_.emplace(rest_n_);
+        rest_ = lane_dft<T>(rest_n_);
     }
 
     [[nodiscard]] bool supported() const noexcept {
-        return rest_->supported() && std::all_of(passes_.begin(), passes_.end(),
+        return rest_.supported() && std::all_of(passes_.begin(), passes_.end(),
                                                  [](const pass& f) { return f.line.supported(); });
     }
     [[nodiscard]] std::size_t bins() const noexcept { return n_ / 2 + 1; }
     // Vectors in each of the four planes of run.
     [[nodiscard]] std::size_t extent() const noexcept {
-        std::size_t e = std::max(n_, bins() + rest_->extent());
+        std::size_t e = std::max(n_, bins() + rest_.extent());
         for (const pass& f : passes_)
             e = std::max(e, bins() + f.line.extent());
         return e;
@@ -599,7 +598,7 @@ public:
         }
         for (std::size_t a = 0; a < rest_n_; ++a)
             q.im[a] = V(T(0));
-        const auto [re, im] = rest_->run(line(q, 0));
+        const auto [re, im] = rest_.run(line(q, 0));
         each_bin(rest_n_ / 2 + 1, 0, step, [&](std::size_t j, std::size_t bin, T) {
             q.re2[bin] = re[j];
             q.im2[bin] = im[j];
@@ -619,7 +618,7 @@ public:
         std::size_t step = n_ / rest_n_;
         load_line(0, rest_n_, 0, step);
         q.im[0] = V(T(0));
-        const vp::plane<V> r0 = rest_->run_inverse(line(q, 0)).first;
+        const vp::plane<V> r0 = rest_.run_inverse(line(q, 0)).first;
         for (std::size_t a = 0; a < rest_n_; ++a)
             q.re[a] = r0[a];
         for (std::size_t n = passes_.size(); n-- > 0;) {

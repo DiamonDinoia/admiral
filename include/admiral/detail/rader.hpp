@@ -3,12 +3,13 @@
 // Prime N as a cyclic convolution of length N-1 over the multiplicative group mod N.
 // Rader, Proc. IEEE 56 (1968) 1107: DFTs when the number of data samples is prime.
 
+#include "cxx_compat.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <utility>
 #include <vector>
-#include "cxx_compat.hpp"
 
 #include "bluestein.hpp"
 #include "ct_math.hpp"
@@ -17,6 +18,7 @@
 #include "portable_trig.hpp"
 #include "scratch.hpp"
 #include "twiddles.hpp"
+#include "vecpass.hpp"
 
 namespace admiral {
 namespace detail {
@@ -98,57 +100,35 @@ public:
         std::vector<std::complex<T>> bp(m.L);
         turns_fill(p, is_forward, m.L, [&](std::size_t j) { return m.ginvpow[j]; }, bp.data());
         run_inner<true>(bp.data());
+        scale_inplace(bp.data(), m.L, T(1) / T(m.L));
         m.bhat = std::move(bp);
     }
 
     void execute(const std::complex<T>* in, std::complex<T>* out) const {
+        using V = xsimd::batch<T>;
+        constexpr std::make_index_sequence<sizeof(V) / sizeof(double)> each{};
         const std::complex<T> x0 = in[0];
 
         soa_scratch<T, 1> scratch(2 * m.L);
-        auto* const a = reinterpret_cast<std::complex<T>*>(scratch.buf(0));
-        // One gathered value stays in a register: the sum never reloads a stored pair.
-        // 4 = unroll depth: an upper bound of the FP add latency in cycles (tier-dependent,
-        // not queried), so no add waits on its own chain. A deeper unroll than the latency
-        // only costs registers; the tail loop keeps every m.L correct.
-        std::complex<T> s0 = x0, s1{}, s2{}, s3{};
+        T* const raw = scratch.buf(0);
+        auto* const a = reinterpret_cast<std::complex<T>*>(raw);
         std::size_t q = 0;
-        for (; q + 4 <= m.L; q += 4) {
-            const std::complex<T> v0 = in[m.gpow[q]];
-            const std::complex<T> v1 = in[m.gpow[q + 1]];
-            const std::complex<T> v2 = in[m.gpow[q + 2]];
-            const std::complex<T> v3 = in[m.gpow[q + 3]];
-            a[q] = v0;
-            a[q + 1] = v1;
-            a[q + 2] = v2;
-            a[q + 3] = v3;
-            s0 += v0;
-            s1 += v1;
-            s2 += v2;
-            s3 += v3;
-        }
-        for (; q < m.L; ++q) {
-            const std::complex<T> v = in[m.gpow[q]];
-            a[q] = v;
-            s0 += v;
-        }
+        for (; q + V::size / 2 <= m.L; q += V::size / 2)
+            load_spread<V>(
+                in, [ix = m.gpow.data() + q](std::size_t g) { return ix[g]; }, each)
+                .store_aligned(raw + 2 * q);
+        for (; q < m.L; ++q)
+            a[q] = in[m.gpow[q]];
 
         run_inner<true>(a);
+        out[0] = x0 + a[0];
         for (std::size_t k = 0; k < m.L; ++k)
             a[k] *= m.bhat[k];
+        // Bin 0 of the product is in each output with the factor 1.
+        a[0] += x0;
         run_inner<false>(a);
-
-        out[0] = (s0 + s1) + (s2 + s3);
-        // 4 = the same unroll depth: four ginvpow walks and four add-store pairs in flight,
-        // so the index load that feeds each store address overlaps the other three.
-        std::size_t mm = 0;
-        for (; mm + 4 <= m.L; mm += 4) {
-            out[m.ginvpow[mm]] = x0 + a[mm];
-            out[m.ginvpow[mm + 1]] = x0 + a[mm + 1];
-            out[m.ginvpow[mm + 2]] = x0 + a[mm + 2];
-            out[m.ginvpow[mm + 3]] = x0 + a[mm + 3];
-        }
-        for (; mm < m.L; ++mm)
-            out[m.ginvpow[mm]] = x0 + a[mm];
+        for (std::size_t k = 0; k < m.L; ++k)
+            out[m.ginvpow[k]] = a[k];
     }
 
     [[nodiscard]] std::size_t size() const noexcept { return m.p; }
@@ -157,19 +137,16 @@ private:
     struct State {
         std::size_t p = 0, L = 0;
         std::vector<std::size_t> gpow, ginvpow;
-        std::vector<std::complex<T>> bhat;
+        std::vector<std::complex<T>> bhat; // times 1 / L
         dif_twiddle_set<T> inner_tw;
     } m;
 
     template<bool Forward>
     void run_inner(std::complex<T>* buf) const {
-        if (is_codelet_catalog(m.L)) {
+        if (is_codelet_catalog(m.L))
             codelet_dispatch<T, Forward>(buf, buf, m.L);
-            if constexpr (!Forward) scale_inplace(buf, m.L, T(1) / T(m.L));
-        } else {
-            dif_execute_in_place<T>(Forward, buf, buf, m.L, m.inner_tw,
-                                    Forward ? T(1) : T(1) / T(m.L));
-        }
+        else
+            dif_execute_in_place<T>(Forward, buf, buf, m.L, m.inner_tw, T(1));
     }
 };
 

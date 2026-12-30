@@ -744,11 +744,10 @@ void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n
     }
 }
 
-// The values x[g * dist] for g < W / 2, interleaved. Vector inserts, because a vector load of what
+// The values x[at(g)] for g < W / 2, interleaved. Vector inserts, because a vector load of what
 // scalar stores wrote just before waits for the stores.
-template<typename V, typename T, std::size_t... I>
-ADM_ALWAYS_INLINE V load_spread(const std::complex<T>* x, std::size_t dist,
-                                std::index_sequence<I...>) {
+template<typename V, typename T, typename At, std::size_t... I>
+ADM_ALWAYS_INLINE V load_spread(const std::complex<T>* x, At at, std::index_sequence<I...>) {
     if constexpr (sizeof(T) == 4) {
         const auto bits = [](const std::complex<T>& v) {
             double d;
@@ -756,9 +755,9 @@ ADM_ALWAYS_INLINE V load_spread(const std::complex<T>* x, std::size_t dist,
             return d;
         };
         return xsimd::bitwise_cast<T>(
-            xsimd::batch<double, typename V::arch_type>(bits(x[I * dist])...));
+            xsimd::batch<double, typename V::arch_type>(bits(x[at(I)])...));
     } else {
-        return V(reinterpret_cast<const T*>(x + I / 2 * dist)[I % 2]...);
+        return V(reinterpret_cast<const T*>(x + at(I / 2))[I % 2]...);
     }
 }
 
@@ -773,10 +772,11 @@ void load_lines(const std::complex<T>* src, std::size_t stride, std::size_t dist
         return load_rows<T>(src, dist, count, n, re, im);
     if (count == V::size) {
         constexpr std::make_index_sequence<sizeof(V) / sizeof(double)> each{};
+        const auto at = [dist](std::size_t g) { return g * dist; };
         for (std::size_t p = 0; p < n; ++p) {
             const std::complex<T>* const x = src + p * stride;
-            const V lo = load_spread<V>(x, dist, each);
-            const V hi = load_spread<V>(x + V::size / 2 * dist, dist, each);
+            const V lo = load_spread<V>(x, at, each);
+            const V hi = load_spread<V>(x + V::size / 2 * dist, at, each);
             aos_split(lo, hi, re[p], im[p]);
         }
         return;

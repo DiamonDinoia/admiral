@@ -190,16 +190,17 @@ TEST_CASE("f32 sizes 640 and 768 round-trip and match the naive DFT", "[coverage
     }
 }
 
-TEST_CASE("Rader prime with a dif inner transform", "[coverage][rader]") {
+TEMPLATE_TEST_CASE("Rader prime with a dif inner transform", "[coverage][rader]", float, double) {
+    using T = TestType;
     using namespace admiral::detail;
-    const std::size_t p = 97;
-    for (bool fwd : {true, false}) {
-        INFO("forward=" << fwd);
-        const auto in = make_signal<double>(p);
-        rader_plan<double> plan(p, fwd);
-        std::vector<std::complex<double>> out(p);
-        plan.execute(in.data(), out.data());
-        const auto ref = reference_dft<double>(in, fwd);
-        require_close(out, ref, fft_tol<double>());
-    }
+    // 70 inputs leave a rest after the full vectors.
+    for (const std::size_t p : {71u, 97u})
+        for (const bool fwd : {true, false}) {
+            INFO("p=" << p << " forward=" << fwd);
+            const auto in = make_signal<T>(p);
+            rader_plan<T> plan(p, fwd);
+            std::vector<std::complex<T>> out(p);
+            plan.execute(in.data(), out.data());
+            require_close(out, reference_dft<T>(in, fwd), fft_tol<T>());
+        }
 }

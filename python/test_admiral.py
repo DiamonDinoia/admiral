@@ -625,6 +625,16 @@ def test_new_array_keeps_the_memory_order():
     assert admiral.rfftn(r.T).flags.c_contiguous
 
 
+@pytest.mark.parametrize("order", "CF")
+@pytest.mark.parametrize("shape", [(64, 64), (65, 63), (17, 16, 19)])
+def test_large_new_arrays_start_on_a_cache_line(shape, order):
+    x, r = np.ones(shape, np.complex128, order=order), np.ones(shape, order=order)
+    for y in (admiral.fftn(x), admiral.rfftn(r), admiral.Plan(shape, x.dtype).forward(x)):
+        assert y.ctypes.data % 64 == 0
+        assert y.flags.writeable and y.flags.aligned and y.flags[f"{order}_CONTIGUOUS"]
+        assert np.shares_memory(y, y.base) and y.base.nbytes == y.nbytes + 64
+
+
 def test_plan_attributes():
     plan = admiral.Plan((4, 6), "f4", axes=(-1, 0))
     assert (plan.shape, plan.dtype, plan.axes) == ((4, 6), np.float32, (1, 0))

@@ -53,6 +53,7 @@ A plan holds one transform. Use it when a shape repeats.
 A plan has the attributes `shape`, `dtype`, `axes`, `spectrum_shape` and `spectrum_dtype`.
 A plan accepts arrays of any strides. The first call with new strides takes more time than the next ones. A plan keeps the last two layouts.
 Without `out`, the result is a new array. With `out=x`, a complex transform runs in place.
+The data of a new array of 32 KiB or more starts on a cache line. A complex transform of several axes takes up to 1.3 times longer in an `out` that does not.
 
 ## Real transforms
 

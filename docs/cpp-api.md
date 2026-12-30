@@ -14,7 +14,7 @@ The error types are in `admiral/errors.hpp`. All other types are in `admiral/adm
 | `strides_plan<T>` | Out-of-place transform of `nbatch` strided lines. `float` and `double` only. |
 | `options` | Holds `nthreads`, `eff` and `pin_threads`. Each plan and each one-shot accepts it. |
 | `effort` | Selects how the plan chooses its route. The values are `estimate`, `measure` and `fast`. `fast` also prices the plan build, for a plan that runs once. |
-| `r2r_kind` | Transform kind. The values are `dct2`, `dct3`, `dst2` and `dst3`. |
+| `r2r_kind` | Transform kind. The values are `dct1`, `dct2`, `dct3`, `dct4`, `dst1`, `dst2`, `dst3` and `dst4`. |
 
 ## plan
 
@@ -62,12 +62,25 @@ A one-shot builds a plan, runs it once and frees it. `fct` works as in a plan. T
 
 | Signature | Description |
 |------|---------|
-| `plan_r2r(size_t n, r2r_kind kind, size_t rows = 1, const options& = {})` | Plan for `rows` contiguous lines of length `n`. |
+| `plan_r2r(size_t n, r2r_kind kind, size_t rows = 1, const options& = {})` | Plan for `rows` contiguous lines of length `n`. `dct1` needs `n >= 2`. |
 | `forward(span<const T> in, span<T> out, T fct = 1)` | Applies the unnormalized kind, multiplied by `fct`. |
-| `inverse(span<const T> in, span<T> out, T fct = 1)` | Applies the unnormalized inverse kind, multiplied by `fct`. For a round trip, use `fct = 1/(2N)`. |
+| `inverse(span<const T> in, span<T> out, T fct = 1)` | Applies the unnormalized inverse kind, multiplied by `fct`. For a round trip, use the `fct` of the table below. |
 | `forward(const T* in, T* out, T fct = 1)` | Pointer overload. No size check. |
 | `inverse(const T* in, T* out, T fct = 1)` | Pointer overload. No size check. |
 | `size()` | Element count the plan expects. |
+
+The kinds are unnormalized, as in FFTW and in `scipy.fft` without a `norm` argument.
+
+| `forward` kind | FFTW kind | `inverse` kind | Round-trip `fct` |
+|------|------|------|------|
+| `dct1` | `REDFT00` | `dct1` | `1/(2(n-1))` |
+| `dct2` | `REDFT10` | `dct3` | `1/(2n)` |
+| `dct3` | `REDFT01` | `dct2` | `1/(2n)` |
+| `dct4` | `REDFT11` | `dct4` | `1/(2n)` |
+| `dst1` | `RODFT00` | `dst1` | `1/(2(n+1))` |
+| `dst2` | `RODFT10` | `dst3` | `1/(2n)` |
+| `dst3` | `RODFT01` | `dst2` | `1/(2n)` |
+| `dst4` | `RODFT11` | `dst4` | `1/(2n)` |
 
 ## axis_plan
 

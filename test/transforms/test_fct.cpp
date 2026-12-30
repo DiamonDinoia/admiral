@@ -51,18 +51,23 @@ TEMPLATE_TEST_CASE("fct: the default is 1 in both directions", "[fct][nd][r2c]",
     require_close(back, want, fft_tol<T>(2));
 }
 
-// The unnormalized r2r pairs compose to 2 * N times the input.
+// The unnormalized r2r pairs compose to their logical length times the input.
 TEMPLATE_TEST_CASE("fct: the r2r default is 1 in both directions", "[fct][r2r]", float, double) {
     using T = TestType;
     constexpr std::size_t N = 12;
     const auto x = make_real_input<T>(N, 77u);
-    for (const auto kind : {admiral::r2r_kind::dct2, admiral::r2r_kind::dct3,
-                            admiral::r2r_kind::dst2, admiral::r2r_kind::dst3}) {
+    for (const auto kind :
+         {admiral::r2r_kind::dct2, admiral::r2r_kind::dct3, admiral::r2r_kind::dst2,
+          admiral::r2r_kind::dst3, admiral::r2r_kind::dct1, admiral::r2r_kind::dst1,
+          admiral::r2r_kind::dct4, admiral::r2r_kind::dst4}) {
         CAPTURE(static_cast<int>(kind));
         const admiral::plan_r2r<T> p(N, kind);
         std::vector<T> y(N), back(N), want(N);
         for (std::size_t i = 0; i < N; ++i)
-            want[i] = T(2 * N) * x[i];
+            want[i] = T(kind == admiral::r2r_kind::dct1   ? 2 * (N - 1)
+                        : kind == admiral::r2r_kind::dst1 ? 2 * (N + 1)
+                                                          : 2 * N) *
+                      x[i];
         p.forward(x.data(), y.data());
         p.inverse(y.data(), back.data());
         require_close(back, want, fft_tol<T>(4));

@@ -31,10 +31,12 @@ template<typename T> struct r2r_state;
 
 }
 
-// `dct2` is FFTW's REDFT10, `dct3` REDFT01, `dst2` RODFT10, `dst3` RODFT01, unnormalized.
-// `inverse` applies the reciprocal kind. Both directions multiply by `fct`, 1 by default.
-// An inverse at `fct = 1/(2*N)` makes forward then inverse a round trip.
-enum class r2r_kind { dct2, dct3, dst2, dst3 };
+// The FFTW kinds, unnormalized: `dct1` REDFT00, `dct2` REDFT10, `dct3` REDFT01, `dct4` REDFT11,
+// `dst1` RODFT00, `dst2` RODFT10, `dst3` RODFT01, `dst4` RODFT11. `inverse` applies the reciprocal
+// kind: dct2 and dct3 are a pair, dst2 and dst3 too, and types 1 and 4 are their own. Both
+// directions multiply by `fct`, 1 by default. A round trip needs `1 / (2*(N-1))` for dct1 (N >= 2),
+// `1 / (2*(N+1))` for dst1 and `1 / (2*N)` for the others, at the inverse.
+enum class r2r_kind { dct2, dct3, dst2, dst3, dct1, dst1, dct4, dst4 };
 
 // `estimate` routes from a cost model. One exception: a serial plan of a length with a factor 2^19
 // (f64) or 2^20 (f32) runs a timing probe, once per process (`probe_large_route_serial`). The probe

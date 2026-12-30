@@ -246,6 +246,7 @@ TEMPLATE_TEST_CASE("nd plan runs rough axes in lanes", "[transforms][lanes][nume
         {127, 129},      {3 * W + W / 2, 67},
         {67, 2 * W + 1}, {67, 2 * W + W / 2},
         {16, 17, 31},    {5, 37, 2 * W + 3},
+        {W + 1, 65},     {W, 585},
     };
     for (const auto& shape : shapes)
         for (const bool forward : {true, false}) {
@@ -263,4 +264,21 @@ TEMPLATE_TEST_CASE("nd plan runs rough axes in lanes", "[transforms][lanes][nume
             plan4.execute(mt.data(), T(1));
             CHECK(same_bits(ip, mt));
         }
+}
+
+TEMPLATE_TEST_CASE("contiguous lines with empty lanes take a tile", "[transforms][lanes]", float,
+                   double) {
+    using T = TestType;
+    constexpr std::size_t W = xsimd::batch<T>::size;
+    const auto takes_tile = [](std::size_t length) {
+        return admiral::detail::make_nd_axis_state<T>(
+                   length, 1, true, /*innermost=*/true, 1, 1, admiral::effort::estimate, false,
+                   nullptr, true, admiral::detail::pool_price::by_effort, /*race_rows=*/W)
+                   .lanes != nullptr;
+    };
+    CHECK(takes_tile(65));
+    CHECK(!takes_tile(13));
+    CHECK(!takes_tile(13 * W * W));
+    if constexpr (poet::vector_register_count() < 32)
+        CHECK(takes_tile(4095));
 }

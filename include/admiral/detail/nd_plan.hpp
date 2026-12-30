@@ -137,13 +137,17 @@ template<typename T>
 
 // True if the chain of one line loses fewer cycles to empty lanes than a tile of contiguous lines
 // needs for its transposes. derived: a W x W transpose moves W / 2 points of W lines with W log2(W)
-// shuffles, one per cycle, and a tile has one at each end.
+// shuffles, one per cycle, and a tile has one at each end. A CPU without mask registers has 16
+// vector registers and stores a rest of lanes with vmaskmov, so its chain must have a factor W:
+// then no pass but the last one has a rest.
 template<typename T>
 [[nodiscard]] inline bool line_fills_lanes(const plan_impl<T>& plan) {
     constexpr std::size_t W = xsimd::batch<T>::size;
     if (plan.route() != plan_impl<T>::route_kind::iterative_dif)
         return false;
     const std::size_t N = plan.size();
+    if constexpr (poet::vector_register_count() < 32)
+        return N % W == 0;
     const dif_factor_plan chain = dif_elected_chain<T>(N);
     double waste = 0.0;
     for (std::size_t i = 0, n = N; i < chain.count; n /= chain[i++])
@@ -152,15 +156,16 @@ template<typename T>
     return waste * double(W) < 4.0 * double(countr_zero(W)) * double(N);
 }
 
-// True for an axis of `lines` lines that has no column chain, and for contiguous lines no codelet
-// across rows and no full lanes in the plan of one line. The planes of a tile must fit the L2.
+// True for an axis of `lines` lines that has no column chain, and for contiguous lines no tile
+// codelet and no full lanes in the plan of one line. The planes of a tile must fit the L2.
 template<typename T>
 [[nodiscard]] inline bool lane_dft_wanted(const plan_impl<T>& plan, std::size_t lines,
                                           bool contiguous) {
     const std::size_t length = plan.size();
     return !is_11_smooth(length) && lane_tile_pays<T>(lines) &&
            4 * length * sizeof(xsimd::batch<T>) <= cpu_cache().l2 &&
-           !(contiguous && (batch_takes_codelet(length) || line_fills_lanes(plan)));
+           !(contiguous &&
+             ((length <= kColCodeletMax && is_codelet_catalog(length)) || line_fills_lanes(plan)));
 }
 
 // nthreads runs the plan of one line, col_threads share the columns of the axis.

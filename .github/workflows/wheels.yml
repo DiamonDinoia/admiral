@@ -27,19 +27,50 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux wheels select the engine for the CPU at run time.
-          - {name: linux-x86_64, os: ubuntu-24.04, config: cmake.define.ADM_DISPATCH=ON cmake.define.ADM_TARGET_ARCH=x86-64}
-          - {name: linux-aarch64, os: ubuntu-24.04-arm, config: cmake.define.ADM_DISPATCH=ON cmake.define.ADM_TARGET_ARCH=armv8-a}
-          - {name: macos-arm64, os: macos-15, config: cmake.define.ADM_TARGET_ARCH=apple-m1}
+          # x86-64 and Linux aarch64 wheels select the engine for the CPU at run time.
+          - {name: manylinux-x86_64, os: ubuntu-24.04, build: '*-manylinux_*', arch: x86-64, dispatch: 'ON'}
+          - {name: musllinux-x86_64, os: ubuntu-24.04, build: '*-musllinux_*', arch: x86-64, dispatch: 'ON'}
+          - {name: manylinux-aarch64, os: ubuntu-24.04-arm, build: '*-manylinux_*', arch: armv8-a, dispatch: 'ON'}
+          - {name: musllinux-aarch64, os: ubuntu-24.04-arm, build: '*-musllinux_*', arch: armv8-a, dispatch: 'ON'}
+          - {name: macos-arm64, os: macos-15, build: '*', arch: apple-m1, dispatch: 'OFF'}
+          - {name: macos-x86_64, os: macos-15-intel, build: '*', arch: x86-64, dispatch: 'ON'}
+          - {name: windows-x86_64, os: windows-2025, build: '*', arch: x86-64, dispatch: 'ON'}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
+      # clang-cl for the SIMD speed. llvm-22 for the MSVC STL of the image, as in ci.yml.
+      - uses: aminya/setup-cpp@v1.10.1
+        if: runner.os == 'Windows'
+        with:
+          compiler: llvm-22
+          ninja: true
+          vcvarsall: true
+          cache-tools: true
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: printf '%s\n' CC=clang-cl CXX=clang-cl CMAKE_GENERATOR=Ninja >> "$GITHUB_ENV"
+      # Xcode has no objcopy, which the tier rename needs. The image has llvm@18; brew has no
+      # x86-64 bottle for a newer llvm and builds it from source.
+      - if: matrix.name == 'macos-x86_64'
+        run: echo "ADM_LLVM=$(brew --prefix llvm@18)/bin" >> "$GITHUB_ENV"
       - uses: pypa/cibuildwheel@v4.4.0
         env:
+          CIBW_BUILD: ${{ matrix.build }}
           # One build tree for all Python versions, so the engine compiles once.
-          CIBW_CONFIG_SETTINGS: build-dir=build/wheel ${{ matrix.config }}
-          CIBW_ENVIRONMENT: CMAKE_BUILD_PARALLEL_LEVEL=3
+          CIBW_CONFIG_SETTINGS: >-
+            build-dir=build/wheel
+            cmake.define.ADM_DISPATCH=${{ matrix.dispatch }}
+            cmake.define.ADM_TARGET_ARCH=${{ matrix.arch }}
+            ${{ env.ADM_LLVM && format('cmake.define.ADM_TIER_NM={0}/llvm-nm cmake.define.ADM_TIER_OBJCOPY={0}/llvm-objcopy', env.ADM_LLVM) || '' }}
+          # The aligned operator new of x86-64 macOS needs 10.13.
+          CIBW_ENVIRONMENT: >-
+            CMAKE_BUILD_PARALLEL_LEVEL=3
+            ${{ matrix.name == 'macos-x86_64' && 'MACOSX_DEPLOYMENT_TARGET=10.13' || '' }}
+      # No symbol of one tier can bind to another. Clause (a) reads the COFF objects.
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/check_dispatch.sh build/wheel a
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: wheels-${{ matrix.name }}

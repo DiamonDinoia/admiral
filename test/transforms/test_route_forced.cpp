@@ -65,6 +65,7 @@ TEMPLATE_TEST_CASE("forced route names itself and round-trips", "[coverage][rout
         {R::rader, "rader"},
         {R::bluestein, "bluestein"},
         {R::good_thomas, "good_thomas"},
+        {R::lane_split, "lane_split"},
     };
 
     std::size_t exercised = 0;
@@ -482,6 +483,42 @@ TEMPLATE_TEST_CASE("forced Bluestein with a codelet-catalog pad", "[coverage][ro
     }
 }
 
+TEMPLATE_TEST_CASE("a lane split matches the reference in both directions", "[coverage][route]",
+                   float, double) {
+    using namespace admiral::detail;
+    using P = admiral::detail::plan_impl<TestType>;
+    using R = typename P::route_kind;
+    constexpr std::size_t W = xsimd::batch<TestType>::size;
+
+    // The short factor is the largest one that fills a vector.
+    CHECK(line_dft<TestType>::split(17 * 241) == 17);
+    CHECK(line_dft<TestType>::split(W * 131) == W);
+    CHECK(line_dft<TestType>::split(257) == 0);
+    if (W > 2)
+        CHECK(line_dft<TestType>::split((W - 1) * 257) == 0);
+
+    // Full and partial last vectors of each pass, a codelet and a chain for each factor.
+    for (const std::size_t n : {W * W, W * 131, (W + 1) * 67, (2 * W - 1) * 131,
+                                std::size_t{17 * 241}, std::size_t{66 * 73}}) {
+        CAPTURE(n);
+        REQUIRE(P::route_available(R::lane_split, n));
+        const auto x = make_signal<TestType>(n);
+        for (const bool forward : {true, false}) {
+            const P pl(n, forward, R::lane_split);
+            const TestType fct = forward ? TestType(2) : inv_extent<TestType>(n);
+            auto ref = reference_dft(x, forward);
+            for (auto& v : ref)
+                v *= fct;
+            auto in = x, out = x;
+            pl.execute(in.data(), out.data(), fct);
+            CHECK(in == x);
+            require_close(out, ref, fft_tol<TestType>());
+            pl.execute(admiral::span(in), fct);
+            CHECK(in == out);
+        }
+    }
+}
+
 TEST_CASE("serial four_step_large admission follows the injected line",
           "[coverage][route][four_step_large]") {
     using namespace admiral::detail;
@@ -836,7 +873,9 @@ TEMPLATE_TEST_CASE("a non-smooth length takes the cheapest of chain, Rader and B
                                         ? dif_chain_cost<TestType>(n, chain, once)
                                         : none};
             const R route = P(n, true, std::size_t(1), nullptr, eff, false).route();
-            const std::size_t k = route == R::bluestein ? 0 : route == R::rader ? 1 : 2;
+            const bool split = line_dft<TestType>::split(n) != 0;
+            const R convolution = split ? R::lane_split : R::bluestein;
+            const std::size_t k = route == convolution ? 0 : route == R::rader ? 1 : 2;
             if (k == 2)
                 REQUIRE(route == R::iterative_dif);
             CHECK(cost[k] == *std::min_element(cost, cost + 3));

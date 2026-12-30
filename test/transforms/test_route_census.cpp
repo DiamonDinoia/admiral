@@ -52,7 +52,7 @@
 
 namespace admiral::detail {
 // The pools and the route state of the plans are private. plan_impl, nd_runtime_plan,
-// nd_real_plan, r2r_plan, bluestein_plan and rader_plan name this struct as their friend.
+// nd_real_plan, r2r_plan, bluestein_plan, rader_plan and line_dft name this struct as their friend.
 struct route_census_access {
     // The route of a built plan with what its state holds: the dif chain, the split, the Rader
     // inner kind, the Bluestein pad and inner route. A large plan holds a pool when nt > 1 asks for
@@ -84,6 +84,8 @@ struct route_census_access {
                              std::to_string(b.six_fwd->n2);
                     else
                         s += b.bl_dif.radices.empty() ? " inner=codelet" : " inner=dif";
+                } else if constexpr (std::is_same_v<S, typename P::lane_split_box>) {
+                    s += " split=" + std::to_string(st->a_) + "x" + std::to_string(st->b_);
                 }
             },
             p.m.st);

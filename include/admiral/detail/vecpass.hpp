@@ -804,6 +804,83 @@ void store_lines(std::complex<T>* dst, std::size_t stride, std::size_t dist, std
     }
 }
 
+// w_(a b)^(k c) for c = 0..b - 1 in row k: the real parts, then the imaginary parts at `pitch`.
+template<typename T>
+aligned_buffer<T> split_twiddles(std::size_t a, std::size_t b, std::size_t rows,
+                                 std::size_t pitch) {
+    auto tw = make_aligned_buffer<T>(2 * pitch * rows);
+    portable_trig::turns_memo memo;
+    for (std::size_t k = 0; k < rows; ++k)
+        for (std::size_t c = 0; c < b; ++c) {
+            const auto [sn, cs] = portable_trig::sincos_turns<true>(k * c, a * b, &memo);
+            tw[2 * pitch * k + c] = static_cast<T>(cs);
+            tw[2 * pitch * k + pitch + c] = static_cast<T>(sn);
+        }
+    return tw;
+}
+
+// One complex line of length n = a b in the lanes of a vector. W neighbour columns x[c + b j]
+// share a DFT of a. W rows of its bins k, times w_n^(k c), share a DFT of b that makes the bins
+// k + a i.
+template<typename T>
+class line_dft {
+    friend struct route_census_access; // the route census test reads the split
+    using V = xsimd::batch<T>;
+    static constexpr std::size_t W = V::size;
+    std::size_t a_, b_, pitch_, extent_;
+    lane_dft<T> cols_, rows_;
+    aligned_buffer<T> tw_;
+
+    line_dft(std::size_t n, std::size_t a)
+        : a_(a), b_(n / a), pitch_((b_ + W - 1) / W * W), cols_(a), rows_(b_),
+          tw_(split_twiddles<T>(a, b_, a, pitch_)) {
+        extent_ = std::max(cols_.extent(), rows_.extent());
+    }
+
+public:
+    // The largest a <= n / a that fills a vector and has a lane DFT with its partner, else 0.
+    [[nodiscard]] static std::size_t split(std::size_t n) {
+        const auto lanes = [](std::size_t d) { return vp::lane_chain<T>(d).count != 0; };
+        for (auto a = static_cast<std::size_t>(std::sqrt(static_cast<double>(n))); a >= W; --a)
+            if (n % a == 0 && lanes(a) && lanes(n / a))
+                return a;
+        return 0;
+    }
+
+    // n: a length with a split.
+    explicit line_dft(std::size_t n) : line_dft(n, split(n)) {}
+
+    // The inverse is the forward transform with the re and im planes swapped.
+    template<bool Forward>
+    void execute(const std::complex<T>* in, std::complex<T>* out, T fct) const {
+        const auto buf = make_aligned_buffer<T>((4 * extent_ + 2 * pitch_ / W * a_) * W);
+        V* const sc = reinterpret_cast<V*>(buf.get());
+        const vp::lane_planes<V> q(sc, sc + 2 * extent_);
+        T* const z = reinterpret_cast<T*>(sc + 4 * extent_);
+        const vp::plane<V> x_re = Forward ? q.re : q.im, x_im = Forward ? q.im : q.re;
+        for (std::size_t c = 0; c < b_; c += W) {
+            const std::size_t at = std::min(c, b_ - W);
+            load_columns<T>(in + at, b_, W, a_, x_re, x_im);
+            const auto [re, im] = cols_.run(q);
+            for (std::size_t k = 0; k < a_; ++k) {
+                const T* const w = tw_.get() + 2 * pitch_ * k + at;
+                T* const to = z + 2 * pitch_ * k + at;
+                const V wr = V::load_unaligned(w), wi = V::load_unaligned(w + pitch_);
+                piece_fnma(wi, im[k], wr * re[k]).store_unaligned(to);
+                piece_fma(wr, im[k], wi * re[k]).store_unaligned(to + pitch_);
+            }
+        }
+        for (std::size_t k = 0; k < a_; k += W) {
+            const std::size_t rows = std::min(W, a_ - k);
+            const T* const from = z + 2 * pitch_ * k;
+            load_real_rows<T>(from, 2 * pitch_, rows, b_, q.re);
+            load_real_rows<T>(from + pitch_, 2 * pitch_, rows, b_, q.im);
+            const auto [re, im] = rows_.run(q);
+            store_columns<T>(out + k, a_, rows, b_, Forward ? re : im, Forward ? im : re, fct);
+        }
+    }
+};
+
 // One real line of odd length n = a b in the lanes of a vector. W neighbour columns x[c + b j]
 // share a real DFT of a. W rows of its bins k = 0..a / 2, times w_n^(k c), share a DFT of b that
 // makes the bins k + a i. A bin above n / 2 goes to its mirror.
@@ -814,7 +891,7 @@ class real_line_dft {
     std::size_t a_, b_, pitch_, extent_;
     real_lane_dft<T> cols_;
     lane_dft<T> rows_;
-    aligned_buffer<T> tw_; // row k: the real parts of w_n^(k c), then the imaginary parts
+    aligned_buffer<T> tw_;
 
 public:
     // The length a of the cheapest split of n, or 0 if a complex DFT of n costs less. Costs are in
@@ -848,15 +925,8 @@ public:
 
     real_line_dft(std::size_t a, std::size_t b)
         : a_(a), b_(b), pitch_((b + W - 1) / W * W), extent_(0), cols_(a), rows_(b),
-          tw_(make_aligned_buffer<T>(2 * pitch_ * cols_.bins())) {
+          tw_(split_twiddles<T>(a, b, cols_.bins(), pitch_)) {
         extent_ = std::max(cols_.extent(), rows_.extent());
-        portable_trig::turns_memo memo;
-        for (std::size_t k = 0; k < cols_.bins(); ++k)
-            for (std::size_t c = 0; c < b; ++c) {
-                const auto [sn, cs] = portable_trig::sincos_turns<true>(k * c, a * b, &memo);
-                tw_[2 * pitch_ * k + c] = static_cast<T>(cs);
-                tw_[2 * pitch_ * k + pitch_ + c] = static_cast<T>(sn);
-            }
     }
 
     // Vectors in the scratch of run.

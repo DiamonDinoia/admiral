@@ -54,6 +54,8 @@
 //       Why: each engine has a closed-form price, and kConvCyc sets the chain against the others.
 //   C2  price_build                 -> each price includes the build of the plan
 //       Why: a one-shot plan pays its build once for each transform.
+//   C3  line_dft::split             -> lane_split in place of Bluestein
+//       Why: two passes of full vectors do less work than two transforms of the pad.
 //
 // Engines:
 //   B1  bluestein pad               -> bluestein_choose_pad (smooth, a multiple of 32)
@@ -119,6 +121,7 @@
 #include "scratch.hpp"
 #include "thread_pool.hpp"
 #include "twiddles.hpp"
+#include "vecpass.hpp"
 
 #include "macros.hpp"
 
@@ -141,7 +144,8 @@ public:
         four_step_large,
         rader,
         bluestein,
-        good_thomas
+        good_thomas,
+        lane_split
     };
 
     struct measured_choice {
@@ -167,6 +171,8 @@ public:
         // Pad 2N-1 makes N == 2 a radix-3 inner transform, not bit-exact where codelet and
         // iterative_dif are, and nothing needs it there: codelet covers 2, the dif chain covers 1.
         case route_kind::bluestein:         return size > 2;
+        case route_kind::lane_split:
+            return line_dft<T>::split(size) != 0;
         }
         ADM_UNREACHABLE();
     }
@@ -177,14 +183,15 @@ private:
     struct dif_state {
         dif_twiddle_set<T> tw;
     };
-    // The three largest route states live on the heap. Inline, bluestein_plan would set the
+    // The largest route states live on the heap. Inline, bluestein_plan would set the
     // size of every plan_impl, and a per-call plan above glibc's tcache limit (1032 bytes)
     // takes the slow malloc path on each numpy call.
     using four_step_large_box = std::unique_ptr<four_step_large_plan<T>>;
     using rader_box = std::unique_ptr<rader_plan<T>>;
     using bluestein_box = std::unique_ptr<bluestein_plan<T>>;
+    using lane_split_box = std::unique_ptr<line_dft<T>>;
     using route_state = std::variant<codelet_state, good_thomas_state, dif_state,
-                                     four_step_large_box, rader_box, bluestein_box>;
+                                     four_step_large_box, rader_box, bluestein_box, lane_split_box>;
 
     struct M {
         std::size_t size;
@@ -350,6 +357,9 @@ private:
         case route_kind::bluestein:
             m.st = std::make_unique<bluestein_plan<T>>(size, is_forward);
             break;
+        case route_kind::lane_split:
+            m.st = std::make_unique<line_dft<T>>(size);
+            break;
         }
         // One plan-time visit per build replaces the per-call visit and direction branch.
         // The codelet route never reaches m.run: execute and execute_many return before it.
@@ -422,6 +432,8 @@ public:
         case route_kind::four_step_large:   return "four_step_large";
         case route_kind::rader:             return "rader";
         case route_kind::bluestein:         return "bluestein";
+        case route_kind::lane_split:
+            return "lane_split";
         }
         ADM_UNREACHABLE();
     }
@@ -525,8 +537,8 @@ private:
     }
 
     // The route of a length with a prime factor above 11: the cheapest of Bluestein, Rader and the
-    // dif chain. With price_build each price includes the build of the plan. When the chain wins,
-    // *dif_out gets it.
+    // dif chain. Where Bluestein wins, a length with a lane split takes the split. With price_build
+    // each price includes the build of the plan. When the chain wins, *dif_out gets it.
     static route_kind cost_node(std::size_t size, dif_factor_plan* dif_out, bool price_build) {
         route_kind best = route_kind::bluestein;
         double cost = bluestein_cost<T>(size, price_build);
@@ -545,6 +557,8 @@ private:
                     route_kind::iterative_dif) &&
             dif_out != nullptr)
             *dif_out = chain;
+        if (best == route_kind::bluestein && line_dft<T>::split(size) != 0)
+            return route_kind::lane_split;
         return best;
     }
 
@@ -610,6 +624,12 @@ private:
     void execute_route(const bluestein_box& bp, const std::complex<T>* in,
                        std::complex<T>* out, T fct) const {
         bp->execute(in, out, fct);
+    }
+
+    template<bool Forward>
+    void execute_route(const lane_split_box& ls, const std::complex<T>* in, std::complex<T>* out,
+                       T fct) const {
+        ls->template execute<Forward>(in, out, fct);
     }
 
     void apply_scale(std::complex<T>* out, T fct) const {
@@ -719,6 +739,7 @@ typename plan_impl<T>::race_list plan_impl<T>::race_routes(std::size_t size, std
         offer(route_kind::iterative_dif);
         offer(route_kind::rader);
         offer(route_kind::bluestein);
+        offer(route_kind::lane_split);
     }
     return out;
 }

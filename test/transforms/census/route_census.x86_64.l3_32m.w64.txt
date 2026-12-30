@@ -146,8 +146,8 @@ f32 n=2000006 bluestein pad=4014080 inner=dif nt=1
 f64 n=2000006 bluestein pad=4014080 inner=dif nt=1
 f32 n=1000006 bluestein pad=2007040 inner=dif nt=1
 f64 n=1000006 bluestein pad=2007040 inner=dif nt=1
-f32 n=100010 bluestein pad=200704 inner=dif nt=1
-f64 n=100010 bluestein pad=200704 inner=dif nt=1
+f32 n=100010 lane_split split=274x365 nt=1
+f64 n=100010 lane_split split=274x365 nt=1
 f32 n=65537 rader inner=dif nt=1
 f64 n=65537 rader inner=dif nt=1
 f32 n=786433 rader inner=dif nt=1

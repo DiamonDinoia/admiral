@@ -63,10 +63,10 @@ jobs:
             cmake.define.ADM_DISPATCH=${{ matrix.dispatch }}
             cmake.define.ADM_TARGET_ARCH=${{ matrix.arch }}
             ${{ env.ADM_LLVM && format('cmake.define.ADM_TIER_NM={0}/llvm-nm cmake.define.ADM_TIER_OBJCOPY={0}/llvm-objcopy', env.ADM_LLVM) || '' }}
-          # The aligned operator new of x86-64 macOS needs 10.13.
+          # cibuildwheel needs 10.15 for Python 3.14. A second target compiles the engine again.
           CIBW_ENVIRONMENT: >-
             CMAKE_BUILD_PARALLEL_LEVEL=3
-            ${{ matrix.name == 'macos-x86_64' && 'MACOSX_DEPLOYMENT_TARGET=10.13' || '' }}
+            ${{ matrix.name == 'macos-x86_64' && 'MACOSX_DEPLOYMENT_TARGET=10.15' || '' }}
       # No symbol of one tier can bind to another. Clause (a) reads the COFF objects.
       - if: runner.os == 'Windows'
         shell: bash

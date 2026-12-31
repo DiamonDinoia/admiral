@@ -129,8 +129,7 @@ ducc0 is faster in this case for 512 by 512 and 1024 by 1024, and in double prec
 
 ## License
 
-Admiral is distributed under the BSD 3-Clause Attribution License (SPDX identifier `BSD-3-Clause-Attribution`), see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-Redistributions must retain the acknowledgment that names the Admiral FFT library.
+Admiral is distributed under the BSD 3-Clause License (SPDX identifier `BSD-3-Clause`), see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 ## Why the name
 

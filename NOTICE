@@ -5,14 +5,12 @@ Copyright (c) 2026 The Simons Foundation, Inc. and Marco Barbone
 Authors:
   Marco Barbone (lead author)
 
-Licensed under the BSD 3-Clause Attribution License (SPDX:
-BSD-3-Clause-Attribution, see LICENSE).
+Licensed under the BSD 3-Clause License (SPDX: BSD-3-Clause, see LICENSE).
 
 Ports and translations of this code to other programming languages, whether
 made by hand or with automated tools, are derived from this work. The authors
 of this code remain authors of every part derived from it, and the License
-requires distributions of such works to retain the copyright notice and the
-acknowledgment in condition 4.
+requires distributions of such works to retain the copyright notice.
 
 Request from the authors:
   - Cite admiral (see the repository page) in work that uses it.

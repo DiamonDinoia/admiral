@@ -7,7 +7,7 @@ name = "pyadmiral"
 version = "0.0.4"
 description = "Fast Fourier transforms in the memory of numpy arrays"
 readme = "python/README.md"
-license = "BSD-3-Clause-Attribution"
+license = "BSD-3-Clause"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.25"]

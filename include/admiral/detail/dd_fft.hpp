@@ -851,13 +851,16 @@ private:
         dd_store(x, sr, si);
         for (std::size_t k = 1; k <= H; ++k) {
             gdd pr = x0r, pi = x0i, qr(ct_dd(0)), qi(ct_dd(0));
-            for (std::size_t m = 1; m <= H; ++m) {
-                const dd_const& w = dft_tab_[(m * k) % P];
+            for (std::size_t m = 1, e = k; m <= H; ++m) {
+                const dd_const& w = dft_tab_[e];
                 const gdd c{dd_batch(w.rh), dd_batch(w.rl)}, s{dd_batch(w.ih), dd_batch(w.il)};
                 pr = c * ar[m] + pr;
                 pi = c * ai[m] + pi;
                 qr = s * di[m] + qr;
                 qi = s * dr[m] + qi;
+                e += k;
+                if (e >= P)
+                    e -= P;
             }
             dd_store(x + k * kDdElem, pr + qr, pi - qi);
             dd_store(x + (P - k) * kDdElem, pr - qr, pi + qi);

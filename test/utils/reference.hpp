@@ -162,10 +162,16 @@ std::vector<std::complex<Out>> reference_dft(const std::vector<std::complex<T>>&
     std::vector<std::complex<Out>> out(N);
     for (std::size_t k = 0; k < N; ++k) {
         std::complex<long double> acc{0.0L, 0.0L};
-        for (std::size_t n = 0; n < N; ++n)
-            acc += std::complex<long double>(x[n]) *
-                   // Same 32-bit size_t overflow class as turn_fraction: k * n is too large.
-                   w[admiral::detail::width_cast<std::size_t>((std::uint64_t{k} * n) % N)];
+        // Sums of 64 terms keep the rounding error below that of the transform where long double is
+        // double: 3 ulp of max|ref| at N = 4757, against 23 for one sum.
+        for (std::size_t n = 0; n < N;) {
+            std::complex<long double> part{0.0L, 0.0L};
+            for (const std::size_t end = std::min(N, n + 64); n < end; ++n)
+                part += std::complex<long double>(x[n]) *
+                        // Same 32-bit size_t overflow class as turn_fraction: k * n is too large.
+                        w[admiral::detail::width_cast<std::size_t>((std::uint64_t{k} * n) % N)];
+            acc += part;
+        }
         out[k] = {static_cast<Out>(acc.real()), static_cast<Out>(acc.imag())};
     }
     return out;

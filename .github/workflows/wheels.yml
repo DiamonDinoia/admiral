@@ -76,8 +76,9 @@ jobs:
           name: wheels-${{ matrix.name }}
           path: wheelhouse/*.whl
 
+  # pip compiles the sdist on a platform that has no wheel.
   sdist:
-    timeout-minutes: 15
+    timeout-minutes: 60
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -87,6 +88,10 @@ jobs:
         with:
           name: sdist
           path: dist/*.tar.gz
+      - run: sudo apt-get update && sudo apt-get install -y g++-14
+      - run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install dist/*.tar.gz
+        env: {CXX: g++-14}
+      - run: for f in examples/python/*.py; do "$RUNNER_TEMP/venv/bin/python" "$f"; done
 
   publish:
     if: inputs.publish && github.ref == 'refs/heads/master'
@@ -111,3 +116,28 @@ jobs:
           version=$(basename dist/*.tar.gz .tar.gz)
           gh release create "v${version#pyadmiral-}" dist/*.whl dist/*.tar.gz \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
+
+  # The command of the manual on each platform that has a wheel.
+  install-from-pypi:
+    needs: publish
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Wait until the index of PyPI has the new version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          until pip download --no-deps --only-binary :all: -d wheel "pyadmiral==$version"; do sleep 30; done
+      - run: pip install pyadmiral
+      - run: pip install pytest && python -m pytest python/test_admiral.py
+      - run: for f in examples/python/*.py; do python "$f"; done

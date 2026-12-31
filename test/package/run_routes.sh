@@ -4,8 +4,8 @@
 # admiral. No route name means all routes. Needs a C++20 compiler on PATH, cmake and git. The
 # caller loads the modules. CMAKE_GENERATOR picks the generator and CMAKE_BUILD_PARALLEL_LEVEL sets
 # the number of parallel compiles.
-# The git routes test the committed HEAD of <admiral-src>, not its working tree. They clone
-# xsimd, poet and snmalloc from GitHub into <work-dir>/mirrors once.
+# The routes subdir, fetch_git and cpm test the committed HEAD of <admiral-src>, not its working
+# tree. The last two clone xsimd, poet and snmalloc from GitHub into <work-dir>/mirrors once.
 set -eu
 # shellcheck source=test/check.sh
 . "$(dirname "$0")/../check.sh"
@@ -154,7 +154,7 @@ route() {
     local name=$1 count=$2 fld=$3 val=$4 mode=$5 dir=$work/$1 n p; shift 5
     rm -rf "$dir/project" "$dir/build"; mkdir -p "$dir/project"; rm -f "$dir"/*.log
     cp "$here"/CMakeLists.txt "$here"/*.c "$here"/*.cpp "$dir/project"
-    [ "$name" != subdir ] || ln -s "$src" "$dir/project/admiral"
+    [ "$name" != subdir ] || git clone -q "$src" "$dir/project/admiral"
     n=$(consume "$dir" "$@") || { show_tail "$dir"; return 1; }
     [ "$n" = "$count" ] || { echo "ran '$n' tests, expected $count"; return 1; }
     p=$(proof "$dir" "$fld" "$val" "$mode") || { echo "$p"; return 1; }
@@ -162,8 +162,8 @@ route() {
     echo "$count tests ran, $p${want_sha:+, checkout is $want_sha}"
 }
 
-if want fetch_git || want cpm; then
-    echo "git routes test commit $sha of $src, not its working tree"
+if want subdir || want fetch_git || want cpm; then
+    echo "subdir, fetch_git and cpm test commit $sha of $src, not its working tree"
 fi
 
 c=$work/controls
@@ -282,16 +282,16 @@ if want relocated; then
 fi
 
 src_opts=(${lib_opts[@]+"${lib_opts[@]}"} "-DADM_PACKAGE_SRC=$src")
-if want subdir; then
-    check "route subdir" route subdir 6 source_dir "$src" exact -DADM_PACKAGE_ROUTE=subdir \
-        "${src_opts[@]}"
-fi
 if want fetch_dir; then
     check "route fetch_dir" route fetch_dir 6 source_dir "$src" exact \
         -DADM_PACKAGE_ROUTE=fetch_dir -DFETCHCONTENT_SOURCE_DIR_ADMIRAL="$src" "${src_opts[@]}"
 fi
 
 want_sha=$sha
+if want subdir; then
+    check "route subdir" route subdir 6 source_dir "$work/subdir/project/admiral" exact \
+        -DADM_PACKAGE_ROUTE=subdir "${src_opts[@]}"
+fi
 if want fetch_git; then
     rm -rf "$work/fetch_git"; mkdir -p "$work/fetch_git"; git_env "$work/fetch_git"
     check "route fetch_git" route fetch_git 6 source_dir "$work/fetch_git/build/_deps" prefix \

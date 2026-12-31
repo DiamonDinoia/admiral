@@ -490,20 +490,23 @@ jobs:
         run: test/package/run_routes.sh "$PWD" "$RUNNER_TEMP/routes"
         env: {CXX: g++-14, CMAKE_GENERATOR: Ninja}
 
-  # The installed-prefix routes (find_package) on the other two platforms. The routes that read
-  # the source tree or clone from GitHub (subdir, fetch_dir, fetch_git, cpm) run on Linux only.
-  # cc_fftw skips Windows: it needs a plain cc with -L and an rpath.
+  # The same routes on the other two platforms. fetch_dir runs on Linux only, because fetch_git
+  # covers it. cc_fftw skips Windows: it needs a plain cc with -L and an rpath.
+  # subdir, fetch_git and cpm each compile the library again, at paths of their own, so no cache
+  # entry serves two of them. MSVC needs up to 83 minutes for one, so those three use
+  # clang-cl, which the manual recommends.
   # macOS builds at ADM_TARGET_ARCH=native, so its cache key holds a chip hash. Windows resolves
   # to /arch:AVX2 and needs none.
   install-routes-other:
-    timeout-minutes: 90
-    name: prefix routes ${{ matrix.os }}
+    timeout-minutes: 120
+    name: install routes ${{ matrix.toolchain }} ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-15, launcher: ccache, routes: 'prefix_shared prefix_static c_only cc_fftw relocated'}
-          - {os: windows-2025, launcher: sccache, routes: 'prefix_shared prefix_static c_only relocated'}
+          - {os: macos-15, toolchain: apple-clang, launcher: ccache, routes: 'prefix_shared prefix_static c_only cc_fftw relocated subdir fetch_git cpm'}
+          - {os: windows-2025, toolchain: msvc, launcher: sccache, routes: 'prefix_shared prefix_static c_only relocated'}
+          - {os: windows-2025, toolchain: llvm-22, launcher: sccache, routes: 'subdir fetch_git cpm'}
     runs-on: ${{ matrix.os }}
     env:
       CMAKE_CXX_COMPILER_LAUNCHER: ${{ matrix.launcher }}
@@ -515,11 +518,13 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: aminya/setup-cpp@v1.10.1
         with:
-          compiler: ${{ runner.os == 'Windows' && 'msvc' || 'apple-clang' }}
+          compiler: ${{ matrix.toolchain }}
           cmake: true
           ninja: true
           vcvarsall: ${{ runner.os == 'Windows' }}
           cache-tools: true
+      - if: matrix.toolchain == 'llvm-22'
+        run: printf '%s\n' CC=clang-cl CXX=clang-cl >> "$GITHUB_ENV"
       - if: runner.os != 'Windows'
         name: Hash the CPU
         id: cpu
@@ -530,13 +535,13 @@ jobs:
       - uses: hendrikmuhs/ccache-action@v1.2.24
         with:
           variant: ${{ matrix.launcher }}
-          key: install-routes-${{ matrix.os }}-${{ steps.cpu.outputs.id }}
+          key: install-routes-${{ matrix.os }}-${{ matrix.toolchain }}-${{ steps.cpu.outputs.id }}
       # NMake (the vcvarsall default) rejects the arch option.
-      - name: Prefix routes
+      - name: Routes
         run: test/package/run_routes.sh "$PWD" "$RUNNER_TEMP/routes" ${{ matrix.routes }}
         env: {CMAKE_GENERATOR: Ninja}
 
-  # One configure for each build option. The docs quote each block of scripts/options.sh.
+  # One configure for each build option.
   build-options:
     timeout-minutes: 30
     runs-on: ubuntu-24.04
@@ -660,24 +665,75 @@ jobs:
           cmake --build build
           ctest --test-dir build --timeout 900 --output-on-failure --no-tests=error
 
+  # The commands that the manual gives to build the Python module from the source code. The rows of
+  # Python 3.10 also run with the oldest NumPy that pyproject.toml accepts. With an empty cache,
+  # MSVC needs more than 80 minutes.
   python:
-    timeout-minutes: 60
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.14t"]
-    name: python ${{ matrix.python }}
-    runs-on: ubuntu-24.04
+        include:
+          - os: ubuntu-24.04
+            launcher: ccache
+            python: "3.10"
+            numpy: "numpy==1.25.* scipy"
+            install: pip install .
+          - os: ubuntu-24.04
+            launcher: ccache
+            python: "3.14t"
+            install: pip install . -C cmake.define.ADM_TARGET_ARCH=x86-64-v2
+          - os: macos-15
+            launcher: ccache
+            python: "3.10"
+            numpy: "numpy==1.25.* scipy"
+            install: pip install .
+          - os: windows-2025
+            launcher: sccache
+            python: "3.10"
+            numpy: "numpy==1.25.* scipy"
+            install: pip install .
+    name: python ${{ matrix.python }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_CXX_COMPILER_LAUNCHER: ${{ matrix.launcher }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y g++-14 ninja-build
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y g++-14 ninja-build
+          echo CXX=g++-14 >> "$GITHUB_ENV"
+      - if: runner.os != 'Linux'
+        uses: aminya/setup-cpp@v1.10.1
+        with:
+          compiler: ${{ runner.os == 'Windows' && 'msvc' || 'apple-clang' }}
+          cmake: true
+          ninja: true
+          vcvarsall: ${{ runner.os == 'Windows' }}
+          cache-tools: true
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      - name: Hash the CPU
+        id: cpu
+        run: |
+          case $RUNNER_OS in
+              Linux) id=$(grep -m1 '^flags' /proc/cpuinfo) ;;
+              macOS) id=$(sysctl -n machdep.cpu.brand_string) ;;
+              Windows) id=avx2 ;;
+          esac
+          [ -n "$id" ]
+          echo "id=$(printf '%s' "$id" | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - uses: hendrikmuhs/ccache-action@v1.2.24
-        with: {key: python}
-      - run: pip install . pytest mypy -C cmake.define.ADM_TARGET_ARCH=x86-64-v2
-        env: {CXX: g++-14}
+        with:
+          variant: ${{ matrix.launcher }}
+          key: python-${{ matrix.os }}-${{ steps.cpu.outputs.id }}
+      - run: ${{ matrix.install }}
+      - run: pip install pytest mypy ${{ matrix.numpy }}
       - run: python -m pytest python/test_admiral.py
       - run: python -m mypy.stubtest admiral
       - run: for f in examples/python/*.py; do python "$f"; done

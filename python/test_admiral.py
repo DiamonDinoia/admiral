@@ -22,6 +22,9 @@ import admiral
 COMPLEX = [np.complex64, np.complex128, np.clongdouble]
 REAL = [np.float32, np.float64, np.longdouble]
 RNG = np.random.default_rng(1)
+# numpy.fft computes in long double since NumPy 2, and scipy.fft since the first release.
+NUMPY_2 = np.lib.NumpyVersion(np.__version__) >= "2.0.0"
+reference = np.fft if NUMPY_2 else importlib.import_module("scipy.fft")
 
 
 def spectrum_shape(shape, axes):
@@ -113,8 +116,8 @@ def fill(layout, x):
 def test_complex_layouts(shape, axes, dtype):
     x = noise(shape, dtype)
     points = np.prod([shape[a] for a in axes])
-    forward = np.fft.fftn(long(x), axes=axes)
-    inverse = np.fft.ifftn(long(x), axes=axes)
+    forward = reference.fftn(long(x), axes=axes)
+    inverse = reference.ifftn(long(x), axes=axes)
     plan = admiral.Plan(shape, dtype, axes=axes)
     for source, target in itertools.product(LAYOUTS, LAYOUTS):
         a, b = fill(source, x), target(shape, dtype)
@@ -136,7 +139,7 @@ def test_complex_layouts(shape, axes, dtype):
 def test_real_layouts(shape, axes, dtype):
     x = noise(shape, dtype)
     points = np.prod([shape[a] for a in axes])
-    forward = np.fft.rfftn(long(x), axes=axes)
+    forward = reference.rfftn(long(x), axes=axes)
     plan = admiral.Plan(shape, dtype, axes=axes)
     spectrum = forward.astype(plan.spectrum_dtype)
     assert plan.spectrum_shape == spectrum.shape
@@ -166,7 +169,7 @@ def test_real_in_place(shape, dtype):
         a[...] = x
         points = np.prod([shape[i] for i in axes])
         assert plan.forward(a, b) is b
-        assert_close(b, np.fft.rfftn(long(x), axes=axes), points)
+        assert_close(b, reference.rfftn(long(x), axes=axes), points)
         assert plan.inverse(b, a) is a
         assert_close(a, x, points**2)
 
@@ -177,10 +180,10 @@ def test_sizes(n, nthreads):
     for dtype in (np.complex64, np.complex128):
         x = noise(n, dtype)
         plan = admiral.Plan(n, dtype, nthreads=nthreads)
-        assert_close(plan.forward(x), np.fft.fft(long(x)), n)
+        assert_close(plan.forward(x), reference.fft(long(x)), n)
         r = x.real.copy()
         plan = admiral.Plan(n, r.dtype, nthreads=nthreads)
-        assert_close(plan.forward(r), np.fft.rfft(long(r)), n)
+        assert_close(plan.forward(r), reference.rfft(long(r)), n)
         assert_close(plan.inverse(plan.forward(r)), r, n**2)
 
 
@@ -188,7 +191,7 @@ def test_sizes(n, nthreads):
 def test_effort(effort):
     x = noise((3, 60), np.complex128)
     plan = admiral.Plan(x.shape, x.dtype, axes=1, effort=effort)
-    assert_close(plan.forward(x), np.fft.fft(long(x)), 60)
+    assert_close(plan.forward(x), reference.fft(long(x)), 60)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
@@ -202,7 +205,7 @@ def test_pin_threads(pin):
     x = noise((64, 1024), np.complex128)
     before = one_cpu_threads()
     plan = admiral.Plan(x.shape, x.dtype, axes=1, nthreads=2, pin_threads=pin)
-    assert_close(plan.forward(x), np.fft.fft(long(x)), 1024)
+    assert_close(plan.forward(x), reference.fft(long(x)), 1024)
     assert one_cpu_threads() - before == pin
 
 
@@ -213,7 +216,7 @@ def test_many_lines(order, lines):
     x = fill(order, noise((100, lines), np.float64))
     plan = admiral.Plan(x.shape, x.dtype, axes=0)
     y = plan.forward(x)
-    assert_close(y, np.fft.rfft(long(x), axis=0), 100)
+    assert_close(y, reference.rfft(long(x), axis=0), 100)
     assert_close(plan.inverse(y), x, 100**2)
 
 
@@ -235,8 +238,8 @@ def test_threads_of_a_plan(shape, axes, nthreads):
     """Shapes above the size where a plan starts its threads."""
     x = noise(shape, np.complex128)
     points = np.prod([shape[a] for a in axes])
-    want = np.fft.fftn(long(x), axes=axes)
-    want_real = np.fft.rfftn(long(x.real), axes=axes)
+    want = reference.fftn(long(x), axes=axes)
+    want_real = reference.rfftn(long(x.real), axes=axes)
     plan = admiral.Plan(shape, x.dtype, axes=axes, nthreads=nthreads)
     real = admiral.Plan(shape, np.float64, axes=axes, nthreads=nthreads)
     for layout in (c_order, f_order, stepped, reversed_):
@@ -254,26 +257,26 @@ def test_overlapping_lines_of_x():
     windows = np.lib.stride_tricks.sliding_window_view
     x = noise(200, np.complex128)
     for frames in (windows(x, 32)[::8], windows(x, 32)[::40], windows(x, 32)[:16]):
-        assert_close(admiral.fft(frames), np.fft.fft(long(frames)), 32)
-        assert_close(admiral.rfft(frames.real), np.fft.rfft(long(frames.real)), 32)
+        assert_close(admiral.fft(frames), reference.fft(long(frames)), 32)
+        assert_close(admiral.rfft(frames.real), reference.rfft(long(frames.real)), 32)
     r = noise((9, 8), np.float64)
     blocks = windows(r, (4, 8))[:, 0]
-    assert_close(admiral.rfftn(blocks, axes=(1, 2)), np.fft.rfftn(long(blocks), axes=(1, 2)), 32)
+    assert_close(admiral.rfftn(blocks, axes=(1, 2)), reference.rfftn(long(blocks), axes=(1, 2)), 32)
 
 
 def test_broadcast_input():
     x = np.broadcast_to(noise(12, np.complex128), (5, 12))
-    assert_close(admiral.fft(x), np.fft.fft(long(x)), 12)
+    assert_close(admiral.fft(x), reference.fft(long(x)), 12)
     assert_close(admiral.fft(x, axis=0)[:1], 5 * long(x[:1]), 5)
     r = np.broadcast_to(noise(12, np.float64), (5, 12))
-    assert_close(admiral.rfft(r), np.fft.rfft(long(r)), 12)
+    assert_close(admiral.rfft(r), reference.rfft(long(r)), 12)
 
 
 def test_element_alignment():
     raw = np.zeros(2 * 24 + 1, np.float64)
     x = raw[1:].view(np.complex128)
     x[...] = noise(24, np.complex128)
-    assert_close(admiral.fft(x), np.fft.fft(long(x)), 24)
+    assert_close(admiral.fft(x), reference.fft(long(x)), 24)
 
 
 @pytest.mark.parametrize("norm", [None, "backward", "ortho", "forward"])
@@ -299,7 +302,7 @@ def test_numpy_functions(norm, dtype):
         ("rfftn", r, {}),
         ("rfftn", r, {"axes": (2, 1)}),
     ]:
-        want = getattr(np.fft, name)(long(x), norm=norm, **options)
+        want = getattr(reference, name)(long(x), norm=norm, **options)
         got = getattr(admiral, name)(x, norm=norm, **options)
         assert got.dtype == c.dtype
         assert_close(got, want, x.size)
@@ -335,7 +338,7 @@ NEEDS_REAL = ("rfft", "ihfft", "rfft2", "rfftn")
 def check_against_numpy(name, x, *args, **options):
     """Compares a call with numpy, with a new array and with `out`, for each function."""
     kept = np.array(x, copy=True)
-    want = getattr(np.fft, name)(long(np.asarray(x)), *args, **options)
+    want = getattr(reference, name)(long(np.asarray(x)), *args, **options)
     got = getattr(admiral, name)(x, *args, **options)
     assert got.shape == want.shape
     assert_close(got, want, max(want.size, 2) ** 2)
@@ -355,7 +358,7 @@ def test_lengths(name, layout):
             check_against_numpy(name, x, n, axis)
         check_against_numpy(name, x, 8, 0, "ortho")
         return
-    for lengths in [(4, 6), (3, 9), (9, 3), (7, 8), (2, 2), (-1, 6)]:
+    for lengths in [(4, 6), (3, 9), (9, 3), (7, 8), (2, 2)] + [(-1, 6)] * NUMPY_2:
         check_against_numpy(name, x, lengths, (0, 2))
         check_against_numpy(name, x, lengths, (-1, 0), "forward")
     call = getattr(admiral, name)
@@ -366,7 +369,7 @@ def test_padding_in_the_memory_of_out():
     x = noise(12, np.complex128)
     buffer = np.full(20, 7 + 7j)
     buffer[3:15] = x
-    want = np.fft.fft(long(x), 20)
+    want = reference.fft(long(x), 20)
     assert_close(admiral.fft(buffer[3:15], 20, out=buffer), want, 20)
 
 
@@ -398,7 +401,7 @@ def test_converted_input(name, dtype, result):
 def test_real_input_of_the_complex_functions(name, shape, axes, dtype):
     call = getattr(admiral, name)
     x = noise(shape, dtype)
-    want = getattr(np.fft, name)(long(x), axes=axes)
+    want = getattr(reference, name)(long(x), axes=axes)
     for layout, out_layout in itertools.product(LAYOUTS, LAYOUTS):
         out = out_layout(shape, want.astype(np.result_type(dtype, 1j)).dtype)
         assert call(fill(layout, x), axes=axes, out=out) is out
@@ -532,7 +535,7 @@ def test_trigonometric_arguments():
     for _ in range(2):
         for (f, t, norm), y in want.items():
             assert_close(getattr(admiral, f)(x, t, norm=norm), y, 9)
-        assert_close(admiral.rfft(x), np.fft.rfft(long(x)), 9)
+        assert_close(admiral.rfft(x), reference.rfft(long(x)), 9)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -609,8 +612,8 @@ def test_version():
 def test_fct():
     x = noise(16, np.complex128)
     plan = admiral.Plan(16, x.dtype)
-    assert_close(plan.forward(x, fct=0.5), np.fft.fft(long(x)) / 2, 16)
-    assert_close(plan.inverse(x, None, 1), np.fft.ifft(long(x)) * 16, 16)
+    assert_close(plan.forward(x, fct=0.5), reference.fft(long(x)) / 2, 16)
+    assert_close(plan.inverse(x, None, 1), reference.ifft(long(x)) * 16, 16)
     third = np.longdouble(1) / 3
     wide = admiral.Plan(1, np.clongdouble).forward(np.ones(1, np.clongdouble), fct=third)
     assert wide[0] == third
@@ -747,7 +750,7 @@ def test_overlap():
         plan.forward(raw[:16], raw[15::-1])
     kept = raw.copy()
     y = plan.forward(raw[:32:2], raw[1:33:2])
-    assert_close(y, np.fft.fft(long(kept[:32:2])), 16)
+    assert_close(y, reference.fft(long(kept[:32:2])), 16)
     real = admiral.Plan((3, 8), np.float64)
     spectrum = np.zeros((3, 5), complex)
     with pytest.raises(ValueError, match="overlap"):
@@ -775,7 +778,7 @@ def test_threads_share_a_plan():
     shape = (32, 33, 34)
     plan = admiral.Plan(shape, np.complex128, nthreads=2)
     inputs = [fill(layout, noise(shape, np.complex128)) for layout in LAYOUTS]
-    wants = [np.fft.fftn(long(x)) for x in inputs]
+    wants = [reference.fftn(long(x)) for x in inputs]
     errors = []
 
     def work(x, want):
@@ -923,7 +926,7 @@ def test_automatic_calls_keep_no_threads_next_to_another(monkeypatch):
 
 def test_one_off_calls_in_threads():
     x = noise((256, 256), np.complex128)
-    want, real = np.fft.fft(long(x)), np.fft.rfftn(long(x.real))
+    want, real = reference.fft(long(x)), reference.rfftn(long(x.real))
     errors = []
 
     def work(nthreads):

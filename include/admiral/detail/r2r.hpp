@@ -268,8 +268,9 @@ private:
 
     [[nodiscard]] static std::size_t checked(std::size_t N, std::size_t rows, std::size_t cols,
                                              r2r_kind kind) {
-        if (N == 0 || rows == 0 || cols == 0) ADM_UNLIKELY
-            throw size_error("Plan size must be greater than 0");
+        const std::size_t dims[] = {rows, N, cols};
+        if (!extent_product(dims)) ADM_UNLIKELY
+            throw size_error("Plan size must be greater than 0 and must fit in size_t");
         if (kind == r2r_kind::dct1 && N < 2) ADM_UNLIKELY
             throw size_error("A DCT-I needs a size of 2 or more");
         return N;

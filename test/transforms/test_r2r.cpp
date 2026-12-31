@@ -336,6 +336,9 @@ TEST_CASE("plan_r2r rejects empty sizes and mismatched spans", "[r2r]") {
     CHECK_THROWS_AS(admiral::plan_r2r<double>(0, admiral::r2r_kind::dct2), admiral::size_error);
     CHECK_THROWS_AS(admiral::plan_r2r<double>(8, admiral::r2r_kind::dct2, 0),
                     admiral::size_error);
+    constexpr std::size_t half = std::size_t{1} << (std::numeric_limits<std::size_t>::digits / 2);
+    CHECK_THROWS_AS(admiral::plan_r2r<double>(8, admiral::r2r_kind::dct2, half, {}, half),
+                    admiral::size_error);
     CHECK_THROWS_AS(admiral::plan_r2r<double>(1, admiral::r2r_kind::dct1), admiral::size_error);
     for (const auto kind : kKinds)
         CHECK_THROWS_AS(admiral::plan_r2r<double>(0, kind), admiral::size_error);

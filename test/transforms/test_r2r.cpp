@@ -33,59 +33,66 @@ std::size_t min_size(admiral::r2r_kind kind) {
     return kind == admiral::r2r_kind::dct1 ? 2 : 1;
 }
 
+// y[k] = sum of w[n] x[n] f(pi (start + n step) / den) with f = cos or sin. w is 2, and 1 at the
+// end points of the types 1 and 3. f comes from a table of one period.
 template<typename T>
 std::vector<long double> oracle(admiral::r2r_kind kind, const std::vector<T>& x) {
-    const std::size_t N = x.size();
-    const long double pi = admiral::detail::numbers::pi_v<long double>;
+    using admiral::r2r_kind;
+    const auto is = [kind](auto... kinds) { return ((kind == kinds) || ...); };
     const auto ld = [](auto v) { return static_cast<long double>(v); };
-    // cos and sin of pi * num / den, with num reduced modulo the period first.
-    const auto cosp = [&](std::size_t num, std::size_t den) {
-        return std::cos(pi * ld(num % (2 * den)) / ld(den));
-    };
-    const auto sinp = [&](std::size_t num, std::size_t den) {
-        return std::sin(pi * ld(num % (2 * den)) / ld(den));
-    };
-    std::vector<long double> y(N);
+    const std::size_t N = x.size();
+    const bool sine = is(r2r_kind::dst1, r2r_kind::dst2, r2r_kind::dst3, r2r_kind::dst4);
+    std::size_t den = 2 * N;
+    if (is(r2r_kind::dct1))
+        den = N - 1;
+    else if (is(r2r_kind::dst1))
+        den = N + 1;
+    else if (is(r2r_kind::dct4, r2r_kind::dst4))
+        den = 4 * N;
+    std::vector<long double> f(2 * den), w(N, 2.0L), y(N, 0.0L);
+    for (std::size_t m = 0; m < f.size(); ++m) {
+        const long double angle = admiral::detail::numbers::pi_v<long double> * ld(m) / ld(den);
+        f[m] = sine ? std::sin(angle) : std::cos(angle);
+    }
+    if (is(r2r_kind::dct1, r2r_kind::dct3))
+        w.front() = 1;
+    if (is(r2r_kind::dct1, r2r_kind::dst3))
+        w.back() = 1;
     for (std::size_t k = 0; k < N; ++k) {
-        long double s = 0;
+        std::size_t start = 0, step = 0;
         switch (kind) {
-            case admiral::r2r_kind::dct2:
-                for (std::size_t n = 0; n < N; ++n)
-                    s += 2 * ld(x[n]) * std::cos(pi * ld(k) * ld(2 * n + 1) / ld(2 * N));
+            case r2r_kind::dct1:
+                step = k;
                 break;
-            case admiral::r2r_kind::dct3:
-                s = ld(x[0]);
-                for (std::size_t n = 1; n < N; ++n)
-                    s += 2 * ld(x[n]) * std::cos(pi * ld(n) * ld(2 * k + 1) / ld(2 * N));
+            case r2r_kind::dct2:
+                start = k;
+                step = 2 * k;
                 break;
-            case admiral::r2r_kind::dst2:
-                for (std::size_t n = 0; n < N; ++n)
-                    s += 2 * ld(x[n]) * std::sin(pi * ld(k + 1) * ld(2 * n + 1) / ld(2 * N));
+            case r2r_kind::dct3:
+                step = 2 * k + 1;
                 break;
-            case admiral::r2r_kind::dst3:
-                s = (k % 2 == 0 ? 1.0L : -1.0L) * ld(x[N - 1]);
-                for (std::size_t n = 0; n + 1 < N; ++n)
-                    s += 2 * ld(x[n]) * std::sin(pi * ld(n + 1) * ld(2 * k + 1) / ld(2 * N));
+            case r2r_kind::dst1:
+                start = step = k + 1;
                 break;
-            case admiral::r2r_kind::dct1:
-                s = ld(x[0]) + (k % 2 == 0 ? 1.0L : -1.0L) * ld(x[N - 1]);
-                for (std::size_t n = 1; n + 1 < N; ++n)
-                    s += 2 * ld(x[n]) * cosp(n * k, N - 1);
+            case r2r_kind::dst2:
+                start = k + 1;
+                step = 2 * start;
                 break;
-            case admiral::r2r_kind::dst1:
-                for (std::size_t n = 0; n < N; ++n)
-                    s += 2 * ld(x[n]) * sinp((n + 1) * (k + 1), N + 1);
+            case r2r_kind::dst3:
+                start = step = 2 * k + 1;
                 break;
-            case admiral::r2r_kind::dct4:
-                for (std::size_t n = 0; n < N; ++n)
-                    s += 2 * ld(x[n]) * cosp((2 * n + 1) * (2 * k + 1), 4 * N);
-                break;
-            case admiral::r2r_kind::dst4:
-                for (std::size_t n = 0; n < N; ++n)
-                    s += 2 * ld(x[n]) * sinp((2 * n + 1) * (2 * k + 1), 4 * N);
+            case r2r_kind::dct4:
+            case r2r_kind::dst4:
+                start = 2 * k + 1;
+                step = 2 * start;
                 break;
         }
-        y[k] = s;
+        for (std::size_t n = 0, m = start; n < N; ++n) {
+            y[k] += w[n] * ld(x[n]) * f[m];
+            m += step;
+            if (m >= f.size())
+                m -= f.size();
+        }
     }
     return y;
 }
@@ -208,9 +215,9 @@ TEMPLATE_TEST_CASE("r2r runs in place", "[r2r]", float, double) {
     }
 }
 
-// cols > 1 transforms the middle axis of rows x N x cols. Each column is compared with the long
-// double matrix of the kind, out of place and in place, serial and on 4 threads.
-TEMPLATE_TEST_CASE("r2r along the middle axis matches the direct matrix", "[r2r]", float, double) {
+// cols > 1 transforms the middle axis of rows x N x cols. Each column is compared with its direct
+// sum, out of place and in place, serial and on 4 threads.
+TEMPLATE_TEST_CASE("r2r along the middle axis matches the direct sum", "[r2r]", float, double) {
     std::vector<std::size_t> sizes;
     for (std::size_t N = 1; N <= 64; ++N)
         sizes.push_back(N);
@@ -219,27 +226,20 @@ TEMPLATE_TEST_CASE("r2r along the middle axis matches the direct matrix", "[r2r]
         for (const admiral::r2r_kind kind : kKinds) {
             if (N < min_size(kind))
                 continue;
-            std::vector<long double> matrix(N * N); // column j is the transform of e_j
-            std::vector<TestType> unit(N, TestType(0));
-            for (std::size_t j = 0; j < N; ++j) {
-                unit[j] = TestType(1);
-                const auto col = oracle(kind, unit);
-                unit[j] = TestType(0);
-                for (std::size_t k = 0; k < N; ++k)
-                    matrix[k * N + j] = col[k];
-            }
             for (const std::size_t cols : {1u, 2u, 3u, 7u, 8u, 17u}) {
                 const std::size_t rows = cols % 2 == 0 ? 3 : 2, total = rows * N * cols;
                 const auto x = make_real_input<TestType>(
                     total, 5u + admiral::detail::width_cast<unsigned>(total));
-                std::vector<long double> want(total, 0.0L);
+                std::vector<long double> want(total);
+                std::vector<TestType> column(N);
                 for (std::size_t r = 0; r < rows; ++r)
-                    for (std::size_t k = 0; k < N; ++k)
+                    for (std::size_t c = 0; c < cols; ++c) {
                         for (std::size_t j = 0; j < N; ++j)
-                            for (std::size_t c = 0; c < cols; ++c)
-                                want[(r * N + k) * cols + c] +=
-                                    matrix[k * N + j] *
-                                    static_cast<long double>(x[(r * N + j) * cols + c]);
+                            column[j] = x[(r * N + j) * cols + c];
+                        const auto y = oracle(kind, column);
+                        for (std::size_t k = 0; k < N; ++k)
+                            want[(r * N + k) * cols + c] = y[k];
+                    }
                 for (const std::size_t threads : {1u, 4u}) {
                     const admiral::plan_r2r<TestType> p(N, kind, rows, {threads}, cols);
                     CHECK(p.size() == total);

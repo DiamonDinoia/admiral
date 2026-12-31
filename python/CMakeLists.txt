@@ -31,3 +31,11 @@ endif()
 
 install(TARGETS admiral_python LIBRARY DESTINATION . COMPONENT python)
 install(DIRECTORY admiral-stubs DESTINATION . COMPONENT python)
+
+# The module contains code of these libraries, and their licenses require the text in the wheel.
+if(SKBUILD)
+    foreach(_dep xsimd poet snmalloc)
+        install(FILES ${${_dep}_SOURCE_DIR}/LICENSE
+            DESTINATION ${SKBUILD_METADATA_DIR}/licenses/${_dep} COMPONENT python)
+    endforeach()
+endif()

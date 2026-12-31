@@ -2,6 +2,7 @@ import copy
 import doctest
 import functools
 import gc
+import importlib.metadata
 import importlib.util
 import itertools
 import os
@@ -607,6 +608,13 @@ def test_plan_pickle_and_copy():
 def test_version():
     project = pathlib.Path(__file__).parents[1] / "pyproject.toml"
     assert admiral.__version__ == re.search('^version = "(.*)"', project.read_text(), re.M)[1]
+
+
+def test_package_holds_the_licenses_of_the_compiled_in_libraries():
+    licenses = [f for f in importlib.metadata.files("pyadmiral") if f.name == "LICENSE"]
+    texts = {f.parent.name: f.read_text() for f in licenses}
+    assert "Redistributions in binary form" in texts["xsimd"]
+    assert "MIT License" in texts["poet"] and "MIT License" in texts["snmalloc"]
 
 
 def test_fct():

@@ -134,25 +134,27 @@ template<typename T>
     return 2 * lines >= xsimd::batch<T>::size;
 }
 
-// True if the chain of one line loses fewer cycles to empty lanes than a tile of contiguous lines
-// needs for its two copies. derived: a copy moves W / 2 points of W lines with a W x W transpose of
-// W log2(W) shuffles and with W stores, one of each per cycle. A CPU without mask registers has 16
-// vector registers and stores a rest of lanes with vmaskmov, so its chain must have a factor W:
-// then no pass but the last one has a rest.
+// True if the chain of one line of N points loses fewer cycles to empty lanes than a tile of
+// contiguous lines needs for its two copies, which move 4 * sizeof(T) bytes for each point.
+// measured: Xeon w5-3435X, 16 real lines, 2026-12-30: the copies take 1 cycle for 16 bytes with
+// lanes of 16, 32 and 64 bytes. A line also needs 80 cycles that a tile shares, and larger primes
+// than kLinePrimeMax run faster in a tile. With 32 registers a power of two fills the lanes from
+// 4 vectors on. The rule takes 1.01 to 1.03 of the time of the better route on the mean.
 template<typename T>
-[[nodiscard]] inline bool line_fills_lanes(const plan_impl<T>& plan) {
-    constexpr std::size_t W = xsimd::batch<T>::size;
-    if (plan.route() != plan_impl<T>::route_kind::iterative_dif)
+[[nodiscard]] inline bool line_fills_lanes(std::size_t N) {
+    constexpr bool regs32 = poet::vector_register_count() >= 32;
+    constexpr unsigned kLinePrimeMax = regs32 ? 17 : 11;
+    constexpr double kLineCycles = 80.0;
+    if (regs32 && has_single_bit(N))
+        return N >= 4 * xsimd::batch<T>::size;
+    if (!is_smooth<kLinePrimeMax>(N))
         return false;
-    const std::size_t N = plan.size();
-    if constexpr (poet::vector_register_count() < 32)
-        return N % W == 0;
     const dif_factor_plan chain = dif_elected_chain<T>(N);
-    double waste = 0.0;
+    double waste = kLineCycles;
     for (std::size_t i = 0, n = N; i < chain.count; n /= chain[i++])
         waste +=
             dif_stage_cost<T>(N, n, chain[i]) * (1.0 - 1.0 / dif_lane_waste<T>(N, n, chain[i]));
-    return waste * double(W) < 4.0 * double(countr_zero(W) + 1) * double(N);
+    return waste <= double(N * sizeof(T)) / 4.0;
 }
 
 // True if `lines` columns fill one cache line and the rows of a power of two exceed the L1. The
@@ -165,7 +167,7 @@ template<typename T>
 }
 
 // True for an axis of `lines` lines whose column chain is absent or collides, and for contiguous
-// lines no tile codelet and no full lanes in the plan of one line. The planes of a tile must fit
+// lines no tile codelet and no full lanes in the chain of one line. The planes of a tile must fit
 // the L2.
 template<typename T>
 [[nodiscard]] inline bool lane_dft_wanted(const plan_impl<T>& plan, std::size_t lines,
@@ -173,8 +175,8 @@ template<typename T>
     const std::size_t length = plan.size();
     return (!is_11_smooth(length) || (!contiguous && line_rows_collide<T>(length, lines))) &&
            lane_tile_pays<T>(lines) && 4 * length * sizeof(xsimd::batch<T>) <= cpu_cache().l2 &&
-           !(contiguous &&
-             ((length <= kColCodeletMax && is_codelet_catalog(length)) || line_fills_lanes(plan)));
+           !(contiguous && ((length <= kColCodeletMax && is_codelet_catalog(length)) ||
+                            line_fills_lanes<T>(length)));
 }
 
 // nthreads runs the plan of one line, col_threads share the columns of the axis.

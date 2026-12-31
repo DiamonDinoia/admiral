@@ -508,11 +508,12 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
     }
     SECTION("the route") {
         // 33 rows: whole tiles of W rows for every W from 2 to 16, then one row left over.
-        // An odd M tiles at every W: n = 30 (M = 15) through the codelets, n = 150 (M = 75,
-        // past the codelet cap) through the multipass tables. n = 64 (M = 32) tiles at no W up
-        // to 16. long double has no tile route. A tile row has its own bits; the row left
-        // over and every row without tiles keep the bits of forward and inverse.
-        for (const std::size_t n : {30u, 150u}) {
+        // Two lengths tile at every W: n = 30 (M = 15) through the codelets, n = 190 (M = 5 * 19,
+        // past the codelet cap) through the multipass tables. n = 1024 (M = 512) fills the
+        // lanes of one row, so it tiles at no W up to 16. long double has no tile route. A tile row
+        // has its own bits; the row left over and every row without tiles keep the bits of forward
+        // and inverse.
+        for (const std::size_t n : {30u, 190u}) {
             const std::size_t tiled[] = {n};
             const T inv = admiral::detail::inv_extent<T>(n);
             for (const std::size_t d : check_batch<T>(tiled, 33, T(1), inv)) {
@@ -520,9 +521,9 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
                 REQUIRE((std::is_same_v<T, long double> ? d == 0 : (d > 0 && d <= 32)));
             }
         }
-        const std::size_t untiled[] = {64};
+        const std::size_t untiled[] = {1024};
         for (const std::size_t d :
-             check_batch<T>(untiled, 33, T(1), admiral::detail::inv_extent<T>(64)))
+             check_batch<T>(untiled, 33, T(1), admiral::detail::inv_extent<T>(1024)))
             REQUIRE(d == 0);
         const admiral::plan_r2c<T> one(30), p(30, 33, 30, 16);
         const auto x = make_real_input<T>(33 * 30, 0xBA7E);

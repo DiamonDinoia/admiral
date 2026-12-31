@@ -294,11 +294,16 @@ TEMPLATE_TEST_CASE("contiguous lines with empty lanes take a tile", "[transforms
                    nullptr, true, admiral::detail::pool_price::by_effort, /*race_rows=*/W)
                    .lanes != nullptr;
     };
+    // 1032 has the prime 43. A chain with 13 fills its lanes only with 32 vector registers.
     CHECK(takes_tile(65));
+    CHECK(takes_tile(1032));
     CHECK(!takes_tile(13));
-    CHECK(!takes_tile(13 * W * W));
-    if constexpr (poet::vector_register_count() < 32)
-        CHECK(takes_tile(4095));
+    CHECK(takes_tile(13 * 256) == (poet::vector_register_count() < 32));
+    CHECK(admiral::detail::line_fills_lanes<T>(4096));
+    CHECK(admiral::detail::line_fills_lanes<T>(4 * W) == (poet::vector_register_count() >= 32));
+    CHECK(admiral::detail::line_fills_lanes<T>(480));
+    CHECK(!admiral::detail::line_fills_lanes<T>(2 * W + 1));
+    CHECK(!admiral::detail::line_fills_lanes<T>(43 * W * W));
 }
 
 TEMPLATE_TEST_CASE("columns of one cache line take a tile", "[transforms][lanes]", float, double) {

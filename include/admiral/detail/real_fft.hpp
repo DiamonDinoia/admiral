@@ -105,21 +105,12 @@ private:
     using V = xsimd::batch<T>;
     static constexpr std::size_t W = V::size;
 
-    // A tile runs W rows in the W lanes of each vector, so its passes fill every lane at any M.
-    // The one-row route fills a vector from the power-of-two part of M. Tiles pay a transpose
-    // at both ends, so they run only where that part is below W.
-    // shortcut: the rule does not see how fast the one-row route runs a given M; where that
-    // route runs near the tile rate, the tile loses. A per-M row cost would replace the rule.
-    bool tiles_fill_lanes() const {
-        return (M_ & (~M_ + 1)) < W;
-    }
-
     // The tiles for a call with this number of rows, 0 if they do not pay. An even length runs
     // whole tiles, an odd one also a partial tile, if N fills one transpose and its planes fit the
     // L2.
     std::size_t tile_count(std::size_t rows) const {
         if (even_) {
-            if (rows < W || !tiles_fill_lanes() || !tiles_batched())
+            if (rows < W || !tiles_batched())
                 return 0;
             lazy_tables();
             return rows / W;
@@ -523,11 +514,13 @@ private:
     // The lane DFT matters only when a call brings at least W rows; a per-call numpy rfft brings
     // one. So it builds at the first tile-capable call. The tables hold the same values whenever
     // they build.
+    // measured: Xeon w5-3435X, 2 MiB L2, 16 rows, AVX2 and AVX-512, 2026-12-30: at a length M with
+    // a large prime the tile is the faster route up to M of about 2^14.
     bool tiles_batched() const {
         std::call_once(lanes_once_, [this] {
             if (!even_)
                 real_lanes_ = std::make_unique<const real_lane_dft<T>>(N_);
-            else if (M_ >= 2)
+            else if (M_ >= 2 && N_ * kCacheLine <= cpu_cache().l2 && !line_fills_lanes<T>(M_))
                 lanes_ = std::make_unique<const lane_dft<T>>(M_);
         });
         return even_ ? lanes_ && lanes_->supported() : real_lanes_->supported();

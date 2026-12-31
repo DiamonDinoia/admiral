@@ -15,20 +15,26 @@
 
 namespace admiral::detail {
 
-// N > 0 has no prime factor above Max, 7 or 11. Every power of two passes.
+// N > 0 has no prime factor above Max: 7, 11 or 17. Every power of two passes.
 // The route model runs this on every pad candidate.
 template<unsigned Max>
 [[nodiscard]] constexpr bool is_smooth(std::size_t N) {
-    static_assert(Max == 7 || Max == 11, "is_smooth: Max is 7 or 11");
+    static_assert(Max == 7 || Max == 11 || Max == 17, "is_smooth: Max is 7, 11 or 17");
     if (N == 0) return false;
     // Literal divisors: gcc turns each into a multiply; a loop variable divisor costs a div.
     while (N % 2 == 0) N /= 2;
     while (N % 3 == 0) N /= 3;
     while (N % 5 == 0) N /= 5;
     while (N % 7 == 0) N /= 7;
-    if constexpr (Max == 11)
+    if constexpr (Max >= 11)
         while (N % 11 == 0)
             N /= 11;
+    if constexpr (Max >= 17) {
+        while (N % 13 == 0)
+            N /= 13;
+        while (N % 17 == 0)
+            N /= 17;
+    }
     return N == 1;
 }
 

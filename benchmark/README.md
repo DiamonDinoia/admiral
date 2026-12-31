@@ -1,8 +1,10 @@
 # Benchmarks
 
-`admiral_benchmark` times Admiral against ducc0. It also times FFTW (`--fftw-ab`) when pkg-config finds system `fftw3` and `fftw3f` at configure time. The `release` preset builds it. See the [README](../README.md) for the build commands.
+The program `admiral_benchmark` compares the speed of Admiral with that of ducc0. If pkg-config finds `fftw3` and `fftw3f` when the project is configured, it can also compare with FFTW (`--fftw-ab`). The `release` preset builds it.
 
 ```bash
+cmake --preset release
+cmake --build --preset release
 ./build/release/benchmark/admiral_benchmark --compare      # 1-D against ducc0
 ./build/release/benchmark/admiral_benchmark --compare-nd   # N-D against ducc0
 ./build/release/benchmark/admiral_benchmark --verify       # correctness sweep

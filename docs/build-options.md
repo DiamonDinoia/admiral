@@ -1,98 +1,43 @@
 # Build options
 
-Give each option as `-DNAME=value` on the CMake configure line.
-An option takes `ON` or `OFF` unless its description lists other values.
-CI runs each example from `scripts/options.sh`. Each example configures the project and checks the effect.
-
-## Library options
-
-### `ADM_BUILD_TESTS`
-
-Default: `ON` as top-level project. Builds the Catch2 test suite.
+Options are given to CMake when you configure the project.
+For example, the following command configures Admiral for x86-64 processors with AVX2 and FMA:
 
 ```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_BUILD_TESTS]
-:end-before: [doc:opt-ADM_BUILD_TESTS-end]
+:start-after: [doc:target-arch]
+:end-before: [doc:target-arch-end]
 ```
 
-### `ADM_BUILD_BENCHMARKS`
+The options that select what is built are on by default if Admiral is the main project, and off if another project includes it.
+All other options have the same default in both cases.
 
-Default: `ON` as top-level project. Builds `admiral_benchmark`. Downloads ducc0 and nanobench. Where pkg-config finds system `fftw3` and `fftw3f`, the benchmark also builds the `--fftw-ab` FFTW reference, threaded like ducc0's.
+## Library
 
-```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_BUILD_BENCHMARKS]
-:end-before: [doc:opt-ADM_BUILD_BENCHMARKS-end]
-```
+`ADM_TARGET_ARCH` (default `native`)
+: The processor for which the library is compiled. The value `native` stands for the processor of the build machine. The value `none` adds no compiler option, so that you can set your own. Any other value is the name of an architecture or a processor and is passed to GCC and Clang without changes. CMake uses `-mcpu` for 32-bit Arm, for PowerPC and for Apple processors, and `-march` for the others. MSVC compiles for AVX2 on x86 processors unless the value is `x86-64`, and ignores the option on Arm.
 
-### `ADM_BUILD_EXAMPLES`
+`ADM_DISPATCH` (default `OFF`)
+: Compile the transforms for several generations of processors and choose the best version at run time. Use this option to distribute one binary to many machines. `ADM_TARGET_ARCH` must then be the oldest processor that you want to support, for example `x86-64`. The option needs the programs `nm` and `objcopy`, on Windows it needs clang-cl, and it cannot be combined with interprocedural optimization.
 
-Default: `ON` as top-level project. Builds the programs in `examples/` and registers them with ctest.
+`ADM_ENABLE_THREADS` (default `ON`)
+: Compile the multi-threaded transforms. If the option is `OFF`, every plan runs on one thread and the library does not need a threads library. The same is true for WebAssembly unless you compile with `-pthread`.
 
-```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_BUILD_EXAMPLES]
-:end-before: [doc:opt-ADM_BUILD_EXAMPLES-end]
-```
+`ADM_USE_FAST_MATH` (default `ON`)
+: Compile the library with `-ffast-math`, or `/fp:fast` for MSVC. The transform of an array that contains infinities or NaNs is then unspecified. This option affects only the source files of Admiral and not your own.
 
-### `ADM_BUILD_PYTHON`
+`ADM_CXX_STANDARD` (default `20`)
+: The version of the C++ standard, which can be `17`, `20` or `23`. See [C++17](install.md#c17) for the differences.
 
-Default: `OFF`. Builds the Python module. Needs the development files of Python and numpy. `pip install .` sets it. See [Python API](python-api.md).
+`ADM_BUILD_PYTHON` (default `OFF`)
+: Build the Python module. This needs the development files of Python and NumPy. You do not have to set the option if you use `pip`, see [Installation](install.md#python-module).
 
-```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_BUILD_PYTHON]
-:end-before: [doc:opt-ADM_BUILD_PYTHON-end]
-```
+## Tests, benchmarks and examples
 
-### `ADM_CXX_STANDARD`
+`ADM_BUILD_TESTS`
+: Build the test programs. They use Catch2, which CMake downloads. Run them with `ctest`.
 
-Default: `20`. C++ standard of the library and its public headers. The builds are not link-compatible. Values: `17`, `20`, `23`.
+`ADM_BUILD_BENCHMARKS`
+: Build the program `admiral_benchmark`, which compares Admiral with ducc0. CMake downloads ducc0 and nanobench. If FFTW is installed, the program can also compare Admiral with FFTW.
 
-```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_CXX_STANDARD]
-:end-before: [doc:opt-ADM_CXX_STANDARD-end]
-```
-
-### `ADM_ENABLE_THREADS`
-
-Default: `ON`. `OFF` makes every plan serial and drops the threads library from the link.
-Emscripten without `-pthread` cannot start a thread, so there `ON` also makes every plan serial.
-
-```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_ENABLE_THREADS]
-:end-before: [doc:opt-ADM_ENABLE_THREADS-end]
-```
-
-### `ADM_TARGET_ARCH`
-
-Default: `native`. Sets the target CPU. Values: `native`, `none`, an architecture or CPU name. The example uses an x86-64 name. See the rules below.
-
-```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_TARGET_ARCH]
-:end-before: [doc:opt-ADM_TARGET_ARCH-end]
-```
-
-The flag follows these rules.
-
-- `none` adds no flag on any compiler. `native` on a cross build adds no flag.
-- GCC and Clang read `CMAKE_SYSTEM_PROCESSOR` to choose the flag. The flag gets the option value unchanged.
-- The flag is `-mcpu=` when `CMAKE_SYSTEM_PROCESSOR` starts with `arm`, `powerpc` or `ppc`, and for `aarch64` on Apple.
-- The flag is `-march=` for all other processors, including `aarch64` on Linux. With `native`, `-mtune=native` is also added.
-- `cl` gets `/arch:AVX2` when `CMAKE_SYSTEM_PROCESSOR` is x86 or AMD64, unless the value is `x86-64`. Other `cl` targets, such as ARM64, get no flag.
-- clang-cl gets `-march=`. It gets each floating-point option with the `/clang:` prefix, because it drops the GCC spelling.
-
-### `ADM_USE_FAST_MATH`
-
-Default: `ON`. Adds `-ffast-math`. `OFF` keeps strict IEEE semantics.
-
-```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_USE_FAST_MATH]
-:end-before: [doc:opt-ADM_USE_FAST_MATH-end]
-```
-
-### `ADM_DISPATCH`
-
-Default: `OFF`. Compiles the engine once for each ISA tier above the floor (`cmake/tiers/`). Each plan runs the best tier that the CPU supports. `ADM_TARGET_ARCH` must name the floor tier (`x86-64` on x86-64). Needs `nm` and `objcopy`. On Windows it needs clang-cl. It does not work with `CMAKE_INTERPROCEDURAL_OPTIMIZATION`.
-
-```{literalinclude} ../scripts/options.sh
-:start-after: [doc:opt-ADM_DISPATCH]
-:end-before: [doc:opt-ADM_DISPATCH-end]
-```
+`ADM_BUILD_EXAMPLES`
+: Build the programs in the directory `examples`. `ctest` runs these as well.

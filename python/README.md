@@ -1,29 +1,47 @@
 # pyadmiral
 
-The Python module of [admiral](https://github.com/DiamonDinoia/admiral), a C++ library for fast Fourier transforms. It works directly on numpy arrays.
+`pyadmiral` is the Python module of [Admiral](https://github.com/DiamonDinoia/admiral), a C++ library for computing discrete Fourier transforms.
+It transforms NumPy arrays without copying them where possible.
 
 ```bash
 pip install pyadmiral
 ```
 
+The module is imported as `admiral`.
+Its functions have the same names, arguments and results as those of `numpy.fft`, and the discrete cosine and sine transforms follow `scipy.fft`.
+If you transform many arrays of the same shape, you can create a plan and execute it for each array.
+
 ```python
-import admiral
 import numpy as np
 
-x = np.random.default_rng(0).normal(size=1024) + 0j
-y = admiral.fft(x)                       # as numpy.fft.fft(x)
+import admiral
 
-plan = admiral.Plan(x.shape, x.dtype)    # for many transforms of one shape
-plan.forward(x, y)                       # into the memory of y
+x = np.random.default_rng(0).random((100, 512))
+
+y = admiral.rfft(x)  # the same as numpy.fft.rfft(x)
+z = admiral.irfft(y)
+
+plan = admiral.Plan(x.shape, x.dtype, axes=1)
+plan.forward(x, y)   # writes the result to y
+plan.inverse(y, z)
 ```
 
-- **Works with numpy.** The function names, the arguments and the results are those of `numpy.fft`. The cosine and sine transforms are those of `scipy.fft`. `complex64` stays `complex64`. Slices, Fortran order, transposed arrays and memory maps work as they are.
-- **One-off calls.** On one core of a Xeon w5-3435X, 16 test cases run 1.3 to 12 times faster than `numpy.fft` 2.6.0, and 1.4 to 10 times faster than `scipy.fft` 1.18.1.
-- **Repeated calls.** A plan transforms 16 points in 0.06 µs, against 0.37 µs for a one-off call. There are no wisdom files.
-- **Any size.** Primes do not fall back to an `O(n^2)` method. The tests compare the results with `long double` references.
-- **Threads.** Large transforms use several threads. Free-threaded Python works.
+Transforms can have any size, including large primes, and any number of dimensions.
+Single precision input gives single precision results.
+Large transforms use several threads.
 
-Wheels: Python 3.10 to 3.15, 3.14t and 3.15t, on Linux (x86_64, arm64; glibc and musl), macOS (arm64, x86_64) and Windows x86_64. The module needs numpy 1.25 or newer.
+## Performance
 
-The [Python API](https://diamondinoia.com/admiral/python-api.html) lists all arguments.
-The [examples](https://github.com/DiamonDinoia/admiral/tree/master/examples/python) are complete programs.
+We compared 16 transforms on one core of a Xeon w5-3435X.
+They were 1.3 to 12 times faster than with `numpy.fft` 2.6.0, and 1.4 to 10 times faster than with `scipy.fft` 1.18.1.
+Executing a plan of 16 points takes 0.06 µs, and calling `admiral.fft` for the same array takes 0.32 µs.
+
+## Requirements
+
+The module needs NumPy 1.25 or later.
+There are binary packages for Python 3.10 to 3.15, including the free-threaded builds of 3.14 and 3.15, on Linux (x86-64 and arm64, glibc and musl), macOS (x86-64 and arm64) and Windows (x86-64).
+
+## Documentation
+
+The functions are described in the [manual](https://diamondinoia.com/admiral/python-api.html).
+The directory [examples/python](https://github.com/DiamonDinoia/admiral/tree/master/examples/python) contains complete programs.

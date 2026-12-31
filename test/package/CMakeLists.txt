@@ -32,7 +32,9 @@ elseif(ADM_PACKAGE_ROUTE STREQUAL "subdir")
 elseif(ADM_PACKAGE_ROUTE MATCHES "^fetch_")
     # [doc:fetchcontent]
     include(FetchContent)
-    FetchContent_Declare(admiral GIT_REPOSITORY https://github.com/DiamonDinoia/admiral.git GIT_TAG master)
+    FetchContent_Declare(admiral
+        GIT_REPOSITORY https://github.com/DiamonDinoia/admiral.git
+        GIT_TAG master)
     FetchContent_MakeAvailable(admiral)
     # [doc:fetchcontent-end]
 elseif(ADM_PACKAGE_ROUTE STREQUAL "cpm")

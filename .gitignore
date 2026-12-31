@@ -74,6 +74,7 @@ _deps/
 Thumbs.db
 
 docs/_build/
+docs/generated/
 report/
 
 # Knowledge-graph artifacts (generated, never committed)

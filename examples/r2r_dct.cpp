@@ -6,24 +6,33 @@
 #include <vector>
 
 int main() {
+    // [doc:dct]
     const std::size_t n = 256;
-    std::vector<double> in(n), out(n);
-    for (std::size_t i = 0; i < n; ++i) in[i] = std::cos(0.05 * double(i));
-    const auto input = in;
+    std::vector<double> x(n), y(n);
+    admiral::plan_r2r<double> dct(n, admiral::r2r_kind::dct2);
 
-    admiral::plan_r2r<double> dct2(n, admiral::r2r_kind::dct2);
-    dct2.forward(in, out);
-    dct2.inverse(out, in, 1.0 / double(2 * n));
+    for (std::size_t j = 0; j < n; ++j)
+        x[j] = std::cos(0.05 * double(j));
 
+    dct.forward(x, y);
+    dct.inverse(y, y, 1.0 / double(2 * n));
+    // [doc:dct-end]
     double err = 0;
-    for (std::size_t i = 0; i < n; ++i) err = std::max(err, std::abs(in[i] - input[i]));
+    for (std::size_t j = 0; j < n; ++j) err = std::max(err, std::abs(x[j] - y[j]));
+
+    // [doc:dct-axis]
+    const std::size_t rows = 8, cols = 5;
+    std::vector<double> a(rows * n * cols, 1.0);
+    admiral::plan_r2r<double> middle(n, admiral::r2r_kind::dct2, rows, {}, cols);
+
+    middle.forward(a, a);
+    // [doc:dct-axis-end]
+    for (std::size_t i = 0; i < a.size(); ++i)
+        err = std::max(err, std::abs(a[i] - (i / cols % n == 0 ? double(2 * n) : 0.0)));
+
     if (err > 1e-11) {
-        std::fprintf(stderr, "r2r round trip failed: err=%g\n", err);
+        std::fprintf(stderr, "cosine transforms failed: err=%g\n", err);
         return 1;
     }
-
-    admiral::plan_r2r<double> batched(n, admiral::r2r_kind::dct2, 8);
-    std::vector<double> block(8 * n, 1.0), bout(8 * n);
-    batched.forward(block, bout);
     return 0;
 }

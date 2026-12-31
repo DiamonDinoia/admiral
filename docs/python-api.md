@@ -1,88 +1,14 @@
-# Python API
+# Python module
 
-The module `admiral` transforms numpy arrays. The engine reads and writes the memory of the arrays.
-The section "Copies" lists the cases that need extra memory.
+The module `admiral` computes discrete Fourier, cosine and sine transforms of NumPy arrays.
+[Installation](install.md#python-module) explains how to install it.
 
-## Install
+The functions for Fourier transforms have the same names, arguments and results as those of `numpy.fft`, and the functions for cosine and sine transforms follow `scipy.fft`.
+The class `Plan` is intended for repeated transforms of arrays with the same shape.
 
-The wheels need Python 3.10 or newer on Linux (x86-64, arm64; glibc and musl), macOS (arm64, x86-64) or Windows (x86-64). The arm64 macOS wheel has one engine. Each other wheel selects the engine for the CPU at run time.
+## Basic usage
 
-```bash
-pip install pyadmiral
-```
-
-This command builds the module from the source tree. It needs a compiler from [Install and use](install.md).
-
-```bash
-pip install .
-```
-
-That module targets the CPU of the build machine.
-This command makes a module that selects the engine for the CPU at run time:
-
-```bash
-pip install . -C cmake.define.ADM_TARGET_ARCH=x86-64 -C cmake.define.ADM_DISPATCH=ON
-```
-
-## Plan
-
-A plan holds one transform. Use it when a shape repeats.
-
-```{literalinclude} ../examples/python/api.py
-:start-after: [doc:plan]
-:end-before: [doc:plan-end]
-:language: python
-```
-
-`admiral.Plan(shape, dtype, *, axes=None, nthreads=0, effort='estimate', pin_threads=False)`
-
-| Argument | Meaning |
-|----------|---------|
-| `shape` | Shape of the array before `forward`, with the batch dimensions. |
-| `dtype` | dtype of the array before `forward`: `float32`, `float64`, `longdouble` or the complex type of one of them. A real dtype gives a real transform. |
-| `axes` | The axes to transform. The default is all axes. The spectrum of a real transform has `n // 2 + 1` points on the last one in this list. |
-| `nthreads` | `0` selects the threads from the size. `1` runs serially. |
-| `effort` | `'fast'` makes the plan in the shortest time. `'measure'` also times the close candidates. |
-| `pin_threads` | Binds each thread to a CPU. |
-
-| Method | Meaning |
-|--------|---------|
-| `forward(x, out=None, fct=None)` | Transforms `x` into `out` and returns `out`. `fct` multiplies the result. Its default is 1. |
-| `inverse(x, out=None, fct=None, *, overwrite_x=False)` | Inverse transform. The default `fct` is 1 divided by the number of points, so `inverse(forward(x))` gives `x`. |
-
-A plan has the attributes `shape`, `dtype`, `axes`, `spectrum_shape` and `spectrum_dtype`.
-A plan accepts arrays of any strides. The first call with new strides takes more time than the next ones. A plan keeps the last two layouts.
-Without `out`, the result is a new array. With `out=x`, a complex transform runs in place.
-The data of a new array of 32 KiB or more starts on a cache line. A complex transform of several axes takes up to 1.3 times longer in an `out` that does not.
-
-## Real transforms
-
-```{literalinclude} ../examples/python/api.py
-:start-after: [doc:real]
-:end-before: [doc:real-end]
-:language: python
-```
-
-A real transform also runs in place. The real array and the spectrum must start at the same address.
-The last transformed axis must be contiguous in both arrays. The strides of the other axes must be equal.
-
-```{literalinclude} ../examples/python/api.py
-:start-after: [doc:real-in-place]
-:end-before: [doc:real-in-place-end]
-:language: python
-```
-
-## Functions
-
-The Fourier transforms have the names and the first arguments of `numpy.fft`. The cosine and sine transforms have those of `scipy.fft`.
-
-| Functions | Arguments | Transform |
-|-----------|-----------|-----------|
-| `fft`, `ifft`, `rfft`, `irfft`, `hfft`, `ihfft` | `x, n=None, axis=-1, norm=None` | One axis |
-| `fft2`, `ifft2`, `rfft2`, `irfft2` | `x, s=None, axes=(-2, -1), norm=None` | Two axes |
-| `fftn`, `ifftn`, `rfftn`, `irfftn` | `x, s=None, axes=None, norm=None` | The `axes`, or all |
-| `dct`, `idct`, `dst`, `idst` | `x, type=2, n=None, axis=-1, norm=None` | One axis |
-| `dctn`, `idctn`, `dstn`, `idstn` | `x, type=2, s=None, axes=None, norm=None` | The `axes`, or all |
+For a single transform, call one of the functions.
 
 ```{literalinclude} ../examples/python/api.py
 :start-after: [doc:functions]
@@ -90,54 +16,186 @@ The Fourier transforms have the names and the first arguments of `numpy.fft`. Th
 :language: python
 ```
 
-Each function also takes the keywords `out`, `nthreads` and `overwrite_x`.
-`n` or `s` gives the length of each transformed axis. The function cuts a longer axis and pads a shorter one with zeros.
-`next_fast_len(target)` gives the next length that has a fast transform. Set `real=True` for the length of a real transform.
+If you transform many arrays of the same shape and type, create a plan and execute it for each array.
+The plan can write the result to an existing array, including the input array itself.
 
-The cosine and sine transforms have the types 1 to 4, for real arrays in single or double precision. They have no `Plan`.
-`norm="ortho"` makes each of them orthogonal.
+```{literalinclude} ../examples/python/api.py
+:start-after: [doc:plan]
+:end-before: [doc:plan-end]
+:language: python
+```
 
-`complex64` and `float32` stay in single precision. `float16` gives single precision, and integers give double precision.
-`x` can be a list or any other object that `numpy.asarray` accepts. A `Plan` takes only arrays of its own dtype and shape.
+A plan for a real data type computes real transforms.
 
-The module keeps the last plans of these calls and their threads, for the next call with the same shape, dtype,
-axes and `nthreads`. It keeps four plans at most, for 32 MiB of arrays in total. A `Plan` has no such limits.
-Each thread also keeps up to 64 MiB of work memory for its next transform. The thread frees it when it ends.
+```{literalinclude} ../examples/python/api.py
+:start-after: [doc:real]
+:end-before: [doc:real-end]
+:language: python
+```
+
+## Standard FFTs
+
+```{eval-rst}
+.. currentmodule:: admiral
+.. autosummary::
+   :toctree: generated/
+
+   fft
+   ifft
+   fft2
+   ifft2
+   fftn
+   ifftn
+```
+
+## Real FFTs
+
+```{eval-rst}
+.. currentmodule:: admiral
+.. autosummary::
+   :toctree: generated/
+
+   rfft
+   irfft
+   rfft2
+   irfft2
+   rfftn
+   irfftn
+```
+
+## Hermitian FFTs
+
+```{eval-rst}
+.. currentmodule:: admiral
+.. autosummary::
+   :toctree: generated/
+
+   hfft
+   ihfft
+```
+
+## Discrete cosine and sine transforms
+
+```{eval-rst}
+.. currentmodule:: admiral
+.. autosummary::
+   :toctree: generated/
+
+   dct
+   idct
+   dctn
+   idctn
+   dst
+   idst
+   dstn
+   idstn
+```
+
+## Plans
+
+```{eval-rst}
+.. currentmodule:: admiral
+.. autoclass:: Plan
+   :members:
+```
+
+## Helper routines
+
+```{eval-rst}
+.. currentmodule:: admiral
+.. autosummary::
+   :toctree: generated/
+
+   next_fast_len
+```
+
+The module has no equivalent of `fftfreq`, `rfftfreq`, `fftshift` and `ifftshift`.
+The functions of `numpy.fft` with these names also work with the results of Admiral.
+
+## Type promotion
+
+The precision of the result follows that of the input.
+
+| Input | Calculation and result |
+|-------|------------------------|
+| `float16`, `float32`, `complex64` | single precision |
+| `float64`, `complex128`, integers and `bool` | double precision |
+| `longdouble`, `clongdouble` | extended precision |
+
+The cosine and sine transforms do not support extended precision.
+The functions accept any object that `numpy.asarray` converts to an array.
+A plan accepts only arrays with its own shape and data type, and raises an exception for all others.
+
+## Normalization
+
+By default, the forward transforms are not scaled and the inverse transforms are divided by the number of points.
+The argument `norm` of the functions changes this.
+It can be `"backward"` (the default), `"ortho"` or `"forward"`, as in `numpy.fft`.
+
+A plan has the argument `fct` instead.
+It is the factor by which the result is multiplied, and it can have any value.
+
+## Output arrays and in-place transforms
+
+All functions, and both methods of a plan, have an argument `out` for the array that receives the result.
+It must have the shape and the data type of the result, and it must be writable, aligned and in native byte order.
+The strides are arbitrary.
+
+A complex transform is computed in place if `out` is the input array.
+More generally, the input and the output can share memory only if they start at the same address and have the same strides.
+
+A real transform can also be computed in place, but it needs an array with room for the spectrum.
+The last transformed axis must be contiguous in both arrays, and the strides of the other axes must be the same.
+
+```{literalinclude} ../examples/python/api.py
+:start-after: [doc:real-in-place]
+:end-before: [doc:real-in-place-end]
+:language: python
+```
+
+## Memory use
+
+Complex transforms work directly on the memory of the arrays, whatever their strides are.
+Additional memory is needed in the following cases.
+
+* If the function has to pad or convert the input, it makes a copy. Complex transforms use the output array for this and need no additional memory. `hfft` always copies its input.
+* The inverse real transforms over two or more axes use the spectrum as workspace. They make a copy of it, unless `overwrite_x` is True or the transform is in place.
+* Real, cosine and sine transforms over an axis that is not contiguous use a buffer of about 128 KiB for each thread. Real transforms in place use the same buffer.
+* A stride that is negative, or that is not a multiple of the size of an element, needs a buffer for one line of the array.
+
+The module keeps the plans of the last four function calls, provided that their arrays have no more than 32 MiB in total.
+Each thread also keeps up to 64 MiB of workspace until it ends.
+
+A new array of 32 KiB or more is aligned to a cache line.
+If you allocate the output of a complex transform over several axes yourself, align it as well, because the transform can otherwise take up to 1.3 times longer.
+
+## Multi-threading
+
+Transforms with $2^{15}$ or more points use several threads by default.
+The argument `nthreads` sets the number, and a value of 1 disables multi-threading.
+A real transform of a single line always runs on one thread, and so do complex transforms of single lines for some lengths.
+
+The global interpreter lock is released during transforms of 1024 or more elements, so other Python threads can run at the same time.
+They can also share a plan.
+If `k` Python threads call the module at the same time, set `nthreads` to the number of processors divided by `k`.
+Each call would otherwise use all the processors.
+
+The module supports the free-threaded builds of Python.
+Plans can still be used in the child process after `os.fork()`.
+The threads of a plan do not follow later changes made with `os.sched_setaffinity`.
 
 ## Examples
 
-These programs are in [examples/python](https://github.com/DiamonDinoia/admiral/tree/master/examples/python).
+The directory [examples/python](https://github.com/DiamonDinoia/admiral/tree/master/examples/python) contains complete programs.
 
-| Program | Shows |
-|---------|-------|
-| `spectrogram.py` | Real transforms of overlapping frames, without a copy of a frame |
-| `blur.py` | A filter on images, in one buffer |
-| `poisson.py` | A 3-D partial differential equation |
-| `threads.py` | One plan in several Python threads |
-| `api.py` | The code on this page |
+* `spectrogram.py` computes a spectrogram from overlapping frames of a signal without copying the frames.
+* `blur.py` applies a filter to a set of images in place.
+* `poisson.py` solves the Poisson equation in three dimensions.
+* `threads.py` executes one plan in several Python threads.
+* `api.py` contains the examples of this chapter.
+
+The Poisson solver is reproduced here.
 
 ```{literalinclude} ../examples/python/poisson.py
 :language: python
 ```
-
-## Copies
-
-A complex transform copies no array. These transforms use extra memory:
-
-- A function copies `x` if it pads or converts `x`: `fft`, `ifft` and their variants copy a complex `x` into the result, and the other transforms use a temporary array. `hfft` always does.
-- `fft`, `ifft` and their variants do not convert a real `x` to complex. They run the real transform in the result and fill the other half.
-- A real inverse of two axes or more works inside the spectrum. It makes one copy of `x`, unless `overwrite_x` is true or the transform runs in place. A `longdouble` inverse of one axis does the same.
-- A real transform of an axis that is not contiguous goes through a buffer of about 128 KiB for each thread. A real transform in place does the same.
-- A cosine or sine transform works in the result. An axis that is not contiguous goes through a buffer of about 128 KiB for each thread.
-- An axis goes through a buffer of one line if its stride is negative or not a multiple of the item size. Strided `longdouble` lines do the same.
-
-## Threads
-
-Threads start at 2^15 points. One real line runs on one thread, and so do complex lines of some lengths.
-A call releases the GIL for arrays of 1024 elements or more.
-A later `os.sched_setaffinity` does not move the threads of a plan.
-Several Python threads can use one plan at the same time.
-One-off calls and separate plans in several Python threads do not divide the CPUs among them.
-With `k` such threads, set `nthreads` to the number of CPUs divided by `k`.
-The module also runs on free-threaded Python and does not enable the GIL there.
-A plan works in the child after `os.fork()`. `pickle` and `copy` make a new plan with the same arguments.

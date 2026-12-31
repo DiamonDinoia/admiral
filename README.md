@@ -4,65 +4,87 @@
 [![Docs](https://github.com/DiamonDinoia/admiral/actions/workflows/docs.yml/badge.svg?branch=master)](https://diamondinoia.com/admiral/)
 [![codecov](https://codecov.io/gh/DiamonDinoia/admiral/graph/badge.svg)](https://codecov.io/gh/DiamonDinoia/admiral)
 
-A C++20 FFT library, buildable at C++17. It has complex and real transforms of any size, in 1-D and N-D, for `float`, `double` and `long double`, with optional multithreading. One compiled engine serves four interfaces: C++, C, Python and a drop-in FFTW subset.
+Admiral is a C++ library for computing discrete Fourier transforms (DFTs) of complex and real data, and discrete cosine and sine transforms.
+It provides:
 
-- Any size and rank. Compiled codelets cover sizes 2 to 64, and 65, 85, 100, 120, 143 and 360. Sanitizer builds compile only 2 to 16 and 45. Primes and awkward composites use the same engine as powers of two.
-- Each plan picks its route. `effort::estimate` uses a cost model. A serial plan above 2 MiB of complex f64 data (4 MiB for f32) also runs a timing probe, once per process. The probe answer picks the large route up to 32 MiB (64 MiB for f32). `effort::measure` also times the close candidates at plan time. There are no wisdom files.
-- FFTW code recompiles against `<admiral/fftw3.h>` with the same calls and flags.
-- Plans run serially below 2^15 elements. With `nthreads = 0`, the pool width grows with the transform size.
+- complex and real transforms in any number of dimensions
+- cosine and sine transforms of types I to IV
+- transforms of any size in O(n log n) operations, including large primes
+- single, double and long double precision
+- SIMD instructions and multi-threading
+- interfaces for C++, C and Python, and a library that implements part of the FFTW 3 interface
 
-## Quick start
+The manual is at <https://diamondinoia.com/admiral/>.
+
+## Usage
+
+### C++
+
+The following code computes the transform of `n` complex numbers and then transforms the result back.
+The header is `<admiral/admiral.hpp>`.
 
 ```cpp
-#include <admiral/admiral.hpp>
+const std::size_t n = 1024;
+std::vector<std::complex<double>> x(n), y(n);
+admiral::plan<double> p(n);
 
-#include <complex>
-#include <vector>
+for (std::size_t j = 0; j < n; ++j)
+    x[j] = {std::cos(0.1 * double(j)), 0.0};
 
-int main() {
-    std::vector<std::complex<double>> x(1024, {1, 0});
-    admiral::forward<double>(x, x);   // one-shot, in place
-
-    admiral::plan<double> p(x.size());
-    p.forward(x);   // a plan keeps its route
-}
+p.forward(x.data(), y.data());
+p.inverse(y, 1.0 / double(n));
 ```
 
-A one-shot plans and frees on every call. A `plan` is faster when a size repeats.
+Transforms are unnormalized, and the last argument of `forward` and `inverse` is a scale factor for the result.
+The [tutorial](https://diamondinoia.com/admiral/tutorial.html) continues with multi-dimensional, real, cosine and sine transforms.
 
-```bash
-cmake --preset release           # benchmarks on, tests off
-cmake --build --preset release
-ctest --test-dir build/release   # runs the examples
-```
+### Python
 
-The `dev` preset builds the tests instead of the benchmarks. `ctest --preset dev` runs them.
-From Python, `pip install pyadmiral` installs a module that transforms numpy arrays in their own memory:
+The functions have the same names and arguments as those of `numpy.fft` and `scipy.fft`.
+A plan is faster if you transform many arrays of the same shape.
 
 ```python
-import admiral
 import numpy as np
 
-x = np.ones((100, 1024), np.complex64)
+import admiral
+
+x = np.random.default_rng(0).random((100, 512))
+
+y = admiral.rfft(x)  # the same as numpy.fft.rfft(x)
+z = admiral.irfft(y)
+
 plan = admiral.Plan(x.shape, x.dtype, axes=1)
-plan.forward(x, x)       # in place
-y = admiral.ifft(x)      # one-shot, into a new array
+plan.forward(x, y)   # writes the result to y
+plan.inverse(y, z)
 ```
 
-[docs/python-api.md](docs/python-api.md) lists the Python API.
+The directory [examples](examples/) contains complete programs for all the interfaces.
 
-Data is contiguous row-major, last axis fastest. In C++, `forward` and `inverse` multiply the result by `fct`, which is 1 by default. For a round trip, give `1.0 / n` to the inverse. The C API inverse divides by the element count.
+## Installation
 
-[examples/](examples/) has runnable programs for real transforms, DCT and DST, per-axis and strided transforms, C and the FFTW drop-in. [docs/cpp-api.md](docs/cpp-api.md) lists the C++ API and [docs/fftw.md](docs/fftw.md) lists what the FFTW shim implements. <https://diamondinoia.com/admiral/> renders the docs.
+The Python module is available from PyPI.
 
-## Requirements
+```bash
+pip install pyadmiral
+```
 
-CMake 3.25 or newer and a C++20 compiler. [docs/install.md](docs/install.md) lists the supported compilers. [docs/build-options.md](docs/build-options.md) lists the CMake options, including `ADM_CXX_STANDARD=17` and `ADM_TARGET_ARCH`.
+The C++ library requires CMake 3.25 or later and a C++20 compiler.
+C++17 is also possible, see [Build options](docs/build-options.md).
+CMake downloads the dependencies, which are xsimd, poet and snmalloc.
+The following commands build the library and install it in `$PREFIX`.
 
-- CPM fetches xsimd, poet and snmalloc. These are the only dependencies of the library. Catch2 (`ADM_BUILD_TESTS`) and ducc0 with nanobench (`ADM_BUILD_BENCHMARKS`) are for the tests and the benchmarks.
-- The default `-march=native` makes binaries that may not run on other machines.
-- At C++17, the `{.nthreads = 8}` form of `options` is a compiler extension in GCC and Clang. Other compilers need the fields in order.
-- If ninja fails with `fatal: unknown placeholder`, run `unset NINJA_STATUS`.
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib \
+      -DADM_BUILD_TESTS=OFF -DADM_BUILD_BENCHMARKS=OFF -DADM_BUILD_EXAMPLES=OFF
+cmake --build build --config Release
+cmake --install build --prefix "$PREFIX" --config Release
+```
+
+Your own CMake project can then use `find_package(admiral)` and link with `admiral::admiral`.
+[Installation](docs/install.md) describes the other CMake targets and how to include Admiral with FetchContent or CPM.
+
+By default the library is compiled for the processor of the build machine and may not run on other machines.
+Set the option `ADM_TARGET_ARCH` to change this.
 
 ## Warning
 
@@ -89,42 +111,26 @@ Use a recent compiler if you don't want to leave performance on the table.
 
 ## Performance
 
-Measured on a Xeon w5-3435X (16 physical cores, AVX-512, `-march=native`). Speedup is the reference time divided by the Admiral time, so a value above 1 means Admiral is faster. [benchmark/](benchmark/README.md) shows how to rerun the measurement.
+The following table compares Admiral with ducc0 (commit `3b3e09c`) on a Xeon w5-3435X with 16 physical cores and AVX-512.
+The numbers are the time of ducc0 divided by the time of Admiral for out-of-place forward transforms, as geometric means over the shapes.
 
-Against ducc0 (`3b3e09c`), over 11 N-D shapes per precision, geometric mean of the forward transform out of place:
+| Shapes | Precision | 1 thread | 16 threads |
+|--------|-----------|----------|------------|
+| 8 shapes in 2-D | double | 1.54 | 1.49 |
+| | single | 1.36 | 1.47 |
+| 3 shapes in 3-D and 4-D | double | 1.87 | 1.97 |
+| | single | 1.83 | 2.29 |
 
-| | 1 thread | 16 threads |
-|-|----------|------------|
-| 2-D (8 shapes) | 1.54× (f64), 1.36× (f32) | 1.49× / 1.47× |
-| 3-D and 4-D (3 shapes) | 1.87× (f64), 1.83× (f32) | 1.97× / 2.29× |
+With one thread, Admiral is faster than ducc0 for all of these shapes, and the smallest ratio is 1.06 (1024 by 1024 in single precision).
+With 16 threads, a forward transform followed by an in-place inverse transform gives ratios between 0.87 and 3.1.
+ducc0 is faster in this case for 512 by 512 and 1024 by 1024, and in double precision also for 64 by 64 by 64 and 1024 by 64.
 
-On 1 thread, no shape is slower than ducc0. The least speedup is 1.06× (f32, 1024×1024). On 16 threads, a forward transform followed by an in-place backward transform runs at 0.87× to 3.1× the speed of ducc0. The shapes below 1 are 512×512 and 1024×1024, and for f64 also 64×64×64 and 1024×64.
-
-1-D threading starts at 2^15 elements.
-
-## Interfaces
-
-| Interface | Header | Link |
-|-----------|--------|------|
-| C++ | `<admiral/admiral.hpp>` | `admiral::admiral` or `admiral::admiral_static` |
-| C | `<admiral/admiral.h>` | `admiral::admiral_c` or `admiral::admiral_c_static` |
-| FFTW | `<admiral/fftw3.h>` | `admiral::fftw` or `admiral::fftw_static` |
-| Python | `import admiral` | `pip install pyadmiral` |
-
-[docs/install.md](docs/install.md) shows how to install the library and link it from CMake.
-
-- The C++ header declares the engine. It includes no SIMD header, only small Admiral headers and the standard library.
-- The C++ API ships for `std::complex<float>`, `std::complex<double>` and `std::complex<long double>`. `axis_plan`, `strides_plan` and `plan_r2r` support `float` and `double` only.
-- On a host with an x87 80-bit `long double` and FMA, `long double` transforms run a double-double engine on SIMD doubles. Other targets run a scalar backend.
-- The C++17 and C++20 builds are not link-compatible. Every span in the API is `admiral::span`: `std::span` at C++20 and a polyfill of the same shape at C++17.
-- The static archives are C++ behind a C API. A C-only project that links one must enable C++: `project(app C CXX)`.
+[benchmark/README.md](benchmark/README.md) explains how to run the measurements.
 
 ## License
 
-BSD 3-Clause Attribution License (SPDX `BSD-3-Clause-Attribution`), see
-[LICENSE](LICENSE). Permissive, with an attribution clause: redistributions must
-retain the acknowledgment naming the Admiral FFT library. See also
-[NOTICE](NOTICE).
+Admiral is distributed under the BSD 3-Clause Attribution License (SPDX identifier `BSD-3-Clause-Attribution`), see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Redistributions must retain the acknowledgment that names the Admiral FFT library.
 
 ## Why the name
 

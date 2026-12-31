@@ -12,10 +12,12 @@ int main() {
     for (std::size_t i = 0; i < src.size(); ++i)
         src[i] = {std::sin(0.3 * double(i)), std::cos(0.7 * double(i) + 1.0)};
 
-    admiral::strides_plan<double> columns(rows, cols,
-                                          cols, 1,
-                                          1, rows);
+    // [doc:strides]
+    admiral::strides_plan<double> columns(rows, cols, // cols transforms of rows points
+                                          cols, 1,    // stride and distance in src
+                                          1, rows);   // stride and distance in dst
     columns.forward(src.data(), dst.data());
+    // [doc:strides-end]
 
     admiral::plan<double> ref({rows});
     std::vector<std::complex<double>> line(rows);

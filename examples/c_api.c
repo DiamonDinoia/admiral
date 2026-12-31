@@ -6,22 +6,26 @@
 #include <stdlib.h>
 
 int main(void) {
-    adm_plan plan;
-    adm_complex data[1024];
+    /* [doc:c] */
     const size_t n = 1024;
-    if (adm_plan_nd(&plan, &n, 1, NULL) != ADM_SUCCESS) { /* NULL = defaults */
-        fprintf(stderr, "plan failed: %s\n", adm_plan_error_message(plan));
-        adm_plan_destroy(plan);                                    /* failure handle is still owned */
+    adm_complex data[1024];
+    adm_plan plan;
+
+    if (adm_plan_nd(&plan, &n, 1, NULL) != ADM_SUCCESS) {
+        fprintf(stderr, "%s\n", adm_plan_error_message(plan));
+        adm_plan_destroy(plan);
         return 1;
     }
 
-    for (size_t i = 0; i < 1024; ++i) {
-        data[i].real = sin(0.01 * (double)i);
-        data[i].imag = 0.0;
+    for (size_t j = 0; j < n; ++j) {
+        data[j].real = sin(0.01 * (double)j);
+        data[j].imag = 0.0;
     }
+
     if (adm_plan_execute_forward(plan, data) != ADM_SUCCESS) return 1;
-    if (adm_plan_execute_inverse(plan, data) != ADM_SUCCESS) return 1;  /* divides by 1024 */
+    if (adm_plan_execute_inverse(plan, data) != ADM_SUCCESS) return 1;
     adm_plan_destroy(plan);
+    /* [doc:c-end] */
 
     double err = 0;
     for (size_t i = 0; i < 1024; ++i) {

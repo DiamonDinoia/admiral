@@ -2,6 +2,7 @@
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "utils/page_end.hpp"
 #include "utils/reference.hpp"
 
 #include <admiral/detail/codelet.hpp>
@@ -188,20 +189,22 @@ namespace {
 // fully static block loop per size. Nothing else in the tree reaches either arm, so this is the
 // check on both. The single-line leaf is the reference, itself checked against the reference DFT
 // above, and the guard value in the padding fails the case if a block writes past its own columns.
+// The arrays end at a page without access, so a block that reads or writes past them faults.
 template<typename T, bool Forward>
 void check_many(std::size_t N, std::size_t nlines, std::size_t stride, T fct) {
     REQUIRE(stride >= N);
     const std::complex<T> guard(T(-9), T(7));
-    const auto x = make_input<T>(nlines * stride, 0x5EEDu);
+    const auto in = make_input<T>(nlines * stride, 0x5EEDu);
+    const page_end_vector<std::complex<T>> x(in.begin(), in.end());
 
     std::vector<std::complex<T>> want(nlines * stride, guard);
-    std::vector<std::complex<T>> line(N);
+    page_end_vector<std::complex<T>> line(N);
     for (std::size_t r = 0; r < nlines; ++r) {
         codelet_dispatch<T, Forward>(x.data() + r * stride, line.data(), N);
         for (std::size_t k = 0; k < N; ++k) want[r * stride + k] = line[k] * fct;
     }
 
-    std::vector<std::complex<T>> oop(nlines * stride, guard);
+    page_end_vector<std::complex<T>> oop(nlines * stride, guard);
     codelet_dispatch_many_oop<T, Forward>(x.data(), oop.data(), nlines, stride, stride, N, fct);
     require_close(oop, want, fft_tol<T>());
 

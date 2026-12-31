@@ -8,6 +8,7 @@
 #include "admiral/detail/simd_swizzle.hpp"
 #include "codelet_entry.hpp"
 
+#include <algorithm>
 #include <complex>
 #include <cstddef>
 
@@ -404,7 +405,8 @@ ADM_ALWAYS_INLINE void codelet_many_block(const T* ibase, T* obase, std::size_t 
             // and never an out-of-range read: the transpose puts the line index in the lane
             // index, so those lanes carry real finite input whose results are never stored.
             for (std::size_t l = 0; l < W; ++l) {
-                const std::size_t ll = !Partial || l < lines ? l : lines - 1;
+                // MSVC 19.44 evaluates !Partial wrongly in a generic lambda: no negation here.
+                const std::size_t ll = Partial ? std::min(l, lines - 1) : l;
                 aos_deinterleave_masked<(2 * cols > W), T>(ibase + ll * 2 * in_stride + 2 * j0,
                                                            rb[l], ib[l], aos_ct_masks<cols, T>{});
             }

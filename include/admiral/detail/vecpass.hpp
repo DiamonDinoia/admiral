@@ -381,6 +381,21 @@ ADM_ALWAYS_INLINE void rader_butterfly(const rader_tables<T>& rt, const lane_pla
         out(rt.gpow[q == 0 ? 0 : L - q], gr[q], gi[q]);
 }
 
+// An object and not a lambda: MSVC 14.44 refuses the constant of an outer generic lambda in a
+// lambda without captures.
+template<typename T, typename V, std::size_t IP>
+struct radix_butterfly {
+    template<typename Out>
+    void operator()(const strided_planes<V>& x, const Out& out) const {
+        V tr[IP], ti[IP];
+        poet::static_for<0, IP>([&](auto j) {
+            tr[j] = x.re[x.step * j];
+            ti[j] = x.im[x.step * j];
+        });
+        admiral::detail::dif_butterfly<T, IP, V>(tr, ti, out);
+    }
+};
+
 // Calls f with the butterfly of the pass pi. A butterfly reads all its inputs, then calls
 // out(k, re, im) for each output k.
 template<typename T, typename V, typename F>
@@ -396,19 +411,8 @@ void with_butterfly(const multipass_tables<T>& tab, const pass_info& pi, const l
             rader_butterfly<T, V>(tab.raders[pi.aux], conv, x, out);
         });
     } else {
-        poet::dispatch(
-            [&](const auto ip) {
-                constexpr std::size_t IP = ip;
-                f([](const strided_planes<V>& x, const auto& out) {
-                    V tr[IP], ti[IP];
-                    poet::static_for<0, IP>([&](auto j) {
-                        tr[j] = x.re[x.step * j];
-                        ti[j] = x.im[x.step * j];
-                    });
-                    admiral::detail::dif_butterfly<T, IP, V>(tr, ti, out);
-                });
-            },
-            poet::dispatch_param<admiral::detail::dif_radix_set>{pi.ip});
+        poet::dispatch([&](const auto ip) { f(radix_butterfly<T, V, ip>{}); },
+                       poet::dispatch_param<admiral::detail::dif_radix_set>{pi.ip});
     }
 }
 

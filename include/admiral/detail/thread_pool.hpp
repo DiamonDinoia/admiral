@@ -80,32 +80,13 @@ inline constexpr double kPerCallWorkerCyc = 27e3;
 
 #if ADM_THREADS
 
-[[nodiscard]] inline std::size_t allowed_physical_cores() {
-#if defined(__linux__)
-    cpu_set_t aff;
-    if (sched_getaffinity(0, sizeof(aff), &aff) == 0) {
-        cpu_set_t cores;
-        CPU_ZERO(&cores);
-        for (std::size_t cpu = 0; cpu < static_cast<std::size_t>(CPU_SETSIZE); ++cpu) {
-            if (!CPU_ISSET(cpu, &aff)) continue;
-            std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(cpu) +
-                            "/topology/thread_siblings_list");
-            long long first = -1;
-            if (!(f >> first) || first < 0 || first >= CPU_SETSIZE)
-                first = static_cast<long long>(cpu);
-            CPU_SET(static_cast<std::size_t>(first), &cores);
-        }
-        if (const int n = CPU_COUNT(&cores); n > 0) return static_cast<std::size_t>(n);
-    }
-#endif
-    const unsigned hc = std::thread::hardware_concurrency();
-    return hc == 0 ? 1 : hc;
-}
+// What the host reports, read once for each process, in src/host.cpp. Each engine tier would have
+// its own copy of a header static, and python/admiral.cpp could not read them all before a thread
+// runs without the GIL. A fork during such a read leaves the static locked in the child.
+[[nodiscard]] std::size_t allowed_physical_cores();
 
 [[nodiscard]] inline std::size_t resolve_nthreads(std::size_t n) {
-    if (n != 0) return n;
-    static const std::size_t auto_n = allowed_physical_cores();
-    return auto_n;
+    return n != 0 ? n : allowed_physical_cores();
 }
 
 // Calls f(id) for each id of a sysfs list ("0-2,5" visits 0, 1, 2 and 5). False when the list
@@ -146,67 +127,11 @@ struct pool_topo_row {
 // One row per allowed cpu, core_id missing => that cpu drops out (untrustworthy row, never
 // guessed). cores_per_socket() and options::pin_threads both key off this, so the tree walks
 // /sys/.../topology exactly once.
-[[nodiscard]] inline const std::vector<pool_topo_row>& topology_rows() {
-    static const std::vector<pool_topo_row> rows = [] {
-        std::vector<pool_topo_row> out;
-#if defined(__linux__)
-        cpu_set_t aff;
-        if (sched_getaffinity(0, sizeof(aff), &aff) == 0) {
-            for (std::size_t cpu = 0; cpu < static_cast<std::size_t>(CPU_SETSIZE); ++cpu) {
-                if (!CPU_ISSET(cpu, &aff)) continue;
-                const std::string dir =
-                    "/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/topology/";
-                long long core = -1;
-                if (!(std::ifstream(dir + "core_id") >> core)) continue;
-                long long pkg = 0;
-                std::ifstream(dir + "physical_package_id") >> pkg;
-                long long l3 = -1;
-                std::ifstream("/sys/devices/system/cpu/cpu" + std::to_string(cpu) +
-                              "/cache/index3/id") >> l3;
-                out.push_back({cpu, pkg, core, l3});
-            }
-        }
-        std::ifstream online("/sys/devices/system/node/online");
-        (void)cpulist_visit(online, [&](long long k) {
-            std::ifstream f("/sys/devices/system/node/node" + std::to_string(k) + "/cpulist");
-            (void)cpulist_visit(f, [&](long long cpu) {
-                for (pool_topo_row& r : out)
-                    if (static_cast<long long>(r.cpu) == cpu) r.node = k;
-            });
-        });
-#endif
-        return out;
-    }();
-    return rows;
-}
-
-[[nodiscard]] inline std::size_t cores_per_socket() {
-#if defined(__linux__)
-    static const std::size_t c0 = [] {
-        long long pkgs[64]{};
-        std::size_t np = 0;
-        for (const pool_topo_row& r : topology_rows()) {
-            bool seen = false;
-            for (std::size_t k = 0; k < np; ++k) seen |= pkgs[k] == r.socket;
-            if (!seen && np < 64) pkgs[np++] = r.socket;
-        }
-        return np > 0 ? std::max<std::size_t>(1, allowed_physical_cores() / np)
-                      : allowed_physical_cores();
-    }();
-    return c0;
-#else
-    return allowed_physical_cores();
-#endif
-}
-
+[[nodiscard]] const std::vector<pool_topo_row>& topology_rows();
+[[nodiscard]] std::size_t cores_per_socket();
 // Physical cores per socket of the host: the package of cpu 0 over its SMT siblings, whatever
 // the affinity mask. A mask keeps the host, and so its row of the wake table.
-[[nodiscard]] inline std::size_t host_cores_per_socket() {
-    const std::string t = "/sys/devices/system/cpu/cpu0/topology/";
-    std::ifstream pkg_f(t + "package_cpus_list"), smt_f(t + "thread_siblings_list");
-    const std::size_t pkg = cpulist_count(pkg_f), smt = cpulist_count(smt_f);
-    return pkg != 0 && smt != 0 ? pkg / smt : cores_per_socket();
-}
+[[nodiscard]] std::size_t host_cores_per_socket();
 
 // One pin per physical core: the lowest cpu of each (socket, core) pair (siblings collapse),
 // ordered socket-major then cpu-ascending.
@@ -231,10 +156,7 @@ struct pool_topo_row {
 }
 
 // Empty on an unreadable topology or off Linux.
-[[nodiscard]] inline const std::vector<std::size_t>& pool_pin_cpus() {
-    static const std::vector<std::size_t> pins = pool_pin_list(topology_rows());
-    return pins;
-}
+[[nodiscard]] const std::vector<std::size_t>& pool_pin_cpus();
 
 // The allowed rows that share the `key` of cpu `me` (its L3 or its NUMA node): cores counts their
 // physical cores, cpus holds `me` and the first row cpu of each other core. cores is 0 when the
@@ -656,9 +578,9 @@ struct wake_family_row {
     if (total < kThreadMinElems || dispatch_k == 0)
         return 1;
     if (priced_bytes != 0 && !per_call_pool_pays(priced_bytes)) return 1;
-    static const std::size_t P = resolve_nthreads(0);
-    static const std::size_t C0 = cores_per_socket();
-    static const wake_family_row& fam = wake_family_for(P, host_cores_per_socket());
+    const std::size_t P = resolve_nthreads(0);
+    const std::size_t C0 = cores_per_socket();
+    const wake_family_row& fam = wake_family_for(P, host_cores_per_socket());
     const std::size_t Pmax = priced_bytes != 0 ? per_call_pool_cap(priced_bytes, P) : P;
     // dhat_cyc clamps the gap to the longest gap of the table. The value is finite:
     // -ffinite-math-only makes an infinity undefined.

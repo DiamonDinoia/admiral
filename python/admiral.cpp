@@ -527,6 +527,7 @@ void read_machine(const admiral::options& opts) {
         return;
     (void)admiral::detail::resolve_nthreads(0);
     (void)admiral::detail::cores_per_socket();
+    (void)admiral::detail::host_cores_per_socket();
     (void)admiral::detail::pool_pin_cpus();
 }
 

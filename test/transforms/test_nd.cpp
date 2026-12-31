@@ -588,7 +588,7 @@ std::vector<std::size_t> grow_leading_dim(std::vector<std::size_t> shape) {
 
 // 128x64x64 and 256x64x32 run the plane-fused chain: the last two axes (4096 and 2048 complex
 // elements) sit far under any real L2, and the full array (4 MiB fp32, 8 MiB fp64) sits over it
-// at both this host's reported L2 and the 262144 valgrind reports in place of it (cache.hpp's
+// at both this host's reported L2 and the 262144 valgrind reports in place of it (host.cpp's
 // sysconf read differs there). The REQUIRE loop below checks both bounds at both those L2 values
 // directly, rather than trusting a claimed window in prose. The chain is gated on a null pool,
 // so the plan must be forced serial: at auto width both shapes cross the threading gate on a

@@ -49,7 +49,7 @@ static const pin_view& view() {
     std::abort();
 }
 
-// musl and Emscripten have no cache names (as in include/admiral/detail/cache.hpp): there the
+// musl and Emscripten have no cache names (as in src/host.cpp): there the
 // planner keeps its fallback sizes and the pin answers nothing.
 PIN_EXPORT long sysconf(int name) {
     switch (name) {

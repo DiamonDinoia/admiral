@@ -177,11 +177,11 @@ endfunction()
 if(ADM_DISPATCH)
     adm_add_engine(admiral_engine
         ${ADM_TIER_SOURCES} ${ADM_API_SOURCES} api.cpp errors.cpp scratch_alloc.cpp
-        large_route_probe.cpp pool_state.cpp twiddle_circle.cpp)
+        large_route_probe.cpp pool_state.cpp host.cpp twiddle_circle.cpp)
     target_compile_definitions(admiral_engine PRIVATE ADM_DISPATCH)
 else()
     adm_add_engine(admiral_engine ${ADM_TIER_SOURCES} scratch_alloc.cpp large_route_probe.cpp
-                   pool_state.cpp twiddle_circle.cpp)
+                   pool_state.cpp host.cpp twiddle_circle.cpp)
 endif()
 
 include(CheckCXXCompilerFlag)
@@ -267,10 +267,9 @@ endif()
 # binds a tier's groups to the floor's by name at link time (check_dispatch.sh (a) pins the prefixed
 # state). The per-source COMPILE_OPTIONS of this file (the col pin and the inst_api_ld strict-FP
 # set) ride the tier copies through CMake's directory-scoped source properties; check (g) asserts
-# this per tier from compile_commands.json. Tier code keeps master's header statics
-# (thread_pool.hpp, the plan.hpp probe and pool): one tier runs per process, and the probe result is
-# ISA-specific, so each tier holds its own copy. The state that pools of the tier and of the floor
-# share is in pool_state.cpp.
+# this per tier from compile_commands.json. The plan.hpp probe keeps its header static: one tier runs
+# per process, and the probe result is ISA-specific, so each tier holds its own copy. The state that
+# pools of the tier and of the floor share is in pool_state.cpp, and the host facts are in host.cpp.
 set(ADM_TIER_OBJECTS "")
 if(ADM_DISPATCH)
     if(MSVC)

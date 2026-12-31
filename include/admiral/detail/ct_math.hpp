@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -345,17 +346,21 @@ template<typename F>
 // x87 at 53 bits, and an x87 precision-control word can do the same on real hardware. One
 // volatile probe separates the two: 1 + 2^-60 is representable at 64 bits and rounds to 1 at
 // 53. The volatile sum keeps -ffast-math from reducing the test to tail != 0. The answer is
-// cached once per process, the way plan.hpp's serial-line probe caches its topology read: an
-// x87 precision-control flip mid-process is the only case the first answer misses, and no
-// caller does that. Forced inline: an out-of-line call costs more than the flag read it wraps.
+// cached once per process: an x87 precision-control flip mid-process is the only case the first
+// answer misses, and no caller does that. Forced inline: an out-of-line call costs more than the
+// flag read it wraps.
 ADM_COMPAT_INLINE bool ld_full_precision() noexcept {
-    static const bool full = [] {
+    // No guard of a static here: a fork by another thread would copy it to the child closed.
+    static std::atomic<int> full{-1};
+    int v = full.load(std::memory_order_relaxed);
+    if (v < 0) {
         volatile long double one = 1.0L;
         volatile long double tail = 0x1p-60L;
         volatile long double sum = one + tail;
-        return sum != one;
-    }();
-    return full;
+        v = sum != one;
+        full.store(v, std::memory_order_relaxed);
+    }
+    return v != 0;
 }
 
 // long double is a wide IEEE type (x86 80-bit, arm64 binary128): more bits and more range than

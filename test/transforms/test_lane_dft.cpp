@@ -302,6 +302,8 @@ TEMPLATE_TEST_CASE("contiguous lines with empty lanes take a tile", "[transforms
     CHECK(admiral::detail::line_fills_lanes<T>(4096));
     CHECK(admiral::detail::line_fills_lanes<T>(4 * W) == (poet::vector_register_count() >= 32));
     CHECK(admiral::detail::line_fills_lanes<T>(480));
+    if constexpr (admiral::detail::is_codelet_catalog(60))
+        CHECK(!admiral::detail::line_fills_lanes<T>(60));
     CHECK(!admiral::detail::line_fills_lanes<T>(2 * W + 1));
     CHECK(!admiral::detail::line_fills_lanes<T>(43 * W * W));
 }

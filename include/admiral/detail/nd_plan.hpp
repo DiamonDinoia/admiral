@@ -139,7 +139,8 @@ template<typename T>
 // measured: Xeon w5-3435X, 16 real lines, 2026-12-30: the copies take 1 cycle for 16 bytes with
 // lanes of 16, 32 and 64 bytes. A line also needs 80 cycles that a tile shares, and larger primes
 // than kLinePrimeMax run faster in a tile. With 32 registers a power of two fills the lanes from
-// 4 vectors on. The rule takes 1.01 to 1.03 of the time of the better route on the mean.
+// 4 vectors on. A tile of any other catalog length up to kColCodeletMax runs a codelet and wins on
+// the mean. The rule takes 1.01 to 1.03 of the time of the better route on the mean.
 template<typename T>
 [[nodiscard]] inline bool line_fills_lanes(std::size_t N) {
     constexpr bool regs32 = poet::vector_register_count() >= 32;
@@ -147,7 +148,7 @@ template<typename T>
     constexpr double kLineCycles = 80.0;
     if (regs32 && has_single_bit(N))
         return N >= 4 * xsimd::batch<T>::size;
-    if (!is_smooth<kLinePrimeMax>(N))
+    if (!is_smooth<kLinePrimeMax>(N) || (N <= kColCodeletMax && is_codelet_catalog(N)))
         return false;
     const dif_factor_plan chain = dif_elected_chain<T>(N);
     double waste = kLineCycles;

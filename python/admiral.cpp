@@ -10,6 +10,8 @@
 #include <admiral/detail/scratch.hpp>
 #include <admiral/detail/thread_pool.hpp>
 
+#include "docstrings.hpp"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1131,13 +1133,12 @@ PyObject* get_dtype(PyObject* self, void*) {
 }
 
 PyGetSetDef plan_fields[] = {
-    {"shape", get_tuple<&transform::shape>, nullptr, "Shape of the array before forward.", nullptr},
-    {"dtype", get_dtype<&transform::type>, nullptr, "dtype of the array before forward.", nullptr},
-    {"axes", get_tuple<&transform::axes>, nullptr, "The transformed axes.", nullptr},
-    {"spectrum_shape", get_tuple<&transform::spectrum>, nullptr,
-     "Shape of the array after forward.", nullptr},
-    {"spectrum_dtype", get_dtype<&transform::spectrum_type>, nullptr,
-     "dtype of the array after forward.", nullptr},
+    {"shape", get_tuple<&transform::shape>, nullptr, doc::Plan_shape, nullptr},
+    {"dtype", get_dtype<&transform::type>, nullptr, doc::Plan_dtype, nullptr},
+    {"axes", get_tuple<&transform::axes>, nullptr, doc::Plan_axes, nullptr},
+    {"spectrum_shape", get_tuple<&transform::spectrum>, nullptr, doc::Plan_spectrum_shape, nullptr},
+    {"spectrum_dtype", get_dtype<&transform::spectrum_type>, nullptr, doc::Plan_spectrum_dtype,
+     nullptr},
     {}};
 
 template<typename F>
@@ -1162,16 +1163,8 @@ PyObject* plan_getnewargs(PyObject* self, PyObject*) {
 
 PyMethodDef plan_methods[] = {
     {"__getnewargs_ex__", plan_getnewargs, METH_NOARGS, nullptr},
-    {"forward", method(plan_forward), METH_FASTCALL | METH_KEYWORDS,
-     "forward($self, /, x, out=None, fct=None)\n--\n\n"
-     "Forward transform of x into out, multiplied by fct (default 1). Returns out.\n\n"
-     "Without out, the result is a new array. With out=x, the transform runs in place."},
-    {"inverse", method(plan_inverse), METH_FASTCALL | METH_KEYWORDS,
-     "inverse($self, /, x, out=None, fct=None, *, overwrite_x=False)\n--\n\n"
-     "Inverse transform of x into out, multiplied by fct. Returns out.\n\n"
-     "The default fct is 1 / (number of points), so inverse(forward(x)) gives x.\n"
-     "A real plan of two axes or more works inside x. It works on a copy of x unless\n"
-     "overwrite_x is true."},
+    {"forward", method(plan_forward), METH_FASTCALL | METH_KEYWORDS, doc::Plan_forward},
+    {"inverse", method(plan_inverse), METH_FASTCALL | METH_KEYWORDS, doc::Plan_inverse},
     {}};
 
 PyType_Slot plan_slots[] = {
@@ -1179,16 +1172,7 @@ PyType_Slot plan_slots[] = {
     {Py_tp_dealloc, reinterpret_cast<void*>(plan_dealloc)},
     {Py_tp_methods, plan_methods},
     {Py_tp_getset, plan_fields},
-    {Py_tp_doc,
-     const_cast<char*>(
-         "Plan(shape, dtype, *, axes=None, nthreads=0, effort='estimate', "
-         "pin_threads=False)\n--\n\n"
-         "A reusable transform. shape and dtype describe the array before forward.\n\n"
-         "A complex dtype gives a complex transform. A real dtype gives a real transform, and its\n"
-         "spectrum has n // 2 + 1 points on the last of the axes. The default is all axes.\n"
-         "nthreads=0 selects the threads from the size, 1 runs serially.\n"
-         "effort is 'estimate', 'measure' or 'fast'.\n\n"
-         "A plan accepts arrays of any strides and can run in several threads at the same time.")},
+    {Py_tp_doc, const_cast<char*>(doc::Plan)},
     {0, nullptr}};
 
 PyType_Spec plan_spec = {"admiral.Plan", sizeof(plan_object), 0,
@@ -1519,51 +1503,35 @@ PyObject* next_fast_len(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
     });
 }
 
-#define ADM_FFT(name, K, D, arguments, text)                                                       \
-    {name, method(one_shot<kind::K, dimensions::D>), METH_FASTCALL | METH_KEYWORDS,                \
-     name "(x, " arguments ", norm=None, *, out=None, nthreads=0, overwrite_x=False)\n--\n\n" text \
-          "\n\nThe arguments are as in numpy.fft. The result goes to out, or to a new array."}
-#define ADM_TRIG(name, K, D, arguments, text)                                                      \
-    {name, method(one_shot<kind::K, dimensions::D>), METH_FASTCALL | METH_KEYWORDS,                \
-     name "(x, type=2, " arguments                                                                 \
-          ", norm=None, *, out=None, nthreads=0, overwrite_x=False)\n--\n\n" text                  \
-          "\n\nThe arguments are as in scipy.fft. The result goes to out, or to a new array."}
-#define ADM_ONE "n=None, axis=-1"
-#define ADM_TWO "s=None, axes=(-2, -1)"
-#define ADM_ALL "s=None, axes=None"
-#define ADM_WORKS_IN_X "\n\nA real inverse of two axes or more works in x if overwrite_x is true."
+template<kind K, dimensions D>
+PyMethodDef function(const char* name, const char* text) {
+    return {name, method(one_shot<K, D>), METH_FASTCALL | METH_KEYWORDS, text};
+}
 
 PyMethodDef functions[] = {
-    ADM_FFT("fft", fft, one, ADM_ONE, "Complex forward transform of one axis."),
-    ADM_FFT("ifft", ifft, one, ADM_ONE, "Complex inverse transform of one axis."),
-    ADM_FFT("rfft", rfft, one, ADM_ONE, "Forward transform of one axis of a real array."),
-    ADM_FFT("irfft", irfft, one, ADM_ONE, "Inverse of rfft, with a real result."),
-    ADM_FFT("hfft", hfft, one, ADM_ONE,
-            "Forward transform of one axis with Hermitian symmetry, with a real result."),
-    ADM_FFT("ihfft", ihfft, one, ADM_ONE, "Inverse of hfft."),
-    ADM_FFT("fft2", fft, two, ADM_TWO, "Complex forward transform of two axes."),
-    ADM_FFT("ifft2", ifft, two, ADM_TWO, "Complex inverse transform of two axes."),
-    ADM_FFT("rfft2", rfft, two, ADM_TWO, "Forward transform of two axes of a real array."),
-    ADM_FFT("irfft2", irfft, two, ADM_TWO, "Inverse of rfft2, with a real result." ADM_WORKS_IN_X),
-    ADM_FFT("fftn", fft, all, ADM_ALL, "Complex forward transform of the axes, or of all axes."),
-    ADM_FFT("ifftn", ifft, all, ADM_ALL, "Complex inverse transform of the axes, or of all axes."),
-    ADM_FFT("rfftn", rfft, all, ADM_ALL,
-            "Forward transform of the axes, or of all axes, of a real array."),
-    ADM_FFT("irfftn", irfft, all, ADM_ALL, "Inverse of rfftn, with a real result." ADM_WORKS_IN_X),
-    ADM_TRIG("dct", dct, one, ADM_ONE, "Discrete cosine transform of type 1 to 4 of one axis."),
-    ADM_TRIG("idct", idct, one, ADM_ONE, "Inverse of dct."),
-    ADM_TRIG("dst", dst, one, ADM_ONE, "Discrete sine transform of type 1 to 4 of one axis."),
-    ADM_TRIG("idst", idst, one, ADM_ONE, "Inverse of dst."),
-    ADM_TRIG("dctn", dct, all, ADM_ALL,
-             "Discrete cosine transform of type 1 to 4 of the axes, or of all axes."),
-    ADM_TRIG("idctn", idct, all, ADM_ALL, "Inverse of dctn."),
-    ADM_TRIG("dstn", dst, all, ADM_ALL,
-             "Discrete sine transform of type 1 to 4 of the axes, or of all axes."),
-    ADM_TRIG("idstn", idst, all, ADM_ALL, "Inverse of dstn."),
-    {"next_fast_len", method(next_fast_len), METH_FASTCALL | METH_KEYWORDS,
-     "next_fast_len(target, real=False)\n--\n\n"
-     "The next length from target on that has a fast transform: it has no prime factor above 11,\n"
-     "and from 512 on it is a multiple of 32."},
+    function<kind::fft, dimensions::one>("fft", doc::fft),
+    function<kind::ifft, dimensions::one>("ifft", doc::ifft),
+    function<kind::rfft, dimensions::one>("rfft", doc::rfft),
+    function<kind::irfft, dimensions::one>("irfft", doc::irfft),
+    function<kind::hfft, dimensions::one>("hfft", doc::hfft),
+    function<kind::ihfft, dimensions::one>("ihfft", doc::ihfft),
+    function<kind::fft, dimensions::two>("fft2", doc::fft2),
+    function<kind::ifft, dimensions::two>("ifft2", doc::ifft2),
+    function<kind::rfft, dimensions::two>("rfft2", doc::rfft2),
+    function<kind::irfft, dimensions::two>("irfft2", doc::irfft2),
+    function<kind::fft, dimensions::all>("fftn", doc::fftn),
+    function<kind::ifft, dimensions::all>("ifftn", doc::ifftn),
+    function<kind::rfft, dimensions::all>("rfftn", doc::rfftn),
+    function<kind::irfft, dimensions::all>("irfftn", doc::irfftn),
+    function<kind::dct, dimensions::one>("dct", doc::dct),
+    function<kind::idct, dimensions::one>("idct", doc::idct),
+    function<kind::dst, dimensions::one>("dst", doc::dst),
+    function<kind::idst, dimensions::one>("idst", doc::idst),
+    function<kind::dct, dimensions::all>("dctn", doc::dctn),
+    function<kind::idct, dimensions::all>("idctn", doc::idctn),
+    function<kind::dst, dimensions::all>("dstn", doc::dstn),
+    function<kind::idst, dimensions::all>("idstn", doc::idstn),
+    {"next_fast_len", method(next_fast_len), METH_FASTCALL | METH_KEYWORDS, doc::next_fast_len},
     {}};
 
 void module_free(void* m) {
@@ -1597,7 +1565,7 @@ PyModuleDef_Slot module_slots[] = {
 
 PyModuleDef module_def = {PyModuleDef_HEAD_INIT,
                           "admiral",
-                          "Fast Fourier transforms in the memory of numpy arrays.",
+                          doc::module,
                           sizeof(module_state*),
                           functions,
                           module_slots,

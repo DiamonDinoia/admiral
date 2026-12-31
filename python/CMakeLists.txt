@@ -5,9 +5,17 @@ find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module NumP
 if(SKBUILD_SABI_VERSION)
     set(_adm_sabi USE_SABI ${SKBUILD_SABI_VERSION})
 endif()
-Python_add_library(admiral_python MODULE WITH_SOABI ${_adm_sabi} admiral.cpp)
+# The stub file holds the docstrings, for the module, for editors and for the manual.
+set(_adm_doc ${CMAKE_CURRENT_BINARY_DIR}/docstrings.hpp)
+set(_adm_stub ${CMAKE_CURRENT_SOURCE_DIR}/admiral-stubs/__init__.pyi)
+add_custom_command(OUTPUT ${_adm_doc}
+    COMMAND Python::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/docstrings.py ${_adm_stub} ${_adm_doc}
+    DEPENDS docstrings.py ${_adm_stub}
+    VERBATIM)
+Python_add_library(admiral_python MODULE WITH_SOABI ${_adm_sabi} admiral.cpp ${_adm_doc})
 set_target_properties(admiral_python PROPERTIES OUTPUT_NAME admiral)
-target_include_directories(admiral_python PRIVATE ${ADM_GENERATED_INCLUDE_DIR})
+target_include_directories(admiral_python PRIVATE ${ADM_GENERATED_INCLUDE_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(admiral_python PRIVATE ADM_PYTHON_VERSION="${PROJECT_VERSION}")
 target_link_libraries(admiral_python PRIVATE admiral::admiral_static xsimd poet::poet Python::NumPy)
 adm_apply_build_profile(admiral_python)

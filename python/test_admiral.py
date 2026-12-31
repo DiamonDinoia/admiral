@@ -1,4 +1,5 @@
 import copy
+import doctest
 import functools
 import gc
 import importlib.util
@@ -1058,3 +1059,25 @@ def test_no_leak():
         now = [sys.getrefcount(o) for o in counted]
         assert before is None or now == before
         before = now
+
+
+class NumericChecker(doctest.OutputChecker):
+    """Accepts another rounding of the numbers in the expected output."""
+
+    def check_output(self, want, got, optionflags):
+        if super().check_output(want, got, optionflags):
+            return True
+        try:
+            values = [eval(text, {"array": np.array}) for text in (want, got)]
+        except (NameError, SyntaxError):
+            return False
+        return np.shape(values[0]) == np.shape(values[1]) and np.allclose(*values)
+
+
+def test_docstring_examples():
+    tests = [t for t in doctest.DocTestFinder().find(admiral) if t.examples]
+    functions = {f"admiral.{name}" for name in dir(admiral) if not name.startswith("_")}
+    assert {t.name for t in tests} == functions | {"admiral.Plan.forward", "admiral.Plan.inverse"}
+    runner = doctest.DocTestRunner(NumericChecker())
+    for test in tests:
+        assert runner.run(test).failed == 0, test.name

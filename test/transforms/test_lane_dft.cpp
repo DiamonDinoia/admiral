@@ -25,14 +25,24 @@ constexpr std::size_t kLengths[] = {
     129, 2047, 4095, 4097,
 };
 
-// A lane DFT of `count` lines with the strides (stride, dist) against a direct DFT of each line.
-// The values around the lines stay as they were.
+template<typename T>
+struct ref_line {
+    std::vector<std::complex<T>> x;
+    std::vector<std::complex<long double>> ref; // direct DFT of x
+};
+
+// A lane DFT of `count` lines with the strides (stride, dist): `first` and `last` are its outer
+// lines. The values around the lines stay as they were.
 template<typename T>
 void check_lanes(const lane_dft<T>& dft, std::size_t stride, std::size_t dist, std::size_t count,
-                 bool forward) {
+                 bool forward, const ref_line<T>& first, const ref_line<T>& last) {
     using V = xsimd::batch<T>;
     const std::size_t n = dft.size(), total = (n - 1) * stride + (count - 1) * dist + 1;
-    const auto in = make_input<T>(total, 0x1a9e);
+    auto in = make_input<T>(total, 0x1a9e);
+    for (std::size_t k = 0; k < n; ++k) {
+        in[k * stride + (count - 1) * dist] = last.x[k];
+        in[k * stride] = first.x[k];
+    }
     const std::complex<T> guard(T(-7), T(9));
     std::vector<std::complex<T>> out(total + 1, guard);
     const auto sc = std::make_unique<V[]>(4 * dft.extent());
@@ -53,12 +63,10 @@ void check_lanes(const lane_dft<T>& dft, std::size_t stride, std::size_t dist, s
         written += z != guard;
     REQUIRE(written == n * count);
     for (std::size_t g : {std::size_t{0}, count - 1}) {
-        std::vector<std::complex<T>> x(n), got(n);
-        for (std::size_t k = 0; k < n; ++k) {
-            x[k] = in[k * stride + g * dist];
+        std::vector<std::complex<T>> got(n);
+        for (std::size_t k = 0; k < n; ++k)
             got[k] = out[k * stride + g * dist] * T(2);
-        }
-        require_close_pointwise(got, reference_dft<T, long double>(x, forward));
+        require_close_pointwise(got, g == 0 ? first.ref : last.ref);
     }
 }
 
@@ -77,14 +85,19 @@ TEMPLATE_TEST_CASE("lane DFT matches a direct DFT of each line", "[transforms][l
         const lane_dft<T> dft(n);
         REQUIRE(dft.supported());
         for (const bool forward : {true, false}) {
+            const auto make_line = [&](unsigned seed) {
+                const auto x = make_input<T>(n, seed);
+                return ref_line<T>{x, reference_dft<T, long double>(x, forward)};
+            };
+            const ref_line<T> first = make_line(0xf1), last = make_line(0x1a);
             for (const std::size_t count : {std::size_t{1}, W / 2, W - 1, W})
                 if (count != 0) {
-                    check_lanes<T>(dft, W + 1, 1, count, forward);
-                    check_lanes<T>(dft, 2 * W, 2, count, forward);
+                    check_lanes<T>(dft, W + 1, 1, count, forward, first, last);
+                    check_lanes<T>(dft, 2 * W, 2, count, forward, first, last);
                 }
             if (n >= W / 2)
                 for (const std::size_t count : {W / 2, W})
-                    check_lanes<T>(dft, 1, n + 3, count, forward);
+                    check_lanes<T>(dft, 1, n + 3, count, forward, first, last);
         }
     }
 }

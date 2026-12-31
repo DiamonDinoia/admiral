@@ -125,13 +125,13 @@ private:
         const std::size_t ntiles = tile_count(rows);
         if (ntiles == 0)
             return 0;
-        run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
+        run_tiles(pool, ntiles, rows, [&](std::size_t t, V* sc, bool ahead) {
             const T* const x = in + t * W * idist;
             std::complex<T>* const y = out + t * W * odist;
             if (even_)
-                r2c_even_tile(x, idist, y, odist, sc);
+                r2c_even_tile(x, idist, y, odist, sc, ahead);
             else
-                r2c_odd_tile(x, idist, y, odist, std::min(W, rows - t * W), sc);
+                r2c_odd_tile(x, idist, y, odist, std::min(W, rows - t * W), sc, ahead);
         });
         return std::min(ntiles * W, rows);
     }
@@ -141,58 +141,59 @@ private:
         const std::size_t ntiles = tile_count(rows);
         if (ntiles == 0)
             return 0;
-        run_tiles(pool, ntiles, rows * N_, [&](std::size_t t, V* sc) {
+        run_tiles(pool, ntiles, rows, [&](std::size_t t, V* sc, bool ahead) {
             const std::complex<T>* const x = in + t * W * idist;
             T* const y = out + t * W * odist;
             if (even_)
-                c2r_even_tile(x, idist, y, odist, fct, sc);
+                c2r_even_tile(x, idist, y, odist, fct, sc, ahead);
             else
-                c2r_odd_tile(x, idist, y, odist, std::min(W, rows - t * W), fct, sc);
+                c2r_odd_tile(x, idist, y, odist, std::min(W, rows - t * W), fct, sc, ahead);
         });
         return std::min(ntiles * W, rows);
     }
 
 #if ADM_CXX20
     template<typename Body>
-        requires std::invocable<Body&, std::size_t, V*>
+        requires std::invocable<Body&, std::size_t, V*, bool>
 #else
     template<typename Body,
-             std::enable_if_t<std::is_invocable_v<Body&, std::size_t, V*>, int> = 0>
+             std::enable_if_t<std::is_invocable_v<Body&, std::size_t, V*, bool>, int> = 0>
 #endif
-    void run_tiles(thread_pool* pool, std::size_t ntiles, std::size_t total_elems, Body&& body) const {
+    void run_tiles(thread_pool* pool, std::size_t ntiles, std::size_t rows, Body&& body) const {
         // An even length with few tiles stays serial, as its one-row route does.
         const bool par = !even_ || (pool && ntiles >= 2 * pool->size());
-        parallel_for(par ? pool : nullptr, ntiles, total_elems,
+        const bool fetch = tiles_fetch_ahead<T>(N_, rows * N_, par ? pool : nullptr);
+        parallel_for(par ? pool : nullptr, ntiles, rows * N_,
                      [&](std::size_t b, std::size_t e, std::size_t) {
                          const auto sc = make_aligned_buffer<T>(4 * tile_extent() * W);
                          for (std::size_t t = b; t < e; ++t)
-                             body(t, reinterpret_cast<V*>(sc.get()));
+                             body(t, reinterpret_cast<V*>(sc.get()), fetch && (t + 2) * W <= rows);
                      });
     }
 
     std::size_t tile_extent() const { return even_ ? lanes_->extent() : real_lanes_->extent(); }
 
     void r2c_odd_tile(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                      std::size_t rows, V* scratch) const {
+                      std::size_t rows, V* scratch, bool ahead) const {
         with_lanes<T>(rows, [&](auto v) {
             using L = decltype(v);
             L* const sc = reinterpret_cast<L*>(scratch);
             const vp::lane_planes<L> planes(sc, sc + 2 * tile_extent());
-            load_real_rows<T>(in, idist, rows, N_, planes.re);
+            load_real_rows<T>(in, idist, rows, N_, planes.re, ahead);
             real_lanes_->run(planes);
-            store_rows<T>(out, odist, rows, Nh_, planes.re2, planes.im2, T(1));
+            store_rows<T>(out, odist, rows, Nh_, planes.re2, planes.im2, T(1), ahead);
         });
     }
 
     void c2r_odd_tile(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
-                      std::size_t rows, T fct, V* scratch) const {
+                      std::size_t rows, T fct, V* scratch, bool ahead) const {
         with_lanes<T>(rows, [&](auto v) {
             using L = decltype(v);
             L* const sc = reinterpret_cast<L*>(scratch);
             const vp::lane_planes<L> planes(sc, sc + 2 * tile_extent());
-            load_rows<T>(in, idist, rows, Nh_, planes.re2, planes.im2);
+            load_rows<T>(in, idist, rows, Nh_, planes.re2, planes.im2, ahead);
             real_lanes_->run_inverse(planes);
-            store_real_rows<T>(out, odist, rows, N_, planes.re, fct);
+            store_real_rows<T>(out, odist, rows, N_, planes.re, fct, ahead);
         });
     }
 
@@ -211,7 +212,7 @@ private:
     }
 
     void r2c_even_tile(const T* in, std::size_t idist, std::complex<T>* out, std::size_t odist,
-                       V* scratch) const {
+                       V* scratch, bool ahead) const {
         const std::size_t M = M_, half = N_ / 2;
         const vp::lane_planes<V> planes(scratch, scratch + 2 * tile_extent());
         const vp::plane<V> cur_re = planes.re, cur_im = planes.im;
@@ -223,6 +224,8 @@ private:
             poet::static_for<0, W>([&](auto l) { t[l] = V::load_unaligned(in + l * idist + 2 * j); });
             xsimd::transpose(t, t + W);
             poet::static_for<0, H>([&](auto m) { cur_re[j + m] = t[2 * m]; cur_im[j + m] = t[2 * m + 1]; });
+            if (ahead)
+                prefetch_rows<W>(in, idist, 2 * j);
         }
         for (; j < M; ++j) {
             alignas(V) T zr[W], zi[W];
@@ -254,6 +257,8 @@ private:
             poet::static_for<0, W>([&](auto l) {
                 t[l].store_unaligned(reinterpret_cast<T*>(out + l * odist + k));
             });
+            if (ahead)
+                prefetch_rows<W>(out, odist, k);
         }
         for (; k <= half; ++k) {
             const std::size_t ka = (k == M) ? 0 : k, kb = (ka == 0) ? 0 : (M - ka);
@@ -270,7 +275,7 @@ private:
     }
 
     void c2r_even_tile(const std::complex<T>* in, std::size_t idist, T* out, std::size_t odist,
-                       T fct, V* scratch) const {
+                       T fct, V* scratch, bool ahead) const {
         const std::size_t M = M_;
         const vp::lane_planes<V> planes(scratch, scratch + 2 * tile_extent());
         const vp::plane<V> cur_re = planes.re, cur_im = planes.im;
@@ -288,6 +293,8 @@ private:
             });
             xsimd::transpose(tk, tk + W);
             xsimd::transpose(tm, tm + W);
+            if (ahead)
+                prefetch_rows<W>(in, idist, k);
             poet::static_for<0, H>([&](auto m) {
                 const std::size_t kk = k + m, p = H - 1 - m;
                 // kk == 0 pairs DC with Nyquist: their imaginary parts are
@@ -326,6 +333,8 @@ private:
             poet::static_for<0, H>([&](auto m) { t[2 * m] = Gre[j + m]; t[2 * m + 1] = Gim[j + m]; });
             xsimd::transpose(t, t + W);
             poet::static_for<0, W>([&](auto l) { t[l].store_unaligned(out + l * odist + 2 * j); });
+            if (ahead)
+                prefetch_rows<W>(out, odist, 2 * j);
         }
         for (; j < M; ++j) {
             alignas(V) T zr[W], zi[W];

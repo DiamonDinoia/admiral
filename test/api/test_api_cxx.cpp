@@ -521,6 +521,12 @@ TEMPLATE_TEST_CASE("plan_r2c batch plans match one transform", "[fft][real][many
                 REQUIRE((std::is_same_v<T, long double> ? d == 0 : (d > 0 && d <= 32)));
             }
         }
+        // 2 MiB of input and of output fill an L2, so a tile fetches the rows of the next one.
+        for (const std::size_t n : {30u, 31u}) {
+            const std::size_t streamed[] = {n};
+            check_batch<T>(streamed, (std::size_t{2} << 20) / (n * sizeof(T)), T(1),
+                           admiral::detail::inv_extent<T>(n));
+        }
         const std::size_t untiled[] = {1024};
         for (const std::size_t d :
              check_batch<T>(untiled, 33, T(1), admiral::detail::inv_extent<T>(1024)))

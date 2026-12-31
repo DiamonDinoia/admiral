@@ -475,6 +475,16 @@ void move_lines(move_line_t<Gather, T>* line, std::size_t inner, std::size_t bat
         }
 }
 
+// True if a tile of rows of `len` values of U runs prefetch_rows: the input and output of one
+// thread, `elems` values each, fill the L2, and a row is at most a page.
+// measured: Xeon w5-3435X, 2026-12-30: 1.0 to 1.9 times the speed. Data below the L2 has 0.77 to 1,
+// rows of 16 KiB or more 0.79 to 1.
+template<typename U>
+[[nodiscard]] inline bool tiles_fetch_ahead(std::size_t len, std::size_t elems,
+                                            const thread_pool* pool) {
+    return len * sizeof(U) <= 4096 && 2 * elems * sizeof(U) / pool_size(pool) >= cpu_cache().l2;
+}
+
 // The lines of an axis with a lane DFT, W to a unit. The unit does not depend on the thread count
 // or on the output layout, so the bits do not either.
 template<typename T, typename SrcBase, typename DstBase>
@@ -487,12 +497,14 @@ void apply_lines_lane_dft(const nd_axis_state<T>& st, const std::complex<T>* src
     constexpr std::size_t W = V::size;
     const std::size_t len = st.length, ntiles = (run_len + W - 1) / W;
     const std::size_t ws_elems = ws ? nd_ws_need(st) : 0;
+    const bool fetch = tiles_fetch_ahead<std::complex<T>>(len, total_elems, pool);
     parallel_for(
         pool, nruns * ntiles, total_elems, [&](std::size_t b, std::size_t e, std::size_t tid) {
             soa_scratch<T, 2> sc(2 * st.lanes->extent() * W,
                                  ws_elems ? ws + tid * ws_elems : nullptr, ws_elems);
             for (std::size_t u = b; u < e; ++u) {
                 const std::size_t c0 = (u % ntiles) * W, cols = std::min(W, run_len - c0);
+                const bool ahead = fetch && c0 + 2 * W <= run_len;
                 const std::complex<T>* const s = src + src_base(u / ntiles) + c0 * src_batch;
                 std::complex<T>* const d = dst + dst_base(u / ntiles) + c0 * dst_batch;
                 if (!lane_tile_pays<T>(cols)) {
@@ -508,10 +520,10 @@ void apply_lines_lane_dft(const nd_axis_state<T>& st, const std::complex<T>* src
                     using L = decltype(v);
                     const vp::lane_planes<L> planes(reinterpret_cast<L*>(sc.buf(0)),
                                                     reinterpret_cast<L*>(sc.buf(1)));
-                    load_lines<T>(s, src_line, src_batch, cols, len, planes.re, planes.im);
+                    load_lines<T>(s, src_line, src_batch, cols, len, planes.re, planes.im, ahead);
                     const auto [re, im] =
                         st.forward ? st.lanes->run(planes) : st.lanes->run_inverse(planes);
-                    store_lines<T>(d, dst_line, dst_batch, cols, len, re, im, fct);
+                    store_lines<T>(d, dst_line, dst_batch, cols, len, re, im, fct, ahead);
                 });
             }
         });

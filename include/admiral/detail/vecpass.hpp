@@ -660,6 +660,14 @@ private:
     }
 };
 
+// Loads the cache line at element b of the W rows behind these rows ahead of its use. The hardware
+// does not follow the W streams of a tile, each of the length of one row.
+template<std::size_t W, typename U>
+ADM_ALWAYS_INLINE void prefetch_rows(const U* rows, std::size_t dist, std::size_t b) {
+    if (b % (kCacheLine / sizeof(U)) == 0)
+        poet::static_for<0, W>([&](auto g) { ADM_PREFETCH(rows + (W + g) * dist + b); });
+}
+
 // W lines or fewer between memory and one pair of planes: element p of line g is plane[p], lane g.
 // Lanes without a line read zero.
 //
@@ -703,10 +711,10 @@ void store_columns(std::complex<T>* line, std::size_t stride, std::size_t cols, 
 }
 
 // Contiguous lines at a distance `dist`, n >= W / 2. The last block ends at n and can move values
-// of the block before it again.
+// of the block before it again. `ahead` runs prefetch_rows.
 template<typename T, typename V>
 void load_rows(const std::complex<T>* rows, std::size_t dist, std::size_t count, std::size_t n,
-               vp::plane<V> re, vp::plane<V> im) {
+               vp::plane<V> re, vp::plane<V> im, bool ahead = false) {
     constexpr std::size_t W = V::size, H = W / 2;
     for (std::size_t b = 0; b < n; b += H) {
         const std::size_t p = std::min(b, n - H);
@@ -719,12 +727,14 @@ void load_rows(const std::complex<T>* rows, std::size_t dist, std::size_t count,
             re[p + q] = t[2 * q];
             im[p + q] = t[2 * q + 1];
         });
+        if (ahead)
+            prefetch_rows<W>(rows, dist, b);
     }
 }
 
 template<typename T, typename V>
 void store_rows(std::complex<T>* rows, std::size_t dist, std::size_t count, std::size_t n,
-                vp::plane<V> re, vp::plane<V> im, T scale) {
+                vp::plane<V> re, vp::plane<V> im, T scale, bool ahead = false) {
     constexpr std::size_t W = V::size, H = W / 2;
     const V f(scale);
     for (std::size_t b = 0; b < n; b += H) {
@@ -737,13 +747,15 @@ void store_rows(std::complex<T>* rows, std::size_t dist, std::size_t count, std:
         xsimd::transpose(t, t + W);
         for (std::size_t g = 0; g < count; ++g)
             t[g].store_unaligned(reinterpret_cast<T*>(rows + g * dist + p));
+        if (ahead)
+            prefetch_rows<W>(rows, dist, b);
     }
 }
 
 // Contiguous real lines at a distance `dist`, n >= W, as load_rows and store_rows.
 template<typename T, typename V>
 void load_real_rows(const T* rows, std::size_t dist, std::size_t count, std::size_t n,
-                    vp::plane<V> re) {
+                    vp::plane<V> re, bool ahead = false) {
     constexpr std::size_t W = V::size;
     for (std::size_t b = 0; b < n; b += W) {
         const std::size_t p = std::min(b, n - W);
@@ -752,12 +764,14 @@ void load_real_rows(const T* rows, std::size_t dist, std::size_t count, std::siz
             t[g] = g < count ? V::load_unaligned(rows + g * dist + p) : V(T(0));
         xsimd::transpose(t, t + W);
         poet::static_for<0, W>([&](auto q) { re[p + q] = t[q]; });
+        if (ahead)
+            prefetch_rows<W>(rows, dist, b);
     }
 }
 
 template<typename T, typename V>
 void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n, vp::plane<V> re,
-                     T scale) {
+                     T scale, bool ahead = false) {
     constexpr std::size_t W = V::size;
     const V f(scale);
     for (std::size_t b = 0; b < n; b += W) {
@@ -767,6 +781,8 @@ void store_real_rows(T* rows, std::size_t dist, std::size_t count, std::size_t n
         xsimd::transpose(t, t + W);
         for (std::size_t g = 0; g < count; ++g)
             t[g].store_unaligned(rows + g * dist + p);
+        if (ahead)
+            prefetch_rows<W>(rows, dist, b);
     }
 }
 
@@ -791,11 +807,11 @@ ADM_ALWAYS_INLINE V load_spread(const std::complex<T>* x, At at, std::index_sequ
 // neither the elements nor the lines are neighbours.
 template<typename T, typename V>
 void load_lines(const std::complex<T>* src, std::size_t stride, std::size_t dist, std::size_t count,
-                std::size_t n, vp::plane<V> re, vp::plane<V> im) {
+                std::size_t n, vp::plane<V> re, vp::plane<V> im, bool ahead = false) {
     if (dist == 1)
         return load_columns<T>(src, stride, count, n, re, im);
     if (stride == 1)
-        return load_rows<T>(src, dist, count, n, re, im);
+        return load_rows<T>(src, dist, count, n, re, im, ahead);
     if (count == V::size) {
         constexpr std::make_index_sequence<sizeof(V) / sizeof(double)> each{};
         const auto at = [dist](std::size_t g) { return g * dist; };
@@ -817,11 +833,11 @@ void load_lines(const std::complex<T>* src, std::size_t stride, std::size_t dist
 
 template<typename T, typename V>
 void store_lines(std::complex<T>* dst, std::size_t stride, std::size_t dist, std::size_t count,
-                 std::size_t n, vp::plane<V> re, vp::plane<V> im, T scale) {
+                 std::size_t n, vp::plane<V> re, vp::plane<V> im, T scale, bool ahead = false) {
     if (dist == 1)
         return store_columns<T>(dst, stride, count, n, re, im, scale);
     if (stride == 1)
-        return store_rows<T>(dst, dist, count, n, re, im, scale);
+        return store_rows<T>(dst, dist, count, n, re, im, scale, ahead);
     for (std::size_t p = 0; p < n; ++p) {
         alignas(V::arch_type::alignment()) std::complex<T> t[V::size];
         aos_interleave<T>(reinterpret_cast<T*>(t), re[p] * V(scale), im[p] * V(scale));

@@ -40,7 +40,16 @@
 #endif
 
 #ifndef ADM_SCRATCH_SYSTEM_ALLOC
+#if defined(__GNUC__)
+// gcc 14 cannot see that the buddy allocator holds no null chunk, and it reports inlined code of
+// system headers too.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnull-dereference"
+#endif
 #include <snmalloc/snmalloc.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 #include <cstdlib>
 #include <cstring>

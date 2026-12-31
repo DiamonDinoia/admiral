@@ -695,18 +695,19 @@ PyObject* guarded(F f) noexcept {
 ref<> tuple(const std::vector<npy_intp>& v) {
     auto t = own(PyTuple_New(static_cast<Py_ssize_t>(v.size())));
     for (std::size_t i = 0; i < v.size(); ++i)
-        PyTuple_SET_ITEM(t.get(), static_cast<Py_ssize_t>(i),
-                         own(PyLong_FromSsize_t(v[i])).release());
+        PyTuple_SetItem(t.get(), static_cast<Py_ssize_t>(i),
+                        own(PyLong_FromSsize_t(v[i])).release());
     return t;
 }
 
 std::vector<npy_intp> integers(PyObject* o) {
-    PyArray_Dims d{nullptr, 0};
-    if (!PyArray_IntpConverter(o, &d))
+    npy_intp v[NPY_MAXDIMS];
+    const int n = PyArray_IntpFromSequence(o, v, NPY_MAXDIMS);
+    if (n < 0)
         throw py_error{};
-    std::vector<npy_intp> v(d.ptr, d.ptr + d.len);
-    PyDimMem_FREE(d.ptr);
-    return v;
+    if (n > NPY_MAXDIMS)
+        fail(PyExc_ValueError, "%d integers are more than the %d axes of an array", n, NPY_MAXDIMS);
+    return {v, v + n};
 }
 
 bool given(PyObject* o) {
@@ -778,8 +779,8 @@ std::vector<npy_intp> last_axes(std::size_t count) {
 PyArrayObject* checked_array(PyObject* o, const char* name, const std::vector<npy_intp>& shape,
                              int type, bool write) {
     if (!PyArray_Check(o))
-        fail(PyExc_TypeError, "%s must be a numpy.ndarray, not %s: numpy.asarray makes one", name,
-             Py_TYPE(o)->tp_name);
+        fail(PyExc_TypeError, "%s must be a numpy.ndarray, not %S: numpy.asarray makes one", name,
+             own(PyObject_GetAttrString(reinterpret_cast<PyObject*>(Py_TYPE(o)), "__name__")).get());
     auto* a = reinterpret_cast<PyArrayObject*>(o);
     if (PyArray_TYPE(a) != type)
         fail(PyExc_TypeError, "%s has dtype %S, expected %S", name, PyArray_DESCR(a),
@@ -1013,9 +1014,9 @@ void bind(const char* function, const char* const (&names)[N], std::size_t requi
         fail(PyExc_TypeError, "%s() takes %zu positional arguments but %zd were given", function,
              positional, nargs);
     std::copy(args, args + nargs, values);
-    const Py_ssize_t nkeywords = keywords ? PyTuple_GET_SIZE(keywords) : 0;
+    const Py_ssize_t nkeywords = keywords ? PyTuple_Size(keywords) : 0;
     for (Py_ssize_t k = 0; k < nkeywords; ++k) {
-        PyObject* const key = PyTuple_GET_ITEM(keywords, k);
+        PyObject* const key = PyTuple_GetItem(keywords, k);
         std::size_t i = 0;
         while (i < N && PyUnicode_CompareWithASCIIString(key, names[i]) != 0)
             ++i;
@@ -1079,7 +1080,7 @@ PyObject* plan_new(PyTypeObject* type, PyObject* args, PyObject* kwargs) {
         else if (e != "estimate")
             fail(PyExc_ValueError, "effort must be 'estimate', 'measure' or 'fast', not '%s'",
                  effort);
-        auto self = own(type->tp_alloc(type, 0));
+        auto self = own(PyType_GenericAlloc(type, 0));
         reinterpret_cast<plan_object*>(self.get())->t = t.release();
         return self.release();
     });
@@ -1088,7 +1089,7 @@ PyObject* plan_new(PyTypeObject* type, PyObject* args, PyObject* kwargs) {
 void plan_dealloc(PyObject* self) {
     PyTypeObject* const type = Py_TYPE(self);
     delete reinterpret_cast<plan_object*>(self)->t;
-    type->tp_free(self);
+    PyObject_Free(self);
     Py_DECREF(type);
 }
 
@@ -1586,10 +1587,10 @@ int module_exec(PyObject* m) {
 
 PyModuleDef_Slot module_slots[] = {
     {Py_mod_exec, reinterpret_cast<void*>(module_exec)},
-#if PY_VERSION_HEX >= 0x030C0000
+#if PY_VERSION_HEX >= 0x030C0000 && !defined(Py_LIMITED_API)
     {Py_mod_multiple_interpreters, Py_MOD_MULTIPLE_INTERPRETERS_NOT_SUPPORTED},
 #endif
-#if PY_VERSION_HEX >= 0x030D0000
+#if PY_VERSION_HEX >= 0x030D0000 && !defined(Py_LIMITED_API)
     {Py_mod_gil, Py_MOD_GIL_NOT_USED},
 #endif
     {0, nullptr}};

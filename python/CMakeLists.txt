@@ -1,6 +1,11 @@
-find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module NumPy)
+# scikit-build-core sets SKBUILD_SABI_* for a wheel with the stable ABI (wheel.py-api).
+find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module NumPy
+    ${SKBUILD_SABI_COMPONENT})
 
-Python_add_library(admiral_python MODULE WITH_SOABI admiral.cpp)
+if(SKBUILD_SABI_VERSION)
+    set(_adm_sabi USE_SABI ${SKBUILD_SABI_VERSION})
+endif()
+Python_add_library(admiral_python MODULE WITH_SOABI ${_adm_sabi} admiral.cpp)
 set_target_properties(admiral_python PROPERTIES OUTPUT_NAME admiral)
 target_include_directories(admiral_python PRIVATE ${ADM_GENERATED_INCLUDE_DIR})
 target_compile_definitions(admiral_python PRIVATE ADM_PYTHON_VERSION="${PROJECT_VERSION}")

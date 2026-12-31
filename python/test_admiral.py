@@ -712,6 +712,7 @@ REAL_PLAN = admiral.Plan((4, 6), np.float64)
         (lambda: admiral.fftn(C, (4, 6), 0), ValueError, "s has 2 lengths for 1 axes"),
         (lambda: admiral.fftn(C, (4, 6, 2)), ValueError, "axis -3 is out of range"),
         (lambda: admiral.fft2(C[0]), ValueError, "axis -2 is out of range"),
+        (lambda: admiral.fftn(C, axes=[0] * 100), ValueError, "100 integers"),
         (lambda: admiral.fft(R, out=R), TypeError, "out has dtype float64, expected complex128"),
         (lambda: admiral.fft(C, 8, out=C), ValueError, "out has shape"),
         (lambda: admiral.fft(C, axis=(0, 1)), TypeError, "axis must be one integer"),
@@ -1037,6 +1038,9 @@ def test_no_leak():
     x = noise((4, 6), np.complex128)
     plan = admiral.Plan(x.shape, x.dtype)
     dtype, before = x.dtype, None
+    # The stable ABI of Python 3.10 also counts on an immortal object, whose count has no meaning.
+    immortal = getattr(sys, "_is_immortal", lambda o: False)
+    counted = [o for o in (x, plan, dtype) if not immortal(o)]
     for _ in range(3):
         for _ in range(100):
             plan.forward(x)
@@ -1051,6 +1055,6 @@ def test_no_leak():
             with pytest.raises(TypeError):
                 plan.forward(x.real)
         gc.collect()
-        now = (sys.getrefcount(x), sys.getrefcount(plan), sys.getrefcount(dtype))
+        now = [sys.getrefcount(o) for o in counted]
         assert before is None or now == before
         before = now

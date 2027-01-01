@@ -27,6 +27,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     if(ADM_HAVE_STATIC_LIBSTDCXX)
         target_link_options(admiral_python PRIVATE -static-libstdc++ -static-libgcc)
     endif()
+    # Drops the template copies that the module never calls.
+    target_link_options(admiral_python PRIVATE LINKER:--gc-sections)
 endif()
 
 install(TARGETS admiral_python LIBRARY DESTINATION . COMPONENT python)

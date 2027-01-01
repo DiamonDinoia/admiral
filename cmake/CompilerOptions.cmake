@@ -31,8 +31,6 @@ if(ADM_USE_FAST_MATH)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(admiral_fast_math_flags INTERFACE
             ${ADM_CLANG_OPT}-ffast-math
-            ${ADM_CLANG_OPT}-fno-math-errno
-            ${ADM_CLANG_OPT}-ffinite-math-only
             # No reassociation: the codelets run faster without it at 16 vector registers, and
             # the template copies that the linker merges across TUs get one flag set.
             # Contraction stays on: xsimd's 128-bit AVX2 fma is a product and a sum.
@@ -101,9 +99,8 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         # build with no explicit parallel level (ci.yml), so ninja runs its default of 6
         # jobs on the 4-vCPU ubuntu-24.04 runner. The 16 GiB runner memory holds the peak.
         # The setting keeps the line table and the local variables. It cuts only the
-        # tracking of the variable locations across assignments. -g3 to -g pays nothing.
-        # clang stays at -Og -g3: its worst TU reads 1.2e6 KB, far under the runner
-        # memory.
+        # tracking of the variable locations across assignments. clang does not need it:
+        # its worst TU reads 1.2e6 KB, far under the runner memory.
         # A level spelled in CMAKE_CXX_FLAGS stays authoritative, because target options
         # land after it on the command line and the sanitizer presets pin -O1 there.
         string(REGEX MATCH "(^| )-O" _adm_flags_opt_level "${CMAKE_CXX_FLAGS}")
@@ -112,19 +109,11 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         endif()
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_compile_options(admiral_optimization_flags INTERFACE
-                -g
                 -fno-var-tracking-assignments
             )
-        else()
-            target_compile_options(admiral_optimization_flags INTERFACE -g3)
         endif()
         target_compile_options(admiral_optimization_flags INTERFACE
             -fno-omit-frame-pointer
-        )
-    elseif(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-        target_compile_options(admiral_optimization_flags INTERFACE
-            /Zi
-            /Od
         )
     endif()
 endif()

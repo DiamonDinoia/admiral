@@ -2,7 +2,7 @@
 // the live DIF chain election (dif_elected_chain<T, false>) for every 2^a 3^b 5^c size in
 // [2, 4096], at the cost-model key of this build (sizeof(T), xsimd::batch<T>::size,
 // poet::vector_register_count()). Build it once per tier key with the library math flags
-// (-ffast-math -fno-math-errno -ffinite-math-only -ffp-contract=on -fno-associative-math)
+// (-ffast-math -ffp-contract=on -fno-associative-math)
 // and -march=x86-64, x86-64-v3 or x86-64-v4. The file is the header comment, then the blocks.
 #include <admiral/detail/twiddles.hpp>
 

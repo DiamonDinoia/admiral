@@ -114,9 +114,9 @@ jobs:
         # runs the tests several times slower. check_flags.sh matches whole flag tokens, so
         # want:=x86-64 cannot pass on a =x86-64-v2/v3 flag; the v1 cell still carries its own
         # denials: a silent higher level must not pass here.
-        # Debug: gcc and clang both compile at -Og. gcc adds -g and
-        # -fno-var-tracking-assignments; clang keeps -g3. The build step below sets no
-        # parallel level, so ninja runs its default of 6 jobs on the 4-vCPU runner.
+        # Debug: gcc and clang both compile at -Og. gcc adds -fno-var-tracking-assignments.
+        # The build step below sets no parallel level, so ninja runs its default of 6 jobs
+        # on the 4-vCPU runner.
         # Measured gcc Debug peak RSS at 6 jobs: 12.30 GiB, under the runner's 16 GiB.
         run: >
           scripts/check_flags.sh build want:=${{ matrix.arch }} not:=native
